@@ -152,7 +152,7 @@ def check_frame(binary, rules, dfs):
         fail("genl command %d, expected NL80211_CMD_SET_REG" % cmd)
 
     attrs = parse_attrs(blob, 20)
-    if one(attrs, NL80211_ATTR_REG_ALPHA2, "alpha2") != b"HU":
+    if one(attrs, NL80211_ATTR_REG_ALPHA2, "alpha2") != b"HU\x00":
         fail("alpha2 attribute is not HU")
     if one(attrs, NL80211_ATTR_DFS_REGION, "dfs") != bytes([dfs]):
         fail("DFS region %d does not match the database" % dfs)

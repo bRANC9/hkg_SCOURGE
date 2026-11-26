@@ -85,6 +85,7 @@ enum {
 	EXIT_NETLINK = 4,
 	EXIT_SETREG = 5,
 	EXIT_NOTAPPLIED = 6,
+	EXIT_NO_5GHZ = 7,
 };
 
 struct regd_rule {
@@ -567,6 +568,54 @@ static int nl_talk(int fd, const struct buf *msg, struct buf *reply,
 	}
 }
 
+/* One frame of a dump request. */
+typedef void (*nl_frame_fn)(void *ctx, const uint8_t *payload, size_t len);
+
+/* Send one dump request and hand every frame to *fn*.  NLMSG_DONE ends it. */
+static int nl_dump(int fd, const struct buf *msg, nl_frame_fn fn, void *ctx,
+		   char *err, size_t errlen)
+{
+	uint8_t raw[65536];
+
+	if (nl_send(fd, msg, err, errlen) < 0)
+		return -1;
+	for (;;) {
+		struct nlmsghdr *nlh;
+		ssize_t n;
+		int len;
+
+		n = recv(fd, raw, sizeof raw, 0);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			if (errno == EAGAIN || errno == EWOULDBLOCK)
+				return 0;
+			snprintf(err, errlen, "recv(netlink): %s", strerror(errno));
+			return -1;
+		}
+		len = (int)n;
+		for (nlh = (struct nlmsghdr *)raw; NLMSG_OK(nlh, (unsigned)len);
+		     nlh = NLMSG_NEXT(nlh, len)) {
+			if (nlh->nlmsg_type == NLMSG_DONE)
+				return 0;
+			if (nlh->nlmsg_type == NLMSG_ERROR) {
+				struct nlmsgerr *e = NLMSG_DATA(nlh);
+
+				if (e->error) {
+					errno = -e->error;
+					snprintf(err, errlen, "kernel: %s",
+						 strerror(errno));
+					return -1;
+				}
+				continue;
+			}
+			if (nlh->nlmsg_len < NLMSG_HDRLEN + GENL_HDRLEN)
+				continue;
+			fn(ctx, NLMSG_DATA(nlh), nlh->nlmsg_len - NLMSG_HDRLEN);
+		}
+	}
+}
+
 static int genl_open(int timeout_ms, char *err, size_t errlen)
 {
 	struct sockaddr_nl addr;
@@ -628,7 +677,8 @@ static void build_set_reg(struct buf *msg, const struct regd_domain *dom,
 	size_t rules;
 	unsigned i;
 
-	nla_add(&attrs, NL80211_ATTR_REG_ALPHA2, dom->alpha2, 2);
+	/* NLA_STRING requires the terminating NUL; raw alpha2 is only two bytes. */
+	nla_add(&attrs, NL80211_ATTR_REG_ALPHA2, dom->alpha2, sizeof(dom->alpha2));
 	nla_u8(&attrs, NL80211_ATTR_DFS_REGION, (uint8_t)dom->dfs_region);
 	rules = nla_begin(&attrs, NL80211_ATTR_REG_RULES);
 	for (i = 0; i < dom->n_rules; i++) {
@@ -917,6 +967,251 @@ static int send_set_reg(int fd, unsigned family, uint8_t version,
 	return rc;
 }
 
+/* ------------------------------------------------------------- wiphy dump -- */
+
+/* Why this exists: NL80211_CMD_SET_REG can fail with EINVAL for reasons that are
+ * environmental, not wire-format.  cfg80211 intersects the regdomain we send with
+ * what the driver advertises per channel, and this unit's FullMAC reports its 5 GHz
+ * channels at 0 dBm / passive.  An intersection with nothing in it is EINVAL, and
+ * then no userspace daemon can install a 5 GHz regdomain here - the vendor country
+ * lever is the only thing left.  So the failure path has to show the per-channel
+ * numbers instead of just "rejected". */
+#define REGD_CHAN_FLAG_DISABLED 0x1u
+#define REGD_CHAN_FLAG_NO_IR 0x2u
+#define REGD_CHAN_FLAG_RADAR 0x4u
+#define REGD_MAX_PHYS 4
+#define REGD_MAX_CHANS 256
+
+struct regd_chan {
+	unsigned freq_mhz;
+	unsigned tx_mbm;
+	unsigned flags;
+};
+
+struct regd_phy {
+	unsigned idx;
+	char name[32];
+	unsigned n_chans;
+	struct regd_chan chan[REGD_MAX_CHANS];
+};
+
+struct regd_phys {
+	unsigned n;
+	struct regd_phy phy[REGD_MAX_PHYS];
+};
+
+static struct regd_phy *regd_phy_slot(struct regd_phys *phys, unsigned idx)
+{
+	unsigned i;
+
+	for (i = 0; i < phys->n; i++)
+		if (phys->phy[i].idx == idx)
+			return &phys->phy[i];
+	if (phys->n >= REGD_MAX_PHYS)
+		return NULL;
+	memset(&phys->phy[phys->n], 0, sizeof phys->phy[phys->n]);
+	phys->phy[phys->n].idx = idx;
+	return &phys->phy[phys->n++];
+}
+
+/* One NLMSG payload of NL80211_CMD_GET_WIPHY. */
+static void wiphy_parse_frame(struct regd_phys *phys, const uint8_t *payload,
+			      size_t len)
+{
+	struct regd_phy *phy;
+	unsigned idx = 0;
+	uint8_t *p;
+	int rem;
+
+	if (len < GENL_HDRLEN)
+		return;
+	p = (uint8_t *)payload + GENL_HDRLEN;
+	rem = (int)(len - GENL_HDRLEN);
+	for (; nla_ok_((struct nlattr *)p, rem);
+	     p = (uint8_t *)nla_next_((struct nlattr *)p, &rem)) {
+		struct nlattr *a = (struct nlattr *)p;
+		unsigned type = a->nla_type & NLA_TYPE_MASK;
+
+		if (type == NL80211_ATTR_WIPHY && a->nla_len >= NLA_HDRLEN + 4)
+			idx = *(uint32_t *)nla_data_(a);
+	}
+	phy = regd_phy_slot(phys, idx);
+	if (!phy)
+		return;
+	p = (uint8_t *)payload + GENL_HDRLEN;
+	rem = (int)(len - GENL_HDRLEN);
+	for (; nla_ok_((struct nlattr *)p, rem);
+	     p = (uint8_t *)nla_next_((struct nlattr *)p, &rem)) {
+		struct nlattr *a = (struct nlattr *)p;
+		unsigned type = a->nla_type & NLA_TYPE_MASK;
+
+		if (type == NL80211_ATTR_WIPHY_NAME) {
+			size_t n = a->nla_len - NLA_HDRLEN;
+
+			if (n >= sizeof phy->name)
+				n = sizeof phy->name - 1;
+			memcpy(phy->name, nla_data_(a), n);
+			phy->name[n] = '\0';
+		} else if (type == NL80211_ATTR_WIPHY_BANDS) {
+			/* The children of WIPHY_BANDS are the bands themselves, and their
+			 * attribute type is a running index (1, 2, ...), not a
+			 * nl80211_band_attr value - so every child here is a band, and
+			 * FREQS is looked up inside it.  (Getting this one level wrong
+			 * yields channel "frequencies" that are really attribute headers.) */
+			uint8_t *bp = nla_data_(a);
+			int brem = (int)(a->nla_len - NLA_HDRLEN);
+
+			for (; nla_ok_((struct nlattr *)bp, brem);
+			     bp = (uint8_t *)nla_next_((struct nlattr *)bp, &brem)) {
+				struct nlattr *band = (struct nlattr *)bp;
+				uint8_t *xp = nla_data_(band);
+				int xrem = (int)(band->nla_len - NLA_HDRLEN);
+
+				for (; nla_ok_((struct nlattr *)xp, xrem);
+				     xp = (uint8_t *)nla_next_((struct nlattr *)xp, &xrem)) {
+					struct nlattr *freqs = (struct nlattr *)xp;
+					uint8_t *fp;
+					int frem;
+
+					if ((freqs->nla_type & NLA_TYPE_MASK) !=
+					    NL80211_BAND_ATTR_FREQS)
+						continue;
+					fp = nla_data_(freqs);
+					frem = (int)(freqs->nla_len - NLA_HDRLEN);
+					for (; nla_ok_((struct nlattr *)fp, frem);
+					     fp = (uint8_t *)nla_next_((struct nlattr *)fp, &frem)) {
+						struct nlattr *one = (struct nlattr *)fp;
+						uint8_t *q = nla_data_(one);
+						int qrem = (int)(one->nla_len - NLA_HDRLEN);
+						struct regd_chan ch;
+
+						if (phy->n_chans >= REGD_MAX_CHANS)
+							break;
+						memset(&ch, 0, sizeof ch);
+						for (; nla_ok_((struct nlattr *)q, qrem);
+						     q = (uint8_t *)nla_next_((struct nlattr *)q, &qrem)) {
+							struct nlattr *f = (struct nlattr *)q;
+							unsigned ftype =
+								f->nla_type & NLA_TYPE_MASK;
+
+							if (ftype ==
+							    NL80211_FREQUENCY_ATTR_FREQ &&
+							    f->nla_len >= NLA_HDRLEN + 4) {
+								ch.freq_mhz =
+									*(uint32_t *)nla_data_(f);
+							} else if (ftype ==
+								   NL80211_FREQUENCY_ATTR_MAX_TX_POWER &&
+								   f->nla_len >= NLA_HDRLEN + 4) {
+								ch.tx_mbm =
+									*(uint32_t *)nla_data_(f);
+							} else if (ftype ==
+								   NL80211_FREQUENCY_ATTR_DISABLED) {
+								ch.flags |= REGD_CHAN_FLAG_DISABLED;
+							} else if (ftype ==
+								   NL80211_FREQUENCY_ATTR_NO_IR) {
+								ch.flags |= REGD_CHAN_FLAG_NO_IR;
+							} else if (ftype ==
+								   NL80211_FREQUENCY_ATTR_RADAR) {
+								ch.flags |= REGD_CHAN_FLAG_RADAR;
+							}
+						}
+						if (ch.freq_mhz)
+							phy->chan[phy->n_chans++] = ch;
+					}
+				}
+			}
+		}
+	}
+}
+
+static void print_phys(const struct regd_phys *phys)
+{
+	unsigned i, j;
+
+	if (!phys->n) {
+		printf("wiphy: none registered (cfg80211 has no device)\n");
+		return;
+	}
+	for (i = 0; i < phys->n; i++) {
+		const struct regd_phy *phy = &phys->phy[i];
+		unsigned used = 0, usable5 = 0;
+		unsigned best5 = 0;
+
+		for (j = 0; j < phy->n_chans; j++) {
+			const struct regd_chan *ch = &phy->chan[j];
+			int is5 = ch->freq_mhz >= 4900 && ch->freq_mhz <= 6000;
+
+			if (is5) {
+				if (!(ch->flags & REGD_CHAN_FLAG_DISABLED) && ch->tx_mbm) {
+					usable5++;
+					if (!best5 || ch->tx_mbm > best5)
+						best5 = ch->tx_mbm;
+				}
+			}
+			if (!(ch->flags & REGD_CHAN_FLAG_DISABLED) && ch->tx_mbm)
+				used++;
+		}
+		printf("wiphy #%u %s: %u channels, %u with power > 0 mBm, "
+		       "5 GHz: %u usable (best %u.%02u dBm)\n",
+		       phy->idx, phy->name[0] ? phy->name : "?", phy->n_chans, used,
+		       usable5, best5 / 100, best5 % 100);
+		for (j = 0; j < phy->n_chans; j++) {
+			const struct regd_chan *ch = &phy->chan[j];
+			char flags[48];
+
+			if (ch->freq_mhz < 4900)
+				continue;	/* the 5 GHz story is the interesting one */
+			snprintf(flags, sizeof flags, "%s%s%s",
+				 (ch->flags & REGD_CHAN_FLAG_DISABLED) ? "DISABLED," : "",
+				 (ch->flags & REGD_CHAN_FLAG_NO_IR) ? "NO-IR," : "",
+				 (ch->flags & REGD_CHAN_FLAG_RADAR) ? "RADAR," : "");
+			printf("  5 GHz %u MHz  %u.%02u dBm  %s\n", ch->freq_mhz,
+			       ch->tx_mbm / 100, ch->tx_mbm % 100,
+			       flags[0] ? flags : "-");
+		}
+	}
+}
+
+static void wiphy_frame(void *ctx, const uint8_t *payload, size_t len)
+{
+	wiphy_parse_frame(ctx, payload, len);
+}
+
+/* Reads every wiphy.  Returns 0 with *phys filled. */
+static int read_phys(int fd, unsigned family, uint8_t version,
+		     struct regd_phys *phys, char *err, size_t errlen)
+{
+	struct buf msg = { 0 };
+	int rc;
+
+	memset(phys, 0, sizeof *phys);
+	put_headers(&msg, family, NLM_F_REQUEST | NLM_F_DUMP,
+		    NL80211_CMD_GET_WIPHY, version);
+	rc = nl_dump(fd, &msg, wiphy_frame, phys, err, errlen);
+	buf_free(&msg);
+	return rc;
+}
+
+/* True when no 5 GHz channel the driver advertises can carry power: the regdomain
+ * we send cannot survive the intersection, so EINVAL is not our bug. */
+static int no_usable_5ghz(const struct regd_phys *phys)
+{
+	unsigned i, j, total5 = 0, usable5 = 0;
+
+	for (i = 0; i < phys->n; i++) {
+		for (j = 0; j < phys->phy[i].n_chans; j++) {
+			const struct regd_chan *ch = &phys->phy[i].chan[j];
+
+			if (ch->freq_mhz < 4900 || ch->freq_mhz > 6000)
+				continue;
+			total5++;
+			if (!(ch->flags & REGD_CHAN_FLAG_DISABLED) && ch->tx_mbm)
+				usable5++;
+		}
+	}
+	return total5 > 0 && usable5 == 0;
+}
+
 /* --------------------------------------------------------------- modes -- */
 
 static const char *env_country(void)
@@ -1120,6 +1415,32 @@ static void write_status(const struct opts *o, const struct regd_domain *req,
 	fclose(f);
 }
 
+/* Diagnostic: what the driver advertises per channel, and whether a real
+ * regdomain could survive the intersection at all. */
+static int explain_phys(int fd, unsigned family, uint8_t version, int verbose)
+{
+	struct regd_phys phys;
+	char err[256] = "";
+	int unusable;
+
+	if (read_phys(fd, family, version, &phys, err, sizeof err) < 0) {
+		errmsg("cannot read the wiphy list: %s", err);
+		return EXIT_NETLINK;
+	}
+	if (verbose)
+		print_phys(&phys);
+	unusable = no_usable_5ghz(&phys);
+	if (unusable) {
+		errmsg("every 5 GHz channel the driver advertises has no usable "
+		       "power (0 dBm or disabled): cfg80211 can only intersect a "
+		       "regdomain, so NL80211_CMD_SET_REG answers EINVAL no matter "
+		       "what we send.  Only the vendor country lever can change this "
+		       "unit\'s 5 GHz channels: wl -i wlan0 country <XX>");
+		return EXIT_NO_5GHZ;
+	}
+	return EXIT_OK;
+}
+
 /* Read-only: what cfg80211 thinks right now.  Needs no privileges, so the
  * diagnostics and tests can use it on any kernel. */
 static int cmd_read(struct opts *o)
@@ -1152,6 +1473,32 @@ static int cmd_read(struct opts *o)
 	}
 	print_domain(&dom);
 	return EXIT_OK;
+}
+
+static int cmd_explain(struct opts *o)
+{
+	char err[256] = "";
+	unsigned family = 0;
+	uint8_t version = 1;
+	int fd;
+	int rc;
+
+	fd = genl_open(o->timeout_ms, err, sizeof err);
+	if (fd < 0) {
+		errmsg("%s", err);
+		return EXIT_NETLINK;
+	}
+	if (o->family_id > 0) {
+		family = (unsigned)o->family_id;
+	} else if (resolve_family(fd, "nl80211", &family, &version, err,
+				  sizeof err) < 0) {
+		errmsg("%s", err);
+		close(fd);
+		return EXIT_NETLINK;
+	}
+	rc = explain_phys(fd, family, version, 1);
+	close(fd);
+	return rc;
 }
 
 static int cmd_once(struct opts *o)
@@ -1225,8 +1572,30 @@ static int cmd_once(struct opts *o)
 
 	rc_set = send_set_reg(fd, family, version, &dom, err, sizeof err);
 	if (rc_set < 0) {
+		int why;
+
 		snprintf(detail, sizeof detail, "SET_REG: %s", err);
 		errmsg("NL80211_CMD_SET_REG for %s rejected: %s", dom.alpha2, err);
+		/* EINVAL from cfg80211 is almost never about our frame: the regdomain
+		 * is intersected with what the driver advertises, and this unit\'s
+		 * 5 GHz channels carry 0 dBm.  Show the numbers instead of a guess. */
+		why = explain_phys(fd, family, version, 1);
+		if (why == EXIT_NO_5GHZ) {
+			snprintf(detail, sizeof detail,
+				 "SET_REG: %s; the driver advertises no 5 GHz power "
+				 "to intersect with", err);
+			/* The status file must not claim the requested domain as the
+			 * effective one: read back what cfg80211 really keeps, and say
+			 * "unknown" rather than lie when even that fails. */
+			memset(&eff, 0, sizeof eff);
+			err[0] = '\0';
+			if (read_regdomain(fd, family, version, &eff, err,
+					   sizeof err) < 0)
+				snprintf(eff.alpha2, sizeof eff.alpha2, "??");
+			close(fd);
+			write_status(o, &dom, &eff, 0, detail);
+			return EXIT_NO_5GHZ;
+		}
 	} else {
 		logmsg("NL80211_CMD_SET_REG for %s accepted (%u rules, dfs_region %u)",
 		       dom.alpha2, dom.n_rules, dom.dfs_region);
@@ -1344,10 +1713,14 @@ static void usage(void)
 		"      Print the NL80211_CMD_SET_REG frame as hex (no privileges).\n"
 		"  regd --read [--family-id N]\n"
 		"      Print the regdomain cfg80211 reports right now (no privileges).\n"
+		"  regd --explain [--family-id N] [-v]\n"
+		"      Print every wiphy channel with its power and flags: that is what\n"
+		"      cfg80211 intersects a regdomain with (no privileges).\n"
 		"\n"
 		"Exit: 0 applied, 1 usage, 2 database unusable, 3 country unknown,\n"
 		"      4 netlink failure, 5 SET_REG rejected, 6 cfg80211 kept another\n"
-		"      country (driver manages its own regdomain).\n"
+		"      country (driver manages its own regdomain), 7 the driver\n"
+		"      advertises no 5 GHz power, so no regdomain can be applied at all.\n"
 		"Default country: --country, else SCOURGE_REGDOM, else WIFI_COUNTRY\n"
 		"from /rw_data/wifi/config.conf, else HU.\n"
 		"Database: --db, else /rw_data/wifi/regulatory.db, "
@@ -1368,8 +1741,8 @@ int main(int argc, char **argv)
 		const char *a = argv[i];
 
 		if (!strcmp(a, "--once") || !strcmp(a, "--listen") ||
-		    !strcmp(a, "--read") || !strcmp(a, "--dump") ||
-		    !strcmp(a, "--dump-message")) {
+		    !strcmp(a, "--read") || !strcmp(a, "--explain") ||
+		    !strcmp(a, "--dump") || !strcmp(a, "--dump-message")) {
 			o.mode = a + 2;
 		} else if (!strcmp(a, "--parse-uevent") && i + 1 < argc) {
 			o.mode = "parse-uevent";
@@ -1419,6 +1792,8 @@ int main(int argc, char **argv)
 		return cmd_dump(&o, 1);
 	if (!strcmp(o.mode, "read"))
 		return cmd_read(&o);
+	if (!strcmp(o.mode, "explain"))
+		return cmd_explain(&o);
 	if (!strcmp(o.mode, "once"))
 		return cmd_once(&o);
 	return cmd_listen(&o);
