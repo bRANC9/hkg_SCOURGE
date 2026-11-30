@@ -3,8 +3,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """05_verify_rootfs.py — verify a stage-1 TE2 envelope end to end.
 
-Verifies the car-validated build-5 layout and the build-6 WIP boot-message
-refresh (all firmware locales) — the stub/ELF checks are identical for both.
+Verifies the selected firmware profile's stage-1 layout. The default 260128
+profile is car-validated; the 260820 profile is offline-only WIP. The stub and
+ELF checks are shared across profiles, while the envelope, body and tar-entry
+sizes come from the selected lock file.
 
 Checks:
   1. envelope size == GENUINE_ENVELOPE_SIZE (879,126,179)
@@ -27,6 +29,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.environ.setdefault("SCOURGE_FIRMWARE_PROFILE", "260128")
 sys.path.insert(0, os.path.join(HERE, "payload"))
 from patch_validators import (ENGINE_PATCHES, SCDM_PATCHES,  # noqa: E402
                               DMCLIENT_PATCHES, LAUNCHER_PATCHES,
@@ -34,11 +37,26 @@ from patch_validators import (ENGINE_PATCHES, SCDM_PATCHES,  # noqa: E402
 from boot_message import (load_messages, qm_entry,  # noqa: E402
                           read_qm_messages, safety_keys, ts_entry)
 
-# config/firmware_locks.env
+# Defaults preserve the legacy 260128 invocation; main() overrides these from
+# the explicitly selected lock file before starting any verification.
 GEN_SIZE = 879126179
 BODY_SIZE = 879109759
 BASENAME = "mango-rootfs.tar.gz"
 GENUINE_TAR_ENTRIES = 66836
+
+
+def load_build_locks():
+    lock_file = os.environ.get("FIRMWARE_LOCKS", "config/firmware_locks.env")
+    if not os.path.isabs(lock_file):
+        lock_file = os.path.join(HERE, lock_file)
+    script = ('source "$1"; printf "%s\n" '
+              '"$GENUINE_ENVELOPE_SIZE" "$GENUINE_BODY_SIZE" '
+              '"$GENUINE_TAR_ENTRIES" "$GENUINE_BASENAME"')
+    values = subprocess.check_output(
+        ["bash", "-c", script, "bash", lock_file], text=True).splitlines()
+    if len(values) != 4:
+        raise SystemExit("invalid firmware lock output from %s" % lock_file)
+    return int(values[0]), int(values[1]), int(values[2]), values[3]
 NEW_FILES = [
     "./etc/initial_root/run_stuff_loader.sh",
     "./etc/initial_root/updater_guard.sh",
@@ -62,6 +80,9 @@ def main():
     ap.add_argument("--work", default=os.path.join(HERE, "work"))
     ap.add_argument("--toctou", default=os.path.join(HERE, "third_party/ioniq5-usb-toctou"))
     a = ap.parse_args()
+
+    global GEN_SIZE, BODY_SIZE, GENUINE_TAR_ENTRIES, BASENAME
+    GEN_SIZE, BODY_SIZE, GENUINE_TAR_ENTRIES, BASENAME = load_build_locks()
 
     key = os.environ.get("TE2_CONTENT_KEY")
     if not key:

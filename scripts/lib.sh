@@ -15,11 +15,26 @@ SCOURGE_ROOT="$(cd "$(dirname "$_lib_src")/.." && pwd)"
 unset _lib_src
 
 # --- paths ---------------------------------------------------------------------
-if [ -f "$SCOURGE_ROOT/config/paths.local.env" ]; then
-    source "$SCOURGE_ROOT/config/paths.local.env"
-elif [ -f "$SCOURGE_ROOT/config/paths.env.example" ]; then
+# Preserve explicit environment overrides while sourcing local/example defaults.
+# Precedence is environment > paths.local.env > paths.env.example.
+_path_vars=(PYTHON INPUT_DIR STOCK_PACKAGE THIRD_PARTY_DIR TOCTOU_REPO HKG_TOOLS_REPO
+            NUDL_BIN WORK_DIR OUT_DIR PI_HOST PI_USER PI_DIR PI_ROOTFS_LABEL PI_ROOTFS_PARTUUID)
+declare -A _path_env=()
+for _v in "${_path_vars[@]}"; do
+    if [ "${!_v+x}" = x ]; then _path_env["$_v"]="${!_v}"; fi
+done
+if [ -f "$SCOURGE_ROOT/config/paths.env.example" ]; then
     source "$SCOURGE_ROOT/config/paths.env.example"
 fi
+if [ -f "$SCOURGE_ROOT/config/paths.local.env" ]; then
+    source "$SCOURGE_ROOT/config/paths.local.env"
+fi
+for _v in "${_path_vars[@]}"; do
+    if [ "${_path_env[$_v]+set}" = set ]; then
+        printf -v "$_v" '%s' "${_path_env[$_v]}"
+    fi
+done
+unset _path_vars _path_env _v
 
 PYTHON="${PYTHON:-.venv/bin/python}"
 INPUT_DIR="${INPUT_DIR:-input}"
@@ -47,7 +62,13 @@ for _v in PYTHON INPUT_DIR STOCK_PACKAGE THIRD_PARTY_DIR TOCTOU_REPO \
 done
 
 # --- firmware locks -------------------------------------------------------------
-source "$SCOURGE_ROOT/config/firmware_locks.env"
+FIRMWARE_LOCKS="${FIRMWARE_LOCKS:-config/firmware_locks.env}"
+case "$FIRMWARE_LOCKS" in
+    /*) ;;
+    *) FIRMWARE_LOCKS="$SCOURGE_ROOT/$FIRMWARE_LOCKS" ;;
+esac
+[ -f "$FIRMWARE_LOCKS" ] || { echo "ERROR: firmware lock file missing: $FIRMWARE_LOCKS" >&2; return 1; }
+source "$FIRMWARE_LOCKS"
 
 # --- TE2 content key -------------------------------------------------------------
 # NEVER hardcoded here. config/key.local (gitignored) or $TE2_CONTENT_KEY.

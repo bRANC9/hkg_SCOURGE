@@ -110,7 +110,7 @@ echo "== firmware audit"
 PY="$PYTHON"; [ -x "$PY" ] || PY=python3
 "$PY" "$SCOURGE_ROOT/scripts/01b_audit_inputs.py" \
     --layout staged --root "$INPUT_DIR" \
-    --locks "$SCOURGE_ROOT/config/firmware_locks.env"
+    --locks "$FIRMWARE_LOCKS"
 
 echo
 echo "== staged input gates:"
