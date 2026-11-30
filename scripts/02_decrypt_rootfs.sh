@@ -19,7 +19,7 @@ SRC="$INPUT_DIR/mango-rootfs.tar.gz"
 OUT="$WORK_DIR/stock-plain.tar.gz"
 
 [ -f "$SRC" ] || { echo "missing $SRC (run 01_stage_inputs.sh)" >&2; exit 1; }
-lock_check_or_die "$SRC" "" "rootfs" || true
+# The official envelope is pinned by the MD5 check below; there is no SHA pin.
 [ "$(md5sum "$SRC" | cut -d' ' -f1)" = "$GENUINE_MD5" ] || {
     echo "ERROR: rootfs md5 mismatch (want $GENUINE_MD5)" >&2; exit 1; }
 
@@ -33,6 +33,12 @@ fi
 echo "== gates"
 SZ="$(stat -c%s "$OUT")"
 [ "$SZ" = "$GENUINE_BODY_SIZE" ] || { echo "ERROR: plaintext size $SZ != $GENUINE_BODY_SIZE" >&2; exit 1; }
+if [ -n "${GENUINE_PLAINTEXT_SHA256:-}" ]; then
+    GOT="$(sha256sum "$OUT" | cut -d' ' -f1)"
+    [ "$GOT" = "$GENUINE_PLAINTEXT_SHA256" ] || {
+        echo "ERROR: plaintext sha256 $GOT != $GENUINE_PLAINTEXT_SHA256" >&2; exit 1; }
+    echo "  plaintext sha256 OK"
+fi
 gzip -t "$OUT"
 sha256sum "$OUT"
 ls -la "$OUT"
