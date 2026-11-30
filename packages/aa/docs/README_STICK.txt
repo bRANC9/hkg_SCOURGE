@@ -17,7 +17,13 @@ Put an empty `aa_arm` file at the stick root and run the stick again.  The stage
 backs up /etc/setup_bt_patchram.sh and patches it so the next boot starts vbtd
 through the AA wrapper.  The wrapper falls back to the vendor vbtd and restores
 the original boot script if vbtd does not stay alive; after two failed boots it
-disarms automatically.  Restore removes the marker, shim and boot-script patch.
+disarms automatically.
+
+Add an empty `aa_reboot` file next to `aa_arm` to request one clean reboot.  The
+AA stage consumes the marker (`aa_reboot.done`) and leaves a request; the combo
+master reboots only after every stage and diagnostic has finished, so a
+multi-package install is not truncated.  Leaving the stick in cannot create a
+boot loop.  Restore removes the shim, helpers and boot-script patch.
 
 Activation environment (manual, parked only):
 
