@@ -228,6 +228,32 @@ static int g_door_attempts = 0;
 static int64_t g_door_deadline_ms = 0;
 static int64_t g_door_last_ms = 0;
 static char g_door_msg[64] = "unknown";
+
+/* Projection+/AA EV publication from the factory AppPHEVModel via BatteryPage.
+ * These are display-model values, not new CAN decodes; the timestamp keeps
+ * stale UI data visible in /status. */
+typedef struct {
+    bool valid;
+    int64_t ms;
+    int soc_permille;
+    int capacity_wh;
+    int power_w;
+    int consumption_w;
+    int target_soc;
+    bool charging;
+    bool fast_charge;
+    int remain_min;
+    int v2l_target;
+    int v2l_remain_min;
+    bool conditioning;
+    bool conditioning_known;
+    bool winter;
+    bool winter_known;
+    int low_soc;
+} ev_publication;
+static ev_publication g_ev_pub = { .soc_permille = -1, .capacity_wh = -1, .power_w = -1, .consumption_w = -1,
+                                   .target_soc = -1, .remain_min = -1, .v2l_target = -1,
+                                   .v2l_remain_min = -1, .low_soc = -1 };
 /* The micom only accepts CAN-send calls from a small set of process names
  * (see docs/MICOM_WHITELIST.md).  The installer ships this helper as
  * "CANService"; it stays alive briefly so the micom's /proc/<pid>/exe check
@@ -1398,6 +1424,8 @@ static size_t build_status(char *buf, size_t sz)
                  g_gear_frame[0], g_gear_frame[1], g_gear_frame[2], g_gear_frame[3],
                  g_gear_frame[4], g_gear_frame[5], g_gear_frame[6], g_gear_frame[7]);
     }
+    const bool ev_ok = g_ev_pub.valid && now_ms() - g_ev_pub.ms <= 15000;
+    const long long ev_age = g_ev_pub.valid ? now_ms() - g_ev_pub.ms : -1;
     return (size_t)snprintf(
         buf, sz,
         "{\"ok\":true,\"state\":\"%s\",\"precond_raw\":%d,"
@@ -1427,7 +1455,13 @@ static size_t build_status(char *buf, size_t sz)
         "\"micom_name\":\"%s\",\"micom_path\":\"%s\","
         "\"dump_state\":\"%s\",\"dump_message\":\"%s\",\"dump_dir\":\"%s\","
         "\"home_seq\":%d,\"home_source\":\"%s\",\"last_app_key\":%d,"
-        "\"home_monitor\":%s}\n",
+        "\"home_monitor\":%s,"
+        "\"ev_valid\":%s,\"ev_age_ms\":%lld,\"ev_soc_permille\":%d,\"ev_capacity_wh\":%d,"
+        "\"ev_power_w\":%d,\"ev_consumption_w\":%d,\"ev_target_soc\":%d,"
+        "\"ev_charging\":%s,\"ev_fast_charge\":%s,\"ev_remain_min\":%d,"
+        "\"ev_v2l_target\":%d,\"ev_v2l_remain_min\":%d,"
+        "\"ev_conditioning\":%s,\"ev_conditioning_known\":%s,"
+        "\"ev_winter\":%s,\"ev_winter_known\":%s,\"ev_low_soc\":%d}\n",
         state_name(), g_precond_raw,
         precond_confirmed ? "true" : "false",
         g_batt_min_c, g_batt_valid ? "true" : "false",
@@ -1464,12 +1498,22 @@ static size_t build_status(char *buf, size_t sz)
         mn, mp,
         ds, dm, dd,
         g_home_seq, g_home_source, g_last_app_key,
-        g_home_monitor ? "true" : "false");
+        g_home_monitor ? "true" : "false",
+        ev_ok ? "true" : "false", ev_age,
+        g_ev_pub.soc_permille, g_ev_pub.capacity_wh, g_ev_pub.power_w, g_ev_pub.consumption_w,
+        g_ev_pub.target_soc,
+        g_ev_pub.charging ? "true" : "false",
+        g_ev_pub.fast_charge ? "true" : "false", g_ev_pub.remain_min,
+        g_ev_pub.v2l_target, g_ev_pub.v2l_remain_min,
+        g_ev_pub.conditioning ? "true" : "false",
+        g_ev_pub.conditioning_known ? "true" : "false",
+        g_ev_pub.winter ? "true" : "false",
+        g_ev_pub.winter_known ? "true" : "false", g_ev_pub.low_soc);
 }
 
 static void write_status_file(void)
 {
-    char buf[3072];
+    char buf[6144];
     build_status(buf, sizeof(buf));
     (void)write_atomic_file(g_status_path, buf, strlen(buf));
 }
@@ -2136,6 +2180,73 @@ static bool query_get(const char *query, const char *name, char *out, size_t n)
     return false;
 }
 
+static const char *ev_json_value(const char *json, const char *key)
+{
+    char pat[48];
+    snprintf(pat, sizeof pat, "\"%s\"", key);
+    const char *p = strstr(json, pat);
+    if (!p) return NULL;
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p++ != ':') return NULL;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    return p;
+}
+
+static bool ev_json_ll(const char *json, const char *key, long long *out)
+{
+    const char *p = ev_json_value(json, key);
+    if (!p) return false;
+    char *end = NULL;
+    long long v = strtoll(p, &end, 10);
+    if (end == p) return false;
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') end++;
+    if (*end != ',' && *end != '}') return false;
+    *out = v;
+    return true;
+}
+
+static int ev_json_bool(const char *json, const char *key)
+{
+    const char *p = ev_json_value(json, key);
+    if (!p) return -1;
+    if (!strncmp(p, "true", 4)) return 1;
+    if (!strncmp(p, "false", 5)) return 0;
+    return -1;
+}
+
+static bool ev_parse_publication(const char *json)
+{
+    if (!json) return false;
+    long long capacity = 0, v = 0;
+    if (!ev_json_ll(json, "capacity_wh", &capacity) || capacity <= 0 || capacity > 500000)
+        return false;
+    ev_publication n = g_ev_pub;
+    n.soc_permille = ev_json_ll(json, "soc_permille", &v) && v >= -1 && v <= 1000 ? (int)v : -1;
+    n.capacity_wh = (int)capacity;
+    n.power_w = ev_json_ll(json, "power_w", &v) && v >= -1000000 && v <= 1000000 ? (int)v : -1;
+    n.consumption_w = ev_json_ll(json, "consumption_w", &v) && v >= -1 && v <= 1000000 ? (int)v : -1;
+    n.target_soc = ev_json_ll(json, "target_soc", &v) && v >= -1 && v <= 100 ? (int)v : -1;
+    n.remain_min = ev_json_ll(json, "remain_min", &v) && v >= -1 && v <= 100000 ? (int)v : -1;
+    n.v2l_target = ev_json_ll(json, "v2l_target", &v) && v >= -1 && v <= 100 ? (int)v : -1;
+    n.v2l_remain_min = ev_json_ll(json, "v2l_remain_min", &v) && v >= -1 && v <= 100000 ? (int)v : -1;
+    n.low_soc = ev_json_ll(json, "low_soc", &v) && v >= -1 && v <= 100 ? (int)v : -1;
+    int c = ev_json_bool(json, "charging");
+    int f = ev_json_bool(json, "fast_charge");
+    int cond = ev_json_bool(json, "conditioning");
+    int winter = ev_json_bool(json, "winter");
+    n.charging = c == 1;
+    n.fast_charge = f == 1;
+    n.conditioning_known = cond >= 0;
+    n.conditioning = cond == 1;
+    n.winter_known = winter >= 0;
+    n.winter = winter == 1;
+    n.valid = true;
+    n.ms = now_ms();
+    g_ev_pub = n;
+    return true;
+}
+
 static void http_handle(int fd)
 {
     char req[2048];
@@ -2158,7 +2269,7 @@ static void http_handle(int fd)
         query = q + 1;
     }
 
-    char body[3072];
+    char body[6144];
     const char *reply_body = body;
     int code = 200;
 
@@ -2198,6 +2309,15 @@ static void http_handle(int fd)
             snprintf(body, sizeof(body),
                      "{\"ok\":false,\"error\":\"%s\"}\n",
                      g_dump_message[0] ? g_dump_message : "log dump failed");
+        }
+    } else if (!strcmp(method, "POST") && !strcmp(path, "/ev")) {
+        char *sep = strstr(req, "\r\n\r\n");
+        if (!sep || !ev_parse_publication(sep + 4)) {
+            code = 400;
+            snprintf(body, sizeof(body),
+                     "{\"ok\":false,\"error\":\"invalid ev publication\"}\n");
+        } else {
+            snprintf(body, sizeof(body), "{\"ok\":true}\n");
         }
     } else if (!strcmp(method, "POST") && !strcmp(path, "/start")) {
         if (request_start() == 0) {
@@ -2529,7 +2649,7 @@ int main(int argc, char **argv)
             tick_state(now_ms());
             tick_chargedoor(now_ms());
         }
-        char buf[3072];
+        char buf[6144];
         build_status(buf, sizeof(buf));
         fputs(buf, stdout);
         close(g_can_fd);

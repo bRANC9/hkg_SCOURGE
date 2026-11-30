@@ -36,8 +36,10 @@ def send(s, can_id, data):
     s.send(struct.pack("=IB3x8s", can_id, len(data), bytes(data)))
 
 
-def http(path, method="GET"):
-    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", method=method)
+def http(path, method="GET", body=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", method=method, data=data,
+                                 headers={"Content-Type": "application/json"} if data else {})
     with urllib.request.urlopen(req, timeout=2) as r:
         return json.loads(r.read().decode())
 
@@ -196,6 +198,27 @@ def main():
         assert os.path.isfile(os.path.join(bundles[-1], "state.txt"))
         assert os.path.isfile(os.path.join(bundles[-1], "status.json"))
         print("logs endpoint + manual USB dump ok:", bundles[-1])
+
+        # ---- EV publication from BatteryPage -> /status for the AA bridge ----
+        r = http("/ev", "POST", {
+            "soc_permille": 640, "capacity_wh": 80000, "power_w": 12000, "consumption_w": 15000,
+            "target_soc": 80, "charging": False, "fast_charge": False,
+            "remain_min": -1, "v2l_target": 20, "v2l_remain_min": 120,
+            "conditioning": True, "winter": False, "low_soc": 20,
+        })
+        assert r["ok"] is True, r
+        st = http("/status")
+        assert st["ev_valid"] is True and st["ev_capacity_wh"] == 80000, st
+        assert st["ev_soc_permille"] == 640, st
+        assert st["ev_target_soc"] == 80 and st["ev_power_w"] == 12000, st
+        assert st["ev_conditioning"] is True and st["ev_conditioning_known"] is True, st
+        assert st["ev_winter_known"] is True and st["ev_low_soc"] == 20, st
+        try:
+            http("/ev", "POST", {"capacity_wh": 0})
+            raise AssertionError("invalid EV publication accepted")
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+        print("EV publication /status fields ok")
 
         # ---- no 0x2AD on this bus: start/stop still send the bursts ----
         send(s, 0x2FC, [0x0A, 0, 7, 8, 0, 0, 0x90, 0x9D])

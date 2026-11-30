@@ -14,6 +14,8 @@
  *                                 charge= (W), discharge= (W), regen=0|1 override
  *                                 the built-in example, so the probe can be run
  *                                 with the numbers the car actually shows
+ *   status [path]                 read a Battery daemon /status JSON (stdin when
+ *                                 no path is given) and emit the EV model body
  *   gear                          the SensorEventIndication body with gear PARK
  *   parse-discovery               read a ServiceDiscoveryRequest body on stdin and
  *                                 print "device_name=<name>"
@@ -31,6 +33,7 @@
 #include "../src/aa_control.h"
 #include "../src/aa_nav.h"
 #include "../src/aa_sensor.h"
+#include "../src/aa_vehicle_status.h"
 
 #define AA_DUMP_MAX_INPUT 512u
 
@@ -127,6 +130,63 @@ static int mode_ev_model(int argc, char **argv)
     if (aa_sensor_encode_ev_energy(&vehicle, payload, sizeof payload, &payload_len) != AA_SENSOR_OK)
         return 1;
     if (payload_len < 2u)
+        return 1;
+    write_bytes(payload + 2u, payload_len - 2u);
+    return 0;
+}
+
+static size_t read_all(FILE *stream, char *out, size_t cap)
+{
+    if (stream == NULL || out == NULL || cap == 0u)
+        return 0u;
+    size_t used = 0u;
+    while (used + 1u < cap) {
+        const size_t got = fread(out + used, 1u, cap - used - 1u, stream);
+        used += got;
+        if (got == 0u)
+            break;
+    }
+    out[used] = '\0';
+    return used;
+}
+
+static int mode_status(const char *path)
+{
+    char json[8192];
+    FILE *stream = stdin;
+    if (path != NULL) {
+        stream = fopen(path, "rb");
+        if (stream == NULL) {
+            (void)fprintf(stderr, "cannot open %s\n", path);
+            return 1;
+        }
+    }
+    const size_t len = read_all(stream, json, sizeof json);
+    if (stream != stdin)
+        (void)fclose(stream);
+
+    aa_vehicle_status status;
+    aa_sensor_vehicle vehicle;
+    const aa_vehicle_status_result parsed =
+        aa_vehicle_status_parse(json, len, &status);
+    if (parsed != AA_VEHICLE_STATUS_OK) {
+        (void)fprintf(stderr, "status parse: %s\n",
+                      aa_vehicle_status_result_name(parsed));
+        return 1;
+    }
+    const aa_vehicle_status_result converted =
+        aa_vehicle_status_to_vehicle(&status, &vehicle);
+    if (converted != AA_VEHICLE_STATUS_OK) {
+        (void)fprintf(stderr, "status vehicle: %s\n",
+                      aa_vehicle_status_result_name(converted));
+        return 1;
+    }
+
+    uint8_t payload[AA_SENSOR_MAX_PAYLOAD];
+    size_t payload_len = 0u;
+    if (aa_sensor_encode_ev_energy(&vehicle, payload, sizeof payload, &payload_len) !=
+            AA_SENSOR_OK ||
+        payload_len < 2u)
         return 1;
     write_bytes(payload + 2u, payload_len - 2u);
     return 0;
@@ -299,15 +359,17 @@ int main(int argc, char **argv)
 
     if (mode == NULL || strcmp(mode, "--help") == 0) {
         (void)fprintf(stderr,
-                      "usage: aa_dump discovery-response|ev-model [k=v ...]|gear|parse-discovery|"
-                      "nav-turn [hex]|nav-state [hex]|nav-legacy [hex]|nav-distance [hex]|"
-                      "nav-notification [hex]\n");
+                      "usage: aa_dump discovery-response|ev-model [k=v ...]|status [path]|gear|"
+                      "parse-discovery|nav-turn [hex]|nav-state [hex]|nav-legacy [hex]|"
+                      "nav-distance [hex]|nav-notification [hex]\n");
         return 0;
     }
     if (strcmp(mode, "discovery-response") == 0)
         return mode_discovery_response();
     if (strcmp(mode, "ev-model") == 0)
         return mode_ev_model(argc, argv);
+    if (strcmp(mode, "status") == 0)
+        return mode_status(hex);
     if (strcmp(mode, "gear") == 0)
         return mode_gear();
     if (strcmp(mode, "parse-discovery") == 0)

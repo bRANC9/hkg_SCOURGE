@@ -52,6 +52,7 @@ Item {
         homeSeqBaseline = -1
         openedAt = Date.now()
         refresh()
+        publishEv()
     }
     function close() {
         requested = false
@@ -235,6 +236,129 @@ Item {
         if (heatInstantW <= 0) return "0 W"
         return (heatInstantW / 1000).toFixed(2) + " kW"
     }
+
+    // ---- EV data published to battery_daemon -> AA bridge ----
+    property bool evValid: false
+    property int evCapacityWh: -1
+    property int evPowerW: -1
+    property int evConsumptionW: -1
+    property int evTargetSoc: -1
+    property bool evCharging: false
+    property bool evFastCharge: false
+    property int evRemainMin: -1
+    property int evV2lTarget: -1
+    property int evV2lRemainMin: -1
+    property bool evConditioning: false
+    property bool evConditioningKnown: false
+    property bool evWinter: false
+    property bool evWinterKnown: false
+    property int evLowSoc: -1
+
+    readonly property bool evFast: {
+        if (typeof AppPHEVModel === "undefined") return false
+        return AppPHEVModel.fastChgSts === true && AppPHEVModel.stdChgSts !== true
+    }
+    readonly property real evCapacityKwh: {
+        if (typeof AppPHEVModel === "undefined") return -1
+        var v = AppPHEVModel.batCapacity
+        return (typeof v === "number" && v > 0) ? v : -1
+    }
+    readonly property real evPowerKw: {
+        if (typeof AppPHEVModel === "undefined") return -1
+        var v = AppPHEVModel.pwrInstantDrivingKw
+        return (typeof v === "number" && isFinite(v)) ? v : -1
+    }
+    readonly property real evConsumptionPower: {
+        if (typeof AppPHEVModel === "undefined") return -1
+        var v = AppPHEVModel.consumptionPower
+        return (typeof v === "number" && v >= 0) ? v : -1
+    }
+    readonly property int evTarget: {
+        if (typeof AppPHEVModel === "undefined") return -1
+        var v = evFast ? AppPHEVModel.batChgLvlFast : AppPHEVModel.batChgLvlNormal
+        return (typeof v === "number" && v >= 0 && v <= 100) ? v : -1
+    }
+    readonly property int evRemain: {
+        if (typeof AppPHEVModel === "undefined") return -1
+        var v = evFast ? AppPHEVModel.fastChgRemTime : AppPHEVModel.portChgRemTime
+        return (typeof v === "number" && v >= 0 && v !== 65535) ? v : -1
+    }
+    readonly property int evV2lTargetValue: {
+        if (typeof AppPHEVModel === "undefined") return -1
+        var v = AppPHEVModel.dischargingLevel
+        return (typeof v === "number" && v >= 0 && v <= 100) ? v : -1
+    }
+    readonly property int evV2lRemain: {
+        if (typeof AppPHEVModel === "undefined") return -1
+        var v = AppPHEVModel.V2LDischargeTime
+        return (typeof v === "number" && v >= 0 && v !== 65535) ? v : -1
+    }
+    readonly property bool evConditioningValue: {
+        if (typeof AppPHEVModel === "undefined") return false
+        return AppPHEVModel.batteryConditionMode === true
+               || AppPHEVModel.batteryConditionMode === 1
+    }
+    readonly property bool evConditioningPresent: {
+        if (typeof AppPHEVModel === "undefined") return false
+        var v = AppPHEVModel.batteryConditionMode
+        return typeof v === "boolean" || typeof v === "number"
+    }
+    readonly property bool evWinterValue: {
+        if (typeof AppPHEVModel === "undefined") return false
+        return AppPHEVModel.winterMode === true || AppPHEVModel.winterMode === 1
+    }
+    readonly property bool evWinterPresent: {
+        if (typeof AppPHEVModel === "undefined") return false
+        if (AppPHEVModel.winterModeAvailable === false) return false
+        var v = AppPHEVModel.winterMode
+        return typeof v === "boolean" || typeof v === "number"
+    }
+    readonly property int evLowSocValue: {
+        if (typeof AppPHEVModel === "undefined") return -1
+        var v = AppPHEVModel.percentLowSoc
+        return (typeof v === "number" && v >= 0 && v <= 100) ? v : -1
+    }
+
+    function fmtMinutes(m) {
+        if (m < 60) return m + " min"
+        return Math.floor(m / 60) + " h " + (m % 60) + " min"
+    }
+    function publishEv() {
+        if (typeof AppPHEVModel === "undefined" || !serviceOk) return
+        if (evCapacityKwh <= 0) return
+        var p = {
+            soc_permille: socValid ? Math.round(socPct * 10) : -1,
+            capacity_wh: Math.round(evCapacityKwh * 1000),
+            power_w: evPowerKw >= 0 ? Math.round(evPowerKw * 1000) : -1,
+            consumption_w: evConsumptionPower >= 0 ? Math.round(evConsumptionPower) : -1,
+            target_soc: evTarget,
+            charging: AppPHEVModel.batChgSts === true,
+            fast_charge: evFast,
+            remain_min: evRemain,
+            v2l_target: evV2lTargetValue,
+            v2l_remain_min: evV2lRemain,
+            low_soc: evLowSocValue
+        }
+        if (evConditioningPresent) p.conditioning = evConditioningValue
+        if (evWinterPresent) p.winter = evWinterValue
+        var xhr = new XMLHttpRequest()
+        xhr.open("POST", "http://127.0.0.1:8088/ev")
+        xhr.setRequestHeader("Content-Type", "application/json")
+        xhr.send(JSON.stringify(p))
+    }
+    readonly property string evCapacityText: {
+        if (!evValid || evCapacityWh <= 0) return "EV data \u2014"
+        return "Cap " + (evCapacityWh / 1000).toFixed(1) + " kWh"
+    }
+    readonly property string evChargeText: {
+        if (!evValid) return "Open Battery tab to publish"
+        var parts = []
+        if (evCharging) parts.push(evFastCharge ? "Fast charging" : "Charging")
+        if (evTargetSoc >= 0) parts.push("target " + evTargetSoc + "%")
+        if (evRemainMin >= 0) parts.push(fmtMinutes(evRemainMin))
+        if (evPowerW !== 0) parts.push((evPowerW / 1000).toFixed(1) + " kW")
+        return parts.length ? parts.join(" \u00b7 ") : "EV data ready"
+    }
     // Preconditioning state comes from the daemon (0x2AD), never from the
     // rounded electricity-use share.
     readonly property bool heaterActive: heaterState === "preparing" || heaterState === "active"
@@ -361,6 +485,21 @@ Item {
         dumpState = d.dump_state || "idle"
         dumpMessage = d.dump_message || ""
         dumpDir = d.dump_dir || ""
+        evValid = d.ev_valid === true
+        evCapacityWh = (typeof d.ev_capacity_wh === "number") ? d.ev_capacity_wh : -1
+        evPowerW = (typeof d.ev_power_w === "number") ? d.ev_power_w : -1
+        evConsumptionW = (typeof d.ev_consumption_w === "number") ? d.ev_consumption_w : -1
+        evTargetSoc = (typeof d.ev_target_soc === "number") ? d.ev_target_soc : -1
+        evCharging = d.ev_charging === true
+        evFastCharge = d.ev_fast_charge === true
+        evRemainMin = (typeof d.ev_remain_min === "number") ? d.ev_remain_min : -1
+        evV2lTarget = (typeof d.ev_v2l_target === "number") ? d.ev_v2l_target : -1
+        evV2lRemainMin = (typeof d.ev_v2l_remain_min === "number") ? d.ev_v2l_remain_min : -1
+        evConditioning = d.ev_conditioning === true
+        evConditioningKnown = d.ev_conditioning_known === true
+        evWinter = d.ev_winter === true
+        evWinterKnown = d.ev_winter_known === true
+        evLowSoc = (typeof d.ev_low_soc === "number") ? d.ev_low_soc : -1
         var _seq = (typeof d.home_seq === "number") ? d.home_seq : 0
         // Cumulative counter: only a GROWTH after open is a Home/Star press.
         // The file mirror can lag the HTTP status, and a drop must not close.
@@ -577,6 +716,14 @@ Item {
     Connections {
         target: (typeof AppNModeModel !== "undefined") ? AppNModeModel : null
         onSignalGEAR_TYPE: function(value) { root.rawGear = value }
+    }
+
+    Timer {
+        interval: 5000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: root.publishEv()
     }
 
     Timer {
@@ -854,6 +1001,26 @@ Item {
                 font.pixelSize: ConstantModel.FONT_SIZE_42
                 textBold: true
                 color: root.socLow ? "#FFB300" : "#FFFFFF"
+            }
+            QText {
+                x: 300
+                y: 42
+                width: 242
+                horizontalAlignment: Text.AlignRight
+                text: root.evCapacityText
+                font.pixelSize: ConstantModel.FONT_SIZE_21
+                color: root.evValid ? "#FFFFFF" : "#7A7A7A"
+                elide: Text.ElideRight
+            }
+            QText {
+                x: 300
+                y: 70
+                width: 242
+                horizontalAlignment: Text.AlignRight
+                text: root.evChargeText
+                font.pixelSize: ConstantModel.FONT_SIZE_18
+                color: root.evValid ? "#4CAF50" : "#7A7A7A"
+                elide: Text.ElideRight
             }
 
             Rectangle {

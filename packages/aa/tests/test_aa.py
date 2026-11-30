@@ -59,6 +59,16 @@ PROGRAMS = [
         ["src/aa_proto.c", "src/aa_channels.c", "src/aa_sensor.c", "tests/aa_sensor_test.c"],
     ),
     (
+        "aa_vehicle_status",
+        [
+            "src/aa_proto.c",
+            "src/aa_channels.c",
+            "src/aa_sensor.c",
+            "src/aa_vehicle_status.c",
+            "tests/aa_vehicle_status_test.c",
+        ],
+    ),
+    (
         "aa_session",
         [
             "src/aa_wire.c",
@@ -115,6 +125,7 @@ PROGRAMS = [
             "src/aa_control.c",
             "src/aa_sensor.c",
             "src/aa_nav.c",
+            "src/aa_vehicle_status.c",
             "tests/aa_dump.c",
         ],
     ),
