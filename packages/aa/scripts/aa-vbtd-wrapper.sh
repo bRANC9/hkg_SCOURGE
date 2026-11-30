@@ -39,11 +39,11 @@ cat > "$GEN" <<EOF
 BASE="$BASE"
 REAL="$REAL"
 LINK="$LINK"
-export AA_BOOTSTRAP_RUN=1
-export AA_BOOTSTRAP_ENDPOINT=/rw_data/wifi/aa_endpoint.conf
-export AA_BOOTSTRAP_LOG="$BASE/aa_bootstrap.log"
-export LD_PRELOAD="$BASE/bt/libaa_bootstrap.so"
-"$REAL" "\$@" &
+env AA_BOOTSTRAP_RUN=1 \\
+    AA_BOOTSTRAP_ENDPOINT=/rw_data/wifi/aa_endpoint.conf \\
+    AA_BOOTSTRAP_LOG="$BASE/aa_bootstrap.log" \\
+    LD_PRELOAD="$BASE/bt/libaa_bootstrap.so" \\
+    "$REAL" "\$@" &
 child=\$!
 (
     sleep "\${AA_GUARD_SLEEP:-15}"

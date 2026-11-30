@@ -44,7 +44,7 @@ elif [ -f "$RW_DIR/backup/setup_bt_patchram.sh.orig" ]; then
     boot_restored=yes
 fi
 rm -f "$RW_DIR/bt/libaa_bootstrap.so" || fail "cannot remove libaa_bootstrap.so"
-rm -f "$RW_DIR/bin/aa-vbtd-wrapper.sh" "$RW_DIR/bin/aa-disarm.sh" 2>/dev/null || true
+rm -f "$RW_DIR/bin/aa-vbtd-wrapper.sh" "$RW_DIR/bin/aa-disarm.sh" "$RW_DIR/bin/aa-arm-now.sh" 2>/dev/null || true
 rm -f "$RW_DIR/ARMED" "$RW_DIR/tries" "$RW_DIR/vbtd_real" "$RW_DIR/reboot_requested" 2>/dev/null || true
 rm -f "$RW_DIR/ACTIVATION.txt" || true
 rmdir "$RW_DIR/bt" 2>/dev/null || true

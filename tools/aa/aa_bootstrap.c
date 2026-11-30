@@ -35,6 +35,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,6 +74,26 @@ typedef struct {
 static aa_bootstrap_ctx g_ctx;
 static int g_log_fd = -1;
 static bool g_armed;
+
+#include <errno.h>
+
+/* Local decimal parser: atoi() compiled against a newer host glibc redirects to
+ * __isoc23_strtol, which the unit's glibc 2.25 does not export.  The shim is
+ * built with host headers and linked against the target libc, so it must not
+ * depend on that redirect. */
+static unsigned parse_uint(const char *text)
+{
+    unsigned value = 0u;
+    if (text == NULL)
+        return 0u;
+    while (*text >= '0' && *text <= '9') {
+        if (value > (UINT_MAX - (unsigned)(*text - '0')) / 10u)
+            return value;
+        value = value * 10u + (unsigned)(*text - '0');
+        text++;
+    }
+    return value;
+}
 
 static void bs_log(const char *fmt, ...)
 {
@@ -127,7 +148,7 @@ static bool load_endpoint(aa_ap_endpoint *endpoint)
         } else if (!strcmp(line, "address")) {
             snprintf(addr, sizeof addr, "%s", value);
         } else if (!strcmp(line, "port")) {
-            port = (unsigned)atoi(value);
+            port = parse_uint(value);
         }
     }
     fclose(f);
@@ -159,14 +180,25 @@ static bool register_sdp(aa_bootstrap_ctx *ctx)
         0x4Du, 0xE1u, 0x7Au, 0x00u, 0x52u, 0xCBu, 0x11u, 0xE6u,
         0xBDu, 0xF4u, 0x08u, 0x00u, 0x20u, 0x0Cu, 0x9Au, 0x66u
     };
+    bs_log("sdp: creating record");
     uint32_t handle = ctx->api.sdp_create_record ? ctx->api.sdp_create_record() : 0u;
+    bs_log("sdp: record handle %u", handle);
     if (handle == 0u) {
         bs_log("sdp: CreateRecord returned 0; no record published");
         return false;
     }
-    if (!ctx->api.sdp_add_service_class_id_list ||
-        !ctx->api.sdp_add_service_class_id_list(handle, 1u, aa_uuid)) {
-        bs_log("sdp: AddServiceClassIdList failed for handle %u", handle);
+    /* SDP_AddServiceClassIdList on this vendor stack takes a list of 16-bit
+     * UUIDs (the disassembly loops over uint16 entries), so a 128-bit AA UUID
+     * cannot go through it.  Publish the UUID as a normal attribute: a sequence
+     * containing one UUID-128 data element. */
+    uint8_t class_list[19] = {0x35u, 0x11u, 0x1Cu};
+    memcpy(class_list + 3u, aa_uuid, 16u);
+    bs_log("sdp: adding service class list");
+    if (!ctx->api.sdp_add_attribute ||
+        !ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_SERVICE_CLASS_ID_LIST,
+                                   AA_VBTD_SDP_TYPE_SEQ,
+                                   (uint16_t)sizeof class_list, class_list)) {
+        bs_log("sdp: AddAttribute(service class list) failed for handle %u", handle);
         return false;
     }
     /* ProtocolDescriptorList: [L2CAP psm 3][RFCOMM channel 8].  Built as the
@@ -189,17 +221,14 @@ static bool register_sdp(aa_bootstrap_ctx *ctx)
     proto[at++] = 0x00u;
     proto[at++] = 0x03u;            /* 0x0003 = RFCOMM */
     proto[at++] = (uint8_t)AA_BOOTSTRAP_CHANNEL;
-    if (ctx->api.sdp_add_protocol_list &&
-        ctx->api.sdp_add_protocol_list(handle, 1u, proto)) {
-        bs_log("sdp: protocol list published (L2CAP psm 3, RFCOMM %u)", AA_BOOTSTRAP_CHANNEL);
-        return true;
-    }
-    /* Fall back to the generic attribute writer when the vendor has no
-     * AddProtocolList on this image. */
+    bs_log("sdp: adding protocol list");
+    /* The vendor AddProtocolList wants its own protocol-list encoding and
+     * crashed with the sequence we built.  AddAttribute takes the raw SDP data
+     * element, so use the low-level writer for both attributes. */
     if (ctx->api.sdp_add_attribute &&
         ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_PROTOCOL_DESCRIPTOR_LIST,
                                    AA_VBTD_SDP_TYPE_SEQ, (uint16_t)at, proto)) {
-        bs_log("sdp: protocol list published through AddAttribute");
+        bs_log("sdp: protocol list published (L2CAP psm 3, RFCOMM %u)", AA_BOOTSTRAP_CHANNEL);
         return true;
     }
     bs_log("sdp: protocol list could not be published");
@@ -394,6 +423,7 @@ bool aa_bootstrap_start(aa_vbtd_api *provided)
         bs_log("refusing: RFCOMM_CreateConnection is not resolvable");
         return false;
     }
+    bs_log("rfcomm: creating channel %u", AA_BOOTSTRAP_CHANNEL);
     uint16_t rc = ctx->api.rfcomm_create_connection(AA_BOOTSTRAP_SERVICE_UUID,
                                                     (uint8_t)AA_BOOTSTRAP_CHANNEL, 1u,
                                                     (uint16_t)AA_BOOTSTRAP_MTU,
@@ -415,7 +445,7 @@ __attribute__((constructor)) static void aa_bootstrap_ctor(void)
      * waits for the stack to settle rather than racing it.  The delay is bounded
      * and configurable so a test can set it to zero. */
     const char *delay = getenv("AA_BOOTSTRAP_DELAY_MS");
-    int ms = delay ? atoi(delay) : 4000;
+    int ms = delay ? (int)parse_uint(delay) : 4000;
     if (ms > 0) usleep((useconds_t)ms * 1000u);
     if (!aa_bootstrap_start(NULL))
         bs_log("aa_bootstrap: start refused; the vendor stack is untouched");

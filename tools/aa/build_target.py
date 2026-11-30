@@ -70,6 +70,9 @@ def verify(path: Path) -> str:
         raise BuildError(f"unexpected NEEDED libraries: {needed!r}")
     if "RPATH" in dynamic or "RUNPATH" in dynamic:
         raise BuildError("shim must not carry RPATH/RUNPATH")
+    symbols = run(["readelf", "--dyn-syms", str(path)])
+    if "__isoc23_" in symbols:
+        raise BuildError("shim imports a host-glibc __isoc23 symbol; target glibc 2.25 does not export it")
     versions_output = run(["readelf", "--version-info", str(path)])
     if "GLIBC_PRIVATE" in versions_output:
         raise BuildError("shim imports GLIBC_PRIVATE")
