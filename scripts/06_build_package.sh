@@ -69,6 +69,8 @@ build_variant() {
 
     cat > "$out/BUILD.txt" <<EOF
 variant=scourge_stage1_${variant}
+firmware_id=${SCOURGE_FIRMWARE_ID}
+build_status=${BUILD_STATUS:-unset}
 rootfs_container=HU/images/mango-rootfs.tar.gz
 rootfs_size=$(stat -c%s "$out/HU/images/mango-rootfs.tar.gz")
 rootfs_sha256=$(sha256sum "$out/HU/images/mango-rootfs.tar.gz" | cut -d' ' -f1)
