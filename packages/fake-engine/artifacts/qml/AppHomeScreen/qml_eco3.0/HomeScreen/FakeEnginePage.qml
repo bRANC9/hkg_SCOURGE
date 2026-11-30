@@ -17,6 +17,8 @@ import AppHome_Enum 1.0
 // The car's own power is untouched: this is the soundtrack, not the drivetrain.
 Item {
     id: root
+    // Design tokens: colours and sizes come from the shared theme.
+    STheme { id: theme }
     width: AppHomeModel.isWideScr ? DEVICE_WIDTH : ConstantModel.SCREEN_WIDTH
     height: DEVICE_HEIGHT - ConstantModel.MENU_BAR_Y
 
@@ -132,8 +134,8 @@ Item {
         width: 140
         height: 50
         radius: 25
-        color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-        border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+        color: theme.oemPanel
+        border.color: theme.oemFocus
         border.width: 1
         QText {
             anchors.centerIn: parent
@@ -193,8 +195,8 @@ Item {
             width: 150
             height: 84
             radius: 42
-            color: root.playing ? "#2E7D32" : ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: root.playing ? "#2E7D32" : theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             Rectangle {

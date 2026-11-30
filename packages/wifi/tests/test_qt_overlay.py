@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix="wifi-qt-", dir="/tmp/opencode") as directory:
+with tempfile.TemporaryDirectory(prefix="wifi-qt-") as directory:
     temporary = Path(directory)
     qml = ROOT / "artifacts/qml/AppHomeScreen/qml_eco3.0"
     (temporary / "HomeScreen").mkdir()
@@ -21,6 +21,8 @@ with tempfile.TemporaryDirectory(prefix="wifi-qt-", dir="/tmp/opencode") as dire
     for name in ("WifiButton.qml", "WifiSwitch.qml"):
         shutil.copyfile(qml / "component" / name, temporary / "component" / name)
     (temporary / "component/common/QText.qml").write_text('import QtQuick 2.0\nText { property bool textBold: false }\n')
+    for shared in (ROOT.parent / "common" / "qml" / "component").glob("*.qml"):
+        shutil.copyfile(shared, temporary / "component" / shared.name)
     for module in ("HMIEVENTS", "AppHome_Enum"):
         target = temporary / "imports" / module
         target.mkdir(parents=True)

@@ -1,42 +1,14 @@
 // WIFI_PAYLOAD_260128
 // SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
 // SPDX-License-Identifier: AGPL-3.0-only
+//
+// Thin preset over the shared SButton: the implementation lives once in
+// packages/common/qml/component/SButton.qml, this file only pins the look the
+// WiFi page expects ("nav" preset: radius 10, height 54, fontSize 24).
 import QtQuick 2.0
-import "common"
 
-Item {
-    id: root
-    width: 180
+SButton {
+    radius: 10
     height: 54
-    property string label: ""
-    property bool selected: false
-    property bool buttonEnabled: true
-    signal clicked()
-
-    opacity: buttonEnabled ? 1.0 : 0.35
-
-    Rectangle {
-        anchors.fill: parent
-        radius: 10
-        color: root.selected ? "#2E7D32" : (mouse.pressed ? "#3A3A3A" : "#1F1F1F")
-        border.color: root.selected ? "#4CAF50" : "#4A4A4A"
-        border.width: 1
-    }
-
-    QText {
-        anchors.centerIn: parent
-        width: parent.width - 16
-        text: root.label
-        font.pixelSize: 24
-        color: "#FFFFFF"
-        horizontalAlignment: Text.AlignHCenter
-        elide: Text.ElideRight
-    }
-
-    MouseArea {
-        id: mouse
-        anchors.fill: parent
-        enabled: root.buttonEnabled
-        onClicked: root.clicked()
-    }
+    fontSize: 24
 }

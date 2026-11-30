@@ -26,7 +26,7 @@ QML = ("HomeScreen/QHMI_HomeScreenMain_Advanced.qml",
        "component/QCustomizedMenuListAllowEmpty.qml",
        "component/common/Q_ThemeImage.qml")
 
-with tempfile.TemporaryDirectory(prefix="combo-regression-", dir="/tmp/opencode") as d:
+with tempfile.TemporaryDirectory(prefix="combo-regression-") as d:
     root = Path(d)
     packages = root / "packages"
     packages.mkdir()
@@ -134,6 +134,13 @@ exit 0
     (root / "run/wifi1b").mkdir(parents=True)
     (root / "run/wifi").mkdir(parents=True)
     (root / "etc/systemd/system").mkdir(parents=True)
+    # The test checks the audible contract (beep lines + the log lines), so the
+    # master must not be silenced; the sandbox gets a no-op aplay on COMBO_PATH
+    # instead, which keeps the run quiet on a developer laptop without changing
+    # what the script does.
+    quiet_aplay = bin_dir / "aplay"
+    quiet_aplay.write_text("#!/bin/sh\nexit 0\n")
+    quiet_aplay.chmod(0o755)
     env = dict(os.environ, SCOURGE_SKIP_BUILD="1", COMBO_RW_DIR=str(root / "runtime/combo"),
                COMBO_RUNTIME_ROOT=str(root / "runtime"), COMBO_PATH=str(bin_dir) + ":/usr/bin:/bin",
                BEEPS=str(root / "beeps"), ORDER=str(root / "order"),

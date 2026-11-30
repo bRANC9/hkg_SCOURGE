@@ -95,6 +95,10 @@
     "/lib/modules/4.1.27-abl/kernel/net/wireless/cfg80211.ko"
 
 #define DEFAULT_HTTP_PORT 8090
+/* The client join is retried across several windows: one window is a coin flip
+ * on this radio, see the no-ConnMan branch in apply_client(). */
+#define CLIENT_JOIN_ATTEMPTS  3
+#define CLIENT_JOIN_WINDOW_S  25
 #define SSH_DEFAULT_PORT  2222
 #define SSH_FALLBACK_LAST 2230
 
@@ -226,7 +230,8 @@ static int64_t g_last_dump_try_ms;
 static bool g_boot_dumped;
 static int g_ssh_active_port;
 static bool g_ssh_port_fallback;
-static char g_ssh_bound_ip[64];
+/* The listen spec of the running listener, e.g. "-p <station-ip>:2222 -p <ap-ip>:2222". */
+static char g_ssh_bound_ip[192];
 static bool g_config_migrated;
 static bool g_bt_discoverable;
 static bool g_bt_pairable;
@@ -244,7 +249,7 @@ static char g_home_line[512];
 static size_t g_home_line_len;
 static char g_home_member[48];
 
-typedef enum { WORK_MODE, WORK_SCAN, WORK_SSH, WORK_PAIR_STOP, WORK_DUMP } work_t;
+typedef enum { WORK_MODE, WORK_SCAN, WORK_SSH, WORK_PAIR_START, WORK_PAIR_STOP, WORK_DUMP } work_t;
 static work_t g_work_kind = WORK_MODE, g_pending_kind;
 static bool g_work_pending, g_pending_pair, g_apply_cancelled;
 static bool g_current_pair, g_dump_requested;
@@ -477,6 +482,22 @@ static bool test_supplicant_ok;
 static int test_dhcpd_ok = -1;
 static int test_static_ip_ok = -1;
 #endif
+/* A mode apply runs against a cold radio: the vendor stack bring-up and the
+ * 5 GHz chanspec priming routinely need more than the 8 s default, and the
+ * observation probe's 1.5 s is far too short while an apply is in flight.  On
+ * 2026-11-30 16:34 the worker died on a 8018 ms timeout and the probe on three
+ * 1519 ms ones, so the apply never reached ap_start_static() and the AA AP
+ * stayed down ("worker failed; result absent, invalid or stale"). */
+static int g_apply_cmd_budget;          /* ms, non-zero while a mode apply runs */
+static char g_apply_fail_reason[192];
+
+static int cmd_budget(int base)
+{
+    if (g_probe_child)
+        return (g_apply_pid > 0 || g_apply_cmd_budget) ? 4000 : 1500;
+    return g_apply_cmd_budget ? g_apply_cmd_budget : base;
+}
+
 static int run_command(char *out, size_t outsz, const char *cmd, int timeout_ms)
 {
     if (out && outsz) out[0] = 0;
@@ -525,9 +546,17 @@ static int run_command(char *out, size_t outsz, const char *cmd, int timeout_ms)
             int64_t elapsed_ms = now_ms() - started;
             close(fds[0]);
             if (g_in_child && getpgrp() == getpid()) {
-                log_msg("worker command %s after %lld ms (budget %d ms)",
+                /* Name the program that ran out of budget: the command text can
+                 * carry a key, the first token (the binary) cannot. */
+                char prog[48] = "?";
+                size_t plen = strcspn(cmd, " ");
+                if (plen >= sizeof(prog) - 1) plen = sizeof(prog) - 2;
+                memcpy(prog, cmd, plen);
+                prog[plen] = 0;
+                if (strchr(prog, '=')) snprintf(prog, sizeof(prog), "(assignment)");
+                log_msg("worker command %s after %lld ms (budget %d ms) program=%s",
                         cancelled ? "cancelled" : "timed out",
-                        (long long)elapsed_ms, timeout_ms);
+                        (long long)elapsed_ms, timeout_ms, prog);
                 kill(-getpgrp(), SIGKILL);
                 _exit(124);
             }
@@ -550,7 +579,7 @@ static int sh(const char *fmt, ...)
     vsnprintf(cmd, sizeof(cmd), fmt, ap);
     va_end(ap);
 
-    return run_command(NULL, 0, cmd, g_probe_child ? 1500 : 8000);
+    return run_command(NULL, 0, cmd, cmd_budget(8000));
 }
 
 /* Some steps are legitimately slow: a DHCP exchange needs 30-40 s on a quiet radio,
@@ -575,7 +604,7 @@ static int sh_out(char *out, size_t outsz, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(cmd, sizeof(cmd), fmt, ap);
     va_end(ap);
-    return run_command(out, outsz, cmd, g_probe_child ? 1500 : 8000);
+    return run_command(out, outsz, cmd, cmd_budget(8000));
 }
 
 /* Output-capturing counterpart to sh_to(): a command with bounded internal
@@ -661,6 +690,53 @@ static int read_file(const char *path, char *buf, size_t n)
     if (r < 0) return -1;
     buf[r] = 0;
     return (int)r;
+}
+
+/* The last error-looking line of the supplicant log.
+ *
+ * The interesting AP failures only show up there: "nl80211: Could not configure
+ * driver mode" is what the 2026-11-29 HU attempt ended with, and until now the
+ * owner had to pull the whole wifi_logs dump off the stick to see it.  Reading
+ * the tail here puts it into the daemon message, which /status exposes as
+ * ap_fail_reason. */
+static void supplicant_last_error(char *out, size_t n)
+{
+    if (!out || !n) return;
+    out[0] = 0;
+    /* read_file() reads from the START; the interesting line is at the END of a
+     * log that can be megabytes long, so seek to the last window instead. */
+    char *buf = malloc(8192);
+    if (!buf) return;
+    int fd = open(WPA_LOG, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) { free(buf); return; }
+    off_t end = lseek(fd, 0, SEEK_END);
+    if (end <= 0) { close(fd); free(buf); return; }
+    off_t from = end > 8191 ? end - 8191 : 0;
+    if (lseek(fd, from, SEEK_SET) < 0) { close(fd); free(buf); return; }
+    ssize_t got = read(fd, buf, 8191);
+    close(fd);
+    if (got <= 0) { free(buf); return; }
+    buf[got] = 0;
+    static const char *needles[] = {
+        "Could not", "could not", "failed", "FAILED", "error", "EINVAL",
+        "unsupported", "not supported", NULL
+    };
+    char *save = NULL;
+    char *line = strtok_r(buf, "\n", &save);
+    char last[256] = "";
+    while (line) {
+        for (int i = 0; needles[i]; i++) {
+            if (strstr(line, needles[i])) {
+                str_copy(last, sizeof(last), trim(line));
+                break;
+            }
+        }
+        line = strtok_r(NULL, "\n", &save);
+    }
+    free(buf);
+    if (!last[0]) return;
+    if (strlen(last) >= n) last[n - 1] = 0;
+    str_copy(out, n, last);
 }
 
 static bool same_smack64(int fd, const char *label, size_t len)
@@ -4523,15 +4599,36 @@ static bool client_connect(void)
         /* No ConnMan wifi technology on this unit: the profiles live in our own
          * supplicant config (ensure_wpa_conf), so wait for the association there
          * and take the lease ourselves. */
+        /* One window is not enough: on 2026-11-30 12:43-12:45 the same radio
+         * joined in ~35 s on the THIRD attempt after two attempts that each gave
+         * up within 28-32 s (one of them was cancelled by the installer's own
+         * apply), and the UI then looked like "wifi will not come back" until a
+         * manual reconnect.  Retry the join with an explicit reassociate, so a
+         * hotspot/key verdict needs several expired windows. */
         bool assoc = false;
-        for (int i = 0; i < 120 && !g_stop; i++) {
-            if (client_associated()) { assoc = true; break; }
-            usleep(500000);
+        for (int attempt = 0; attempt < CLIENT_JOIN_ATTEMPTS && !g_stop && !assoc; attempt++) {
+            if (attempt > 0) {
+                log_msg("client: join attempt %d/%d (no association in the previous %d s window)",
+                        attempt + 1, CLIENT_JOIN_ATTEMPTS, CLIENT_JOIN_WINDOW_S);
+                sh("wpa_cli -p " WPA_CTRL_DIR " -i wlan0 reassociate >/dev/null 2>&1");
+            }
+            for (int i = 0; i < CLIENT_JOIN_WINDOW_S * 2 && !g_stop; i++) {
+                if (client_associated()) { assoc = true; break; }
+                usleep(500000);
+            }
+            /* The link can appear at the very end of a window (the log shows the
+             * SSIDs matching only then), so re-check the radio instead of
+             * trusting the loop result. */
+            if (!assoc && iw_link_any_configured()) assoc = true;
         }
-        /* The link can appear at the very end of the wait (the log shows the
-         * SSIDs matching only then), so re-check the radio instead of trusting
-         * the loop result. */
-        if ((assoc || iw_link_any_configured()) && dhcp_acquire()) {
+        /* A newer request (the installer's apply, a restart, a mode change)
+         * cancels the join.  That is not a hotspot/key failure, so it must not
+         * be reported as one. */
+        if (g_stop) {
+            log_msg("client: join cancelled by a newer request; the radio is left to the next apply");
+            return false;
+        }
+        if (assoc && dhcp_acquire()) {
             char ip[64] = "";
             wlan_ip(ip, sizeof(ip));
             set_msg("client connected to '%s' (%s)", net_ssid(g_client_net), ip);
@@ -5059,6 +5156,51 @@ static void ssh_stop(void)
     unlink(SSH_BOUND);
 }
 
+/* Every IPv4 address the WiFi interface has, as dropbear -p arguments.
+ *
+ * One address is not enough: in AP mode the tether address and, right after a
+ * role change, the old station address can both be relevant, and dropbear
+ * keeps listening on whatever it was started with.  On 2026-11-30 the AP was up
+ * on the tether address and handed out a DHCP lease, but dropbear was still
+ * bound to the station address - every port was closed from the AP side, so the
+ * owner could not SSH in until the role was switched back.  Bind to all of the
+ * interface addresses instead; rmnet (cellular) is never included. */
+static void wlan_listen_specs(const char *iface, int port, const char *fallback,
+                              char *out, size_t n)
+{
+    out[0] = 0;
+    char cmd[160], text[1024];
+    snprintf(cmd, sizeof(cmd), "ip -4 -o addr show dev %s 2>/dev/null", iface);
+    if (sh_out(text, sizeof(text), cmd) == 0) {
+        char *line = text;
+        while (line && *line) {
+            char *nl = strchr(line, '\n');
+            if (nl) *nl = 0;
+            char *inet = strstr(line, "inet ");
+            if (inet) {
+                inet += 5;
+                char addr[64];
+                size_t i = 0;
+                while (inet[i] && inet[i] != '/' && inet[i] != ' ' && i < sizeof(addr) - 1) {
+                    addr[i] = inet[i];
+                    i++;
+                }
+                addr[i] = 0;
+                /* link-local autoconf addresses are noise for a listener */
+                if (i > 0 && strncmp(addr, "169.254.", 8) != 0) {
+                    char one[96];
+                    snprintf(one, sizeof(one), "-p %s:%d", addr, port);
+                    if (out[0]) strncat(out, " ", n - strlen(out) - 1);
+                    strncat(out, one, n - strlen(out) - 1);
+                }
+            }
+            line = nl ? nl + 1 : NULL;
+        }
+    }
+    if (!out[0] && fallback && *fallback)
+        snprintf(out, n, "-p %s:%d", fallback, port);
+}
+
 static bool ssh_start(void)
 {
     char ip[64] = "";
@@ -5113,7 +5255,11 @@ static bool ssh_start(void)
     }
     if (ssh_running()) {
         ensure_car_user();
-        if (g_ssh_bound_ip[0] && !strcmp(g_ssh_bound_ip, ip))
+        /* Rebind when the set of addresses changed (a role switch adds or drops
+         * one), not only when the ready-check address changed. */
+        char want[192];
+        wlan_listen_specs("wlan0", g_cfg.ssh_port, ip, want, sizeof(want));
+        if (g_ssh_bound_ip[0] && !strcmp(g_ssh_bound_ip, want))
             return true;
         /* The stage starts dropbear itself when the apply cannot get a window
          * (2e8b474, wifi_logs_20261124210007).  That listener is started from
@@ -5122,8 +5268,8 @@ static bool ssh_start(void)
          * came up.  Adopt a listener that is already up on our port: SSH keeps
          * running and the daemon simply records which address it belongs to. */
         if (!g_ssh_bound_ip[0] && ssh_listening(g_cfg.ssh_port)) {
-            str_copy(g_ssh_bound_ip, sizeof(g_ssh_bound_ip), ip);
-            write_file_atomic(SSH_BOUND, ip, 0600);
+            str_copy(g_ssh_bound_ip, sizeof(g_ssh_bound_ip), want);
+            write_file_atomic(SSH_BOUND, want, 0600);
             g_ssh_active_port = g_cfg.ssh_port;
             log_msg("ssh: adopted the existing listener on port %d instead of restarting it", g_cfg.ssh_port);
             set_msg("SSH running on port %d (existing listener adopted)", g_cfg.ssh_port);
@@ -5191,19 +5337,24 @@ static bool ssh_start(void)
             sh("%s -t rsa -s 2048 -f %s >> " APP_DIR "/ssh.log 2>&1", keygen, rsakey);
     }
 
+    /* Listen on every address the interface has, not just the one that made the
+     * ready check pass: see wlan_listen_specs(). */
+    char specs[192];
+    wlan_listen_specs("wlan0", g_cfg.ssh_port, ip, specs, sizeof(specs));
     if (file_exists(edkey) && file_exists(rsakey)) {
-        sh("%s -r %s -r %s -p %s:%d -P %s >> " APP_DIR "/ssh.log 2>&1 &",
-           bin, edkey, rsakey, ip, g_cfg.ssh_port, SSH_PID);
+        sh("%s -r %s -r %s %s -P %s >> " APP_DIR "/ssh.log 2>&1 &",
+           bin, edkey, rsakey, specs, SSH_PID);
     } else {
         /* Fallback: let dropbear create its default host keys. */
-        sh("%s -R -p %s:%d -P %s >> " APP_DIR "/ssh.log 2>&1 &",
-           bin, ip, g_cfg.ssh_port, SSH_PID);
+        sh("%s -R %s -P %s >> " APP_DIR "/ssh.log 2>&1 &",
+           bin, specs, SSH_PID);
     }
     usleep(400000);
     if (ssh_running()) {
-        str_copy(g_ssh_bound_ip, sizeof(g_ssh_bound_ip), ip);
-        write_file_atomic(SSH_BOUND, ip, 0600);
+        str_copy(g_ssh_bound_ip, sizeof(g_ssh_bound_ip), specs);
+        write_file_atomic(SSH_BOUND, specs, 0600);
         set_msg("SSH started on port %d (user car)", g_cfg.ssh_port);
+        log_msg("ssh: listening on %s", specs);
         mdns_adv_ensure(g_cfg.ssh_port);
         return true;
     }
@@ -5420,6 +5571,19 @@ static bool apply_mode_work(bool pair)
          * replace it with a generic message. */
         char why[256] = "";
         str_copy(why, sizeof(why), g_last_msg);
+        {
+            /* Append the supplicant's own verdict, so the reason on the screen
+             * says *why* (driver mode, EINVAL, unsupported) and not just that it
+             * failed.  Keeps the stage-specific message in front. */
+            char sup[256];
+            supplicant_last_error(sup, sizeof(sup));
+            if (sup[0]) {
+                char combined[512];
+                snprintf(combined, sizeof(combined), "%s; supplicant: %s", why, sup);
+                str_copy(why, sizeof(why), combined);
+                set_msg("%s", combined);
+            }
+        }
         ssh_stop();
         ap_probe_t failure;
         ap_probe(&failure);
@@ -5588,6 +5752,29 @@ static void request_work(work_t kind, bool pair)
         kind = WORK_MODE;
         pair = g_current_pair || g_pending_pair;
     }
+    /* A mode/AP change requested while a mode apply is already running WAITS for
+     * it instead of killing it.  Cancelling left the radio half-built: on
+     * 2026-11-30 16:34 the client apply was cancelled 6.4 s in ("worker command
+     * cancelled after 6428 ms"), the AP apply then hit its budgets on the
+     * transitional state, ap_start_static() was never reached and the UI showed a
+     * dead AP for minutes.  The queued request coalesces into the successor apply,
+     * which start_pending_work() launches as soon as the running one is reaped. */
+    if (kind == WORK_MODE && (g_apply_pid > 0 || g_work_pending) &&
+        (g_work_kind == WORK_MODE || g_pending_kind == WORK_MODE)) {
+        g_pending_kind = kind;
+        g_pending_pair = pair;
+        g_work_pending = true;
+        g_last_apply_ms = now_ms();
+        g_last_mode_ms = g_last_apply_ms;
+        g_apply_failed = false;
+        config_save();              /* the newest intent is what the successor applies */
+        set_msg("Applying mode... (queued behind the running apply)");
+        log_msg("apply: queued mode change (running apply pid=%d, %.0f s in)",
+                (int)g_apply_pid,
+                g_apply_pid > 0 ? (now_ms() - g_apply_start_ms) / 1000.0 : 0.0);
+        write_status();
+        return;
+    }
     apply_cancel();
     if (kind != WORK_DUMP) g_apply_gen++;
     g_last_apply_ms = now_ms();
@@ -5625,6 +5812,8 @@ static void start_pending_work(void)
          * until the apply finishes. */
         close_child_fds(-1);
         g_apply_pid = 0;
+        /* A mode apply gets room to breathe: see cmd_budget(). */
+        g_apply_cmd_budget = (g_work_kind == WORK_MODE) ? 15000 : 0;
         /* One pairing decision per apply: the mode branch and an explicit stop
          * request used to log the same "Pairing stop not confirmed" twice, every
          * apply, for months of bundles. */
@@ -5643,6 +5832,13 @@ static void start_pending_work(void)
             if (g_pairing_stop_requested) bt_pair_stop();
             ssh_stop();
             ok = !g_cfg.ssh_enabled || !g_cfg.wlan_on || g_cfg.mode == MODE_OFF || ssh_start();
+        } else if (g_work_kind == WORK_PAIR_START) {
+            /* Bluetooth only: opening the pairing window must not touch the WLAN
+             * role.  Announcing it through a mode apply cancelled the client join
+             * on 2026-11-30 (the AA phone test) and restarted the AP for nothing. */
+            g_pairing_stop_requested = false;
+            ok = bt_pair_start();
+            g_pair_stop_attempted = false;
         } else if (g_work_kind == WORK_PAIR_STOP) {
             g_pair_stop_attempted = false;   /* the user asked: try even if it failed earlier */
             bt_pair_stop();
@@ -5720,6 +5916,9 @@ static void apply_reap(void)
             g_apply_failed = true;
             if (g_work_kind == WORK_MODE) g_network_failed = true;
             set_msg("apply timed out");
+            snprintf(g_apply_fail_reason, sizeof(g_apply_fail_reason),
+                     "apply timed out after %s",
+                     g_work_kind == WORK_MODE ? "150 s" : "75 s");
             apply_cancel();
         }
         return;
@@ -5737,6 +5936,15 @@ static void apply_reap(void)
         g_apply_failed = true;
         if (g_work_kind == WORK_MODE) g_network_failed = true;
         set_msg("worker failed; result absent, invalid or stale");
+        /* Travel to /status: a dead worker is indistinguishable from a refused
+         * AP in the UI otherwise, and the on-car diagnosis needed the stick log. */
+        char sup[256];
+        supplicant_last_error(sup, sizeof(sup));
+        snprintf(g_apply_fail_reason, sizeof(g_apply_fail_reason),
+                 "worker failed: no valid result (a command exceeded its budget)%s%s",
+                 sup[0] ? "; supplicant: " : "", sup);
+    } else if (valid) {
+        g_apply_fail_reason[0] = 0;
     }
     if (g_work_kind == WORK_DUMP) {
         g_last_dump_try_ms = now_ms();
@@ -6051,6 +6259,13 @@ static void build_status(char *out, size_t n)
     }
     json_escape(nets_e, sizeof(nets_e), nets_raw);
     json_escape(role_e, sizeof(role_e), ap_role_note(ap_role()));
+    /* Why the AP is not up.  Prefer the recorded apply failure; otherwise the last
+     * message the daemon set (ap_start_static and the AP wait both say why). */
+    char fail_e[320];
+    {
+        const char *why = g_apply_fail_reason[0] ? g_apply_fail_reason : g_last_msg;
+        json_escape(fail_e, sizeof(fail_e), why ? why : "");
+    }
     {
         /* The BSSID the AP announces is the wlan0 MAC, and the phone compares it
          * with what the WPP info response carries, so the UI shows the same one. */
@@ -6094,6 +6309,7 @@ static void build_status(char *out, size_t n)
               * so the page never has to infer it from side effects. */
              "\"ap_role\":\"%s\","
              "\"ap_role_note\":\"%s\","
+             "\"ap_fail_reason\":\"%s\","
              "\"ap_bssid\":\"%s\","
              "\"ap_dhcp_pool\":\"%s .%d-.%d\","
              "\"ap_dhcp_leases\":%d,"
@@ -6141,7 +6357,7 @@ static void build_status(char *out, size_t n)
              o->ap_on ? "true" : "false", o->ap.role == 1 ? "true" : "false",
              o->ap.state, fresh ? o->ap.tether : -1, ap_e, o->clients,
              g_cfg.ap_method == AP_METHOD_TETHER ? "tether" : "static",
-             ap_role_name(ap_role()), ap_role_name(ap_role()), role_e, ap_bssid_e,
+             ap_role_name(ap_role()), ap_role_name(ap_role()), role_e, fail_e, ap_bssid_e,
              AP_DHCP_IP, AP_DHCP_POOL_FIRST, AP_DHCP_POOL_LAST,
              apd_leases_count(),
              apd_dhcpd_running() ? "true" : "false",
@@ -7258,6 +7474,29 @@ static void http_handle(int fd)
         g_ap_restart_requested = true;
         apply_mode(false);
         snprintf(body, sizeof(body), "{\"ok\":true}\n");
+    } else if (!strcmp(method, "POST") &&
+               (!strcmp(path, "/bt/pair") || !strcmp(path, "/aa/pair"))) {
+        /* WLAN-neutral pairing window: only Bluetooth discoverable/pairable are
+         * enabled, the AP/client role is left exactly as it is.  This is what a
+         * wireless-AA bootstrap needs (the phone must find and pair the unit
+         * first), and it does not disturb a running client join. */
+        bool busy = g_apply_pid > 0 || g_work_pending;
+        request_work(WORK_PAIR_START, false);
+        snprintf(body, sizeof(body),
+                 "{\"ok\":true,\"queued\":%s,\"discoverable\":%s,\"pairable\":%s,"
+                 "\"message\":\"opening the Bluetooth pairing window (WLAN untouched)\"}\n",
+                 busy ? "true" : "true",
+                 g_bt_discoverable ? "true" : "false",
+                 g_bt_pairable ? "true" : "false");
+    } else if (!strcmp(method, "POST") &&
+               (!strcmp(path, "/bt/pair/stop") || !strcmp(path, "/aa/pair/stop"))) {
+        g_pairing_stop_requested = true;
+        g_pair_stop_confirmed = false;
+        request_work(WORK_PAIR_STOP, false);
+        snprintf(body, sizeof(body),
+                 "{\"ok\":true,\"discoverable\":%s,\"pairable\":%s}\n",
+                 g_bt_discoverable ? "true" : "false",
+                 g_bt_pairable ? "true" : "false");
     } else if (!strcmp(method, "POST") && !strcmp(path, "/carplay/pair")) {
         g_cfg.mode = MODE_CARPLAY;
         g_cfg.wlan_on = true;

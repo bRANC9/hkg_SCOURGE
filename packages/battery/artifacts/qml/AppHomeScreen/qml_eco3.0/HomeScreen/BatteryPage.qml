@@ -9,6 +9,8 @@ import AppHome_Enum 1.0
 
 Item {
     id: root
+    // Design tokens: colours and sizes come from the shared theme.
+    STheme { id: theme }
     width: AppHomeModel.isWideScr ? DEVICE_WIDTH : ConstantModel.SCREEN_WIDTH
     height: DEVICE_HEIGHT - ConstantModel.MENU_BAR_Y
 
@@ -167,6 +169,11 @@ Item {
     property string dumpMessage: ""
     property string dumpDir: ""
     readonly property bool dumpBusy: dumpState === "saving"
+    // Passive CAN capture (can_sniff): listen-only, so it is safe as a button.
+    // The UDS probe transmits, so that one stays on the stick marker / SSH.
+    property string canProbe: "idle"
+    property string canProbeMessage: ""
+    readonly property bool canProbeBusy: canProbe === "running"
 
     // ---- optimistic preheat ------------------------------------------
     property string blockReason: ""
@@ -492,6 +499,8 @@ Item {
         micomPath = d.micom_path || ""
         dumpState = d.dump_state || "idle"
         dumpMessage = d.dump_message || ""
+    canProbe = d.can_probe || "idle"
+    canProbeMessage = d.can_probe_message || ""
         dumpDir = d.dump_dir || ""
         evValid = d.ev_valid === true
         evSocPermille = (typeof d.ev_soc_permille === "number") ? d.ev_soc_permille : -1
@@ -802,9 +811,23 @@ Item {
     Item {
         id: content
         z: 2
-        width: 1180
+        // Two-column card grid.  The column count never changes, so the widths are
+        // derived instead of hard-coded: at 1920 with the log console visible the
+        // fixed 570 px cards left a 288 px dead band (render ink map, 2026-11-30).
+        readonly property real columnGap: 40
+        readonly property real columnW: (width - columnGap) / 2
+        readonly property real columnOffset: columnW + columnGap
+        // The bottom row (charge door / charging) used a 20 px gap and 580 px cards.
+        readonly property real wideGap: 20
+        readonly property real wideW: (width - wideGap) / 2
+        readonly property real wideOffset: wideW + wideGap
+        width: root.showConsole ? Math.max(1180, root.width - 436 - 32) : 1180
         height: 630
-        x: root.showConsole ? 16 : (root.width - width) / 2
+        // The log console takes 436 px on the right.  Left-aligning the column at
+        // x:16 left a 288 px dead band between the cards and the console at 1920
+        // (render ink map, 2026-11-30); centre it in the space that is actually
+        // free instead.  At 1280 (no console) this is the original centring.
+        x: (root.width - (root.showConsole ? 436 : 0) - Math.min(width, root.width - (root.showConsole ? 436 : 0))) / 2
 
         Image {
             id: headerIcon
@@ -850,9 +873,9 @@ Item {
             height: 50
             radius: 25
             color: saveLogsMouse.pressed && pressActive
-                   ? ConstantModel.GENERAL_COLOR_FOCUS_GREY
-                   : ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                   ? theme.oemFocus
+                   : theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
             opacity: (root.serviceOk && !root.dumpBusy) ? 1.0 : 0.55
 
@@ -886,9 +909,9 @@ Item {
             height: 50
             radius: 25
             color: homeMouse.pressed && pressActive
-                   ? ConstantModel.GENERAL_COLOR_FOCUS_GREY
-                   : ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                   ? theme.oemFocus
+                   : theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -918,11 +941,11 @@ Item {
         Rectangle {
             x: 0
             y: 92
-            width: 570
+            width: content.columnW
             height: 132
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -951,13 +974,13 @@ Item {
 
         // ---- exterior temperature ------------------------------------
         Rectangle {
-            x: 610
+            x: content.columnOffset
             y: 92
-            width: 570
+            width: content.columnW
             height: 132
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -988,11 +1011,11 @@ Item {
         Rectangle {
             x: 0
             y: 236
-            width: 570
+            width: content.columnW
             height: 132
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -1010,24 +1033,24 @@ Item {
                 textBold: true
                 color: root.socLow ? "#FFB300" : "#FFFFFF"
             }
-            QText {
+            SLabel {
                 x: 300
                 y: 42
                 width: 242
                 horizontalAlignment: Text.AlignRight
                 text: root.evCapacityText
-                font.pixelSize: ConstantModel.FONT_SIZE_21
-                color: root.evValid ? "#FFFFFF" : "#7A7A7A"
+                fontSize: ConstantModel.FONT_SIZE_21
+                textColor: root.evValid ? "#FFFFFF" : "#7A7A7A"
                 elide: Text.ElideRight
             }
-            QText {
+            SLabel {
                 x: 300
                 y: 70
                 width: 242
                 horizontalAlignment: Text.AlignRight
                 text: root.evChargeText
-                font.pixelSize: ConstantModel.FONT_SIZE_18
-                color: root.evValid ? "#4CAF50" : "#7A7A7A"
+                fontSize: ConstantModel.FONT_SIZE_18
+                textColor: root.evValid ? "#4CAF50" : "#7A7A7A"
                 elide: Text.ElideRight
             }
 
@@ -1046,26 +1069,26 @@ Item {
                     color: root.socLow ? "#E53935" : "#4CAF50"
                 }
             }
-            QText {
+            SLabel {
                 x: 28
                 y: 110
                 width: 514
                 text: root.evAuxText
-                font.pixelSize: ConstantModel.FONT_SIZE_18
-                color: "#9A9A9A"
+                fontSize: ConstantModel.FONT_SIZE_18
+                textColor: "#9A9A9A"
                 elide: Text.ElideRight
             }
         }
 
         // ---- battery heater ------------------------------------------
         Rectangle {
-            x: 610
+            x: content.columnOffset
             y: 236
-            width: 570
+            width: content.columnW
             height: 132
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: root.preheatOn ? "#2E7D32" : ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: root.preheatOn ? "#2E7D32" : theme.oemFocus
             border.width: root.preheatOn ? 2 : 1
 
             QText {
@@ -1098,11 +1121,11 @@ Item {
         Rectangle {
             x: 0
             y: 380
-            width: 570
+            width: content.columnW
             height: 64
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -1142,13 +1165,13 @@ Item {
 
         // ---- dash toggle ---------------------------------------------
         Rectangle {
-            x: 610
+            x: content.columnOffset
             y: 380
-            width: 570
+            width: content.columnW
             height: 64
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -1179,33 +1202,35 @@ Item {
         }
 
         // ---- charge door ---------------------------------------------
-        Rectangle {
+        // Built from the shared card component: the radius, the surface and the
+          // ring come from the theme, the state ring stays a property.
+          SCard {
             id: doorCard
             x: 0
             y: 456
-            width: 580
+            width: content.wideW
             height: 64
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: root.doorOpen ? "#2E7D32" : ConstantModel.GENERAL_COLOR_FOCUS_GREY
-            border.width: root.doorOpen ? 2 : 1
+            bg: theme.oemPanel
+            borderColor: root.doorOpen ? theme.okDark : theme.oemFocus
+            borderWidth: root.doorOpen ? 2 : 1
 
-            QText {
+            SLabel {
                 x: 24
                 width: 380
                 y: 6
                 text: "Open/Close charge door"
-                font.pixelSize: ConstantModel.FONT_SIZE_24
-                color: root.doorAllowed ? "#FFFFFF" : "#9A9A9A"
+                fontSize: ConstantModel.FONT_SIZE_24
+                textColor: root.doorAllowed ? "#FFFFFF" : "#9A9A9A"
                 elide: Text.ElideRight
             }
-            QText {
+            SLabel {
                 x: 24
                 width: 380
                 y: 34
                 text: root.doorSubText()
-                font.pixelSize: ConstantModel.FONT_SIZE_18
-                color: root.doorAllowed ? "#FFFFFF" : "#FFB300"
+                fontSize: ConstantModel.FONT_SIZE_18
+                textColor: root.doorAllowed ? "#FFFFFF" : "#FFB300"
                 elide: Text.ElideRight
             }
 
@@ -1228,31 +1253,31 @@ Item {
         // daemon endpoint has to change.
         Rectangle {
             id: chargeCard
-            x: 600
+            x: content.wideOffset
             y: 456
-            width: 580
+            width: content.wideW
             height: 64
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
-            QText {
+            SLabel {
                 x: 24
                 width: 290
                 y: 6
                 text: "Charging start / stop"
-                font.pixelSize: ConstantModel.FONT_SIZE_24
-                color: "#FFFFFF"
+                fontSize: ConstantModel.FONT_SIZE_24
+                textColor: "#FFFFFF"
                 elide: Text.ElideRight
             }
-            QText {
+            SLabel {
                 x: 24
                 width: 290
                 y: 34
                 text: root.chargeHint
-                font.pixelSize: ConstantModel.FONT_SIZE_18
-                color: "#FFB300"
+                fontSize: ConstantModel.FONT_SIZE_18
+                textColor: "#FFB300"
                 elide: Text.ElideRight
             }
 
@@ -1323,9 +1348,12 @@ Item {
         }
 
         // ---- debug footer --------------------------------------------
-        QText {
+        SStatusLine {
             x: 4
             y: 596
+            // One long diagnostic line: SStatusLine bounds it to the content
+            // column and elides; unbounded it reached 2770 px (render, 2026-11-30).
+            width: parent.width - 8
             text: {
                 var gear = root.gearKnown ? root.gearText : "?"
                 if (root.liveGearText === "" && root.lastGearText !== "")
@@ -1401,13 +1429,20 @@ Item {
         border.width: 1
         z: 5
 
-        QText {
+        SLabel {
             x: 16
             y: 18
+            width: 388
+            elide: Text.ElideRight
             text: "Live log" + (root.dumpState !== "idle"
                                 ? "   \u00b7   " + root.dumpState : "")
-            font.pixelSize: ConstantModel.FONT_SIZE_21
-            color: "#9A9A9A"
+                  + (root.canProbe !== "idle"
+                     ? "   \u00b7   can " + root.canProbe
+                       + (root.canProbe === "failed" && root.canProbeMessage !== ""
+                          ? " (" + root.canProbeMessage + ")" : "")
+                     : "")
+            fontSize: ConstantModel.FONT_SIZE_21
+            textColor: "#9A9A9A"
         }
 
         Row {
@@ -1415,68 +1450,73 @@ Item {
             y: 56
             spacing: 8
 
-            Rectangle {
-                width: 120
-                height: 42
-                radius: 21
-                color: root.consoleSource === "daemon" ? "#3A3A3A" : "#1E1E1E"
-                border.color: root.consoleSource === "daemon" ? "#777777" : "#333333"
-                border.width: 1
-                QText {
-                    anchors.centerIn: parent
-                    text: "Daemon"
-                    font.pixelSize: ConstantModel.FONT_SIZE_18
-                    color: "#DDDDDD"
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: {
-                        root.consoleSource = "daemon"
-                        root.refreshConsole()
-                    }
-                }
-            }
-
-            Rectangle {
-                width: 120
-                height: 42
-                radius: 21
-                color: root.consoleSource === "install" ? "#3A3A3A" : "#1E1E1E"
-                border.color: root.consoleSource === "install" ? "#777777" : "#333333"
-                border.width: 1
-                QText {
-                    anchors.centerIn: parent
-                    text: "Install"
-                    font.pixelSize: ConstantModel.FONT_SIZE_18
-                    color: "#DDDDDD"
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: {
-                        root.consoleSource = "install"
-                        root.refreshConsole()
-                    }
-                }
-            }
-
-            Rectangle {
+            // Shared component (packages/common/qml/component/SButton.qml) with the
+            // "pill" preset: radius 21 / height 42 / 18 px, flat grey.
+            SButton {
                 width: 90
                 height: 42
                 radius: 21
-                color: "#2E2E2E"
-                border.color: "#555555"
-                border.width: 1
-                QText {
-                    anchors.centerIn: parent
-                    text: "Dump"
-                    font.pixelSize: ConstantModel.FONT_SIZE_18
-                    color: "#FFFFFF"
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: root.post("/logs/dump")
+                fontSize: 18
+                label: "Daemon"
+                selected: root.consoleSource === "daemon"
+                bg: "#1E1E1E"
+                bgSelected: "#3A3A3A"
+                borderColor: "#333333"
+                borderSelected: "#777777"
+                textColor: "#DDDDDD"
+                onClicked: {
+                    root.consoleSource = "daemon"
+                    root.refreshConsole()
                 }
             }
+
+            SButton {
+                width: 90
+                height: 42
+                radius: 21
+                fontSize: 18
+                label: "Install"
+                selected: root.consoleSource === "install"
+                bg: "#1E1E1E"
+                bgSelected: "#3A3A3A"
+                borderColor: "#333333"
+                borderSelected: "#777777"
+                textColor: "#DDDDDD"
+                onClicked: {
+                    root.consoleSource = "install"
+                    root.refreshConsole()
+                }
+            }
+
+            SButton {
+                width: 70
+                height: 42
+                radius: 21
+                fontSize: 18
+                label: "Dump"
+                bg: "#2E2E2E"
+                borderColor: "#555555"
+                buttonEnabled: root.serviceOk && !root.dumpBusy
+                disabledOpacity: 0.55
+                onClicked: root.post("/logs/dump")
+            }
+
+            SButton {
+                // 140 px is what the label needs; 4 buttons must still fit the
+                // 420 px console panel (render: 143 px label in a 120 box).
+                width: 140
+                height: 42
+                radius: 21
+                fontSize: 18
+                label: root.canProbeBusy ? "Probing\u2026"
+                       : (root.canProbe === "done" ? "Probe again" : "CAN probe")
+                bg: "#1E1E1E"
+                borderColor: root.canProbeBusy ? "#777777" : "#333333"
+                buttonEnabled: root.serviceOk && !root.canProbeBusy
+                disabledOpacity: 0.55
+                onClicked: root.post("/can/probe?seconds=30")
+            }
+
         }
 
         Rectangle {

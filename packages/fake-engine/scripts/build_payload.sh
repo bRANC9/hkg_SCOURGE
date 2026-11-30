@@ -71,6 +71,10 @@ cp -f "$HERE/../common/install_io.sh" "$OUT/payload/lib/"
 cp -f "$HERE/scripts/run_stuff.sh" "$OUT/run_stuff.sh"
 cp -f "$HERE/scripts/run_stuff_restore.sh" "$OUT/run_stuff_restore.sh"
 cp -f "$HERE/docs/README_STICK.txt" "$OUT/docs/" 2>/dev/null || true
+# Shared QML components (SButton, SCard, SLabel, SStatusLine): one source, shipped
+# by every package that has a page.  Must run BEFORE the manifest is generated so
+# the copy is gated too.
+sh "$HERE/../common/qml_shared.sh" "$OUT/payload/qml/AppHomeScreen/qml_eco3.0"
 ( cd "$OUT" && find payload -type f | LC_ALL=C sort | xargs md5sum > manifest.md5 )
 ( cd "$OUT" && md5sum -c manifest.md5 >/dev/null )
 echo "payload built at: $OUT"

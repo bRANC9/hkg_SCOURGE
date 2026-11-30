@@ -166,6 +166,9 @@ Item {
     // renders them, so the two can never describe different products.
     property string apRole: "carplay"
     property string apRoleNote: ""
+    // Why the AP is not up (daemon ap_fail_reason): a dead apply worker and a
+    // vendor-refused tether look identical on screen otherwise.
+    property string apFailReason: ""
     property string apDhcpPool: "10.42.0.1 .10-.200"
     property int apDhcpLeases: 0
     readonly property bool aaBandMismatch: apPurpose === "aa" && carplayBand !== 2
@@ -283,6 +286,7 @@ Item {
         if (d.ap_bssid !== undefined) apBssid = "" + d.ap_bssid
         if (d.ap_role !== undefined) apRole = "" + d.ap_role
         if (d.ap_role_note !== undefined) apRoleNote = "" + d.ap_role_note
+        apFailReason = (d.ap_fail_reason !== undefined) ? "" + d.ap_fail_reason : ""
         if (d.ap_dhcp_pool !== undefined) apDhcpPool = "" + d.ap_dhcp_pool
         if (d.ap_dhcp_leases !== undefined) apDhcpLeases = d.ap_dhcp_leases
         carplayBtaddr = d.carplay_btaddr
@@ -978,10 +982,13 @@ Item {
                     onClicked: root.post("/mode?value=off")
                 }
                 WifiButton {
-                    width: 120
-                    label: "Client"
+                    width: 110
+                    label: root.applying ? "Apply fut\u2026" : "Client"
                     selected: root.mode === "client" && root.wlanOn
-                    buttonEnabled: root.serviceOk
+                    // A mode change waits for the running apply; tapping again would
+                    // only queue behind it, so the button is disabled until the
+                    // daemon reports applying=false (2026-11-30).
+                    buttonEnabled: root.serviceOk && !root.applying
                     onClicked: root.post("/mode?value=client")
                 }
                 // Three AP products, one radio role.  Selection comes from the
@@ -989,31 +996,41 @@ Item {
               // actually running (the old mode-only check lit CarPlay and AA at
               // once, 2026-11-24).
               WifiButton {
-                    width: 150
-                    label: "CarPlay AP"
+                    width: 140
+                    label: root.applying ? "Apply fut\u2026" : "CarPlay AP"
                     selected: root.apSelected("carplay")
-                    buttonEnabled: root.serviceOk
+                    buttonEnabled: root.serviceOk && !root.applying
                     onClicked: root.startAp("carplay")
                 }
                 WifiButton {
-                  width: 170
-                  label: root.apSelected("aa") && root.apActive ? "Android Auto AP (on)"
-                                                                : "Android Auto AP"
+                  width: 120
+                  label: root.apSelected("aa") && root.apActive ? "AA AP (on)" : "AA AP"
                   selected: root.apSelected("aa")
                   // Not gated on serviceOk: starting the AP is how a stuck stack
                   // is recovered, and the verdict line reports the real outcome.
-                  buttonEnabled: true
+                  buttonEnabled: !root.applying
                   onClicked: root.startAp("aa")
               }
               WifiButton {
-                    width: 140
+                    width: 120
                     label: "Plain AP"
                     selected: root.apSelected("plain")
-                    buttonEnabled: true
+                    buttonEnabled: !root.applying
                     onClicked: root.startAp("plain")
               }
+              // Bluetooth pairing window, WLAN-neutral: the wireless-AA bootstrap
+              // needs the phone to find and pair the unit, and doing that through a
+              // mode apply tore down a running client join (2026-11-30).  The daemon
+              // only flips Discoverable/Pairable; the AP/client role is untouched.
+              WifiButton {
+                    width: 120
+                    label: root.btPairable ? "BT pair (on)" : "BT pair"
+                    selected: root.btPairable
+                    buttonEnabled: root.serviceOk
+                    onClicked: root.post(root.btPairable ? "/bt/pair/stop" : "/bt/pair")
+              }
                 WifiButton {
-                    width: 150
+                    width: 130
                     label: "Reconnect"
                     // One tap instead of Off -> Client: a station that comes back as
                     // "managed but stuck in SCANNING" only recovers when the interface
@@ -1029,7 +1046,7 @@ Item {
                     onClicked: root.post("/restart")
                 }
                   WifiButton {
-                      width: 220
+                      width: 190
                       label: "Restart daemon"
                       // Restart the service process, not only wlan0. Keep this available
                       // when an apply worker is stuck.
@@ -1056,7 +1073,7 @@ Item {
                     font.pixelSize: 24
                     color: "#9A9A9A"
                 }
-                QText {
+                SLabel {
                     x: 24
                     y: 48
                     text: root.imported
@@ -1065,8 +1082,8 @@ Item {
                              "   \u00b7   CarPlay: " + (root.carplaySsid || "--") +
                              "   \u00b7   " + root.importedFrom)
                           : "No wifi.txt imported yet. Put wifi.txt on the USB root, then press Import USB."
-                    font.pixelSize: 21
-                    color: root.imported ? "#FFFFFF" : "#FFB300"
+                    fontSize: 21
+                    textColor: root.imported ? "#FFFFFF" : "#FFB300"
                     width: content.width - 50
                     elide: Text.ElideRight
                 }
@@ -1127,26 +1144,26 @@ Item {
                     font.pixelSize: 24
                     color: "#9A9A9A"
                 }
-                QText {
+                SLabel {
                     x: 24
                     y: 48
                     text: root.sshActive
                           ? ("Listening on " + root.sshPort + "  \u00b7  " + root.sshCommand())
                           : "Stopped"
-                    font.pixelSize: root.sshActive ? 21 : 24
-                    color: root.sshActive ? "#4CAF50" : "#FFFFFF"
+                    fontSize: root.sshActive ? 21 : 24
+                    textColor: root.sshActive ? "#4CAF50" : "#FFFFFF"
                     width: 530
                     elide: Text.ElideRight
                 }
             }
 
-            QText {
+            SLabel {
                 x: 4
                 y: 420
                 width: content.width - 8
                 text: root.daemonMessage
-                font.pixelSize: 20
-                color: "#7A7A7A"
+                fontSize: 20
+                textColor: "#7A7A7A"
                 elide: Text.ElideRight
             }
         }
@@ -1197,14 +1214,14 @@ Item {
                     font.pixelSize: 22
                     color: "#7A7A7A"
                 }
-                QText {
+                SLabel {
                     x: 24
                     y: 142
                     text: root.ssid ? ("Connected to " + root.ssid + "  \u00b7  " +
                                      root.signalLevel + " dBm  \u00b7  " + root.ip)
                                    : "Not connected"
-                    font.pixelSize: 21
-                    color: root.ssid ? "#4CAF50" : "#FFB300"
+                    fontSize: 21
+                    textColor: root.ssid ? "#4CAF50" : "#FFB300"
                     width: content.columnWidth - 50
                     elide: Text.ElideRight
                 }
@@ -1294,13 +1311,13 @@ Item {
                       width: parent.width - 24
                       height: 44
                       color: "transparent"
-                      QText {
+                      SLabel {
                           x: 8
                           anchors.verticalCenter: parent.verticalCenter
                           width: parent.width * 0.45 - 8
                           text: modelData.ssid
-                          font.pixelSize: 24
-                          color: "#FFFFFF"
+                          fontSize: 24
+                          textColor: "#FFFFFF"
                           elide: Text.ElideRight
                       }
                       QText {
@@ -1343,14 +1360,14 @@ Item {
                   }
                 }
 
-                QText {
+                SLabel {
                     x: 24
                     y: 152
                     width: content.width - 50
                     text: root.daemonMessage !== "" ? root.daemonMessage
                           : (root.networks.length === 0 ? "Press Scan to list nearby networks." : "")
-                    font.pixelSize: 20
-                    color: root.daemonMessage !== "" ? "#FFB300" : "#7A7A7A"
+                    fontSize: 20
+                    textColor: root.daemonMessage !== "" ? "#FFB300" : "#7A7A7A"
                     elide: Text.ElideRight
                 }
             }
@@ -1384,12 +1401,12 @@ Item {
                         anchors.fill: parent
                         onClicked: root.keyTarget = "ssid"
                     }
-                    QText {
+                    SLabel {
                         x: 10; anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 30
                         text: root.manualSsid !== "" ? root.manualSsid : "tap to type the SSID"
-                        font.pixelSize: 24
-                        color: root.manualSsid !== "" ? "#FFFFFF" : "#666666"
+                        fontSize: 24
+                        textColor: root.manualSsid !== "" ? "#FFFFFF" : "#666666"
                         elide: Text.ElideRight
                     }
                 }
@@ -1406,14 +1423,14 @@ Item {
                         anchors.fill: parent
                         onClicked: root.keyTarget = "psk"
                     }
-                    QText {
+                    SLabel {
                         x: 10; anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 20
                         text: root.manualPsk !== ""
                               ? new Array(root.manualPsk.length + 1).join("*")
                               : "(open network if empty)"
-                        font.pixelSize: 24
-                        color: root.manualPsk !== "" ? "#FFFFFF" : "#666666"
+                        fontSize: 24
+                        textColor: root.manualPsk !== "" ? "#FFFFFF" : "#666666"
                         elide: Text.ElideRight
                     }
                 }
@@ -1465,16 +1482,26 @@ Item {
                 x: 0
                 y: 300
                 spacing: 6
-                Rectangle {
+                // On-screen keyboard keys built from the shared button component.
+                SButton {
                     width: 150; height: 46; radius: 8
-                    color: root.shiftOn ? "#0E5C8A" : "#232323"
-                    QText { anchors.centerIn: parent; text: "Shift"; font.pixelSize: 22; color: "#FFFFFF" }
-                    MouseArea { anchors.fill: parent; onClicked: root.shiftOn = !root.shiftOn }
+                    fontSize: 22
+                    label: "Shift"
+                    labelInset: -1
+                    selected: root.shiftOn
+                    bg: "#232323"
+                    bgSelected: "#0E5C8A"
+                    borderWidth: 0
+                    onClicked: root.shiftOn = !root.shiftOn
                 }
-                Rectangle {
-                    width: 200; height: 46; radius: 8; color: "#232323"
-                    QText { anchors.centerIn: parent; text: "Space"; font.pixelSize: 22; color: "#FFFFFF" }
-                    MouseArea { anchors.fill: parent; onClicked: root.keyAppend(" ") }
+                SButton {
+                    width: 200; height: 46; radius: 8
+                    fontSize: 22
+                    label: "Space"
+                    labelInset: -1
+                    bg: "#232323"
+                    borderWidth: 0
+                    onClicked: root.keyAppend(" ")
                 }
                 Rectangle {
                     width: 160; height: 46; radius: 8; color: "#232323"
@@ -1485,13 +1512,16 @@ Item {
                         onPressAndHold: { root.manualPsk = ""; root.manualSsid = "" }
                     }
                 }
-                QText {
-                    x: 540; anchors.verticalCenter: parent.verticalCenter
-                    width: 620
+                // Kept as a plain QText: converted to SLabel it rendered 276 px
+                  // differently at 1280 (render diff), so the vendor default that
+                  // SLabel does not reproduce applies here.
+                  QText {
+                      x: 540; anchors.verticalCenter: parent.verticalCenter
+                      width: 620
                     text: root.keyTarget === "psk"
-                          ? "Typing: key (8-63 characters, or the 64 hex digits)"
-                          : "Typing: network name (1-32 bytes)"
-                    font.pixelSize: 20
+                            ? "Typing: key (8-63 characters, or the 64 hex digits)"
+                            : "Typing: network name (1-32 bytes)"
+                      font.pixelSize: 20
                     color: "#7A7A7A"
                     elide: Text.ElideRight
                 }
@@ -1550,14 +1580,14 @@ Item {
                     font.pixelSize: 21
                     color: "#B0B0B0"
                 }
-                QText {
+                SLabel {
                     x: 24
                     y: 168
                     width: content.columnWidth - 50
                     text: root.apBssid.length ? ("BSSID: " + root.apBssid) : "BSSID: (not read)"
-                    font.pixelSize: 18
+                    fontSize: 18
                     elide: Text.ElideRight
-                    color: root.apBssid.length ? "#7A7A7A" : "#FFB300"
+                    textColor: root.apBssid.length ? "#7A7A7A" : "#FFB300"
                 }
                 QText {
                     x: 24
@@ -1574,29 +1604,36 @@ Item {
                     textBold: true
                     color: root.apActive ? "#4CAF50" : "#FFB300"
                 }
-                QText {
+                SLabel {
                     x: 24
                     y: 218
                     width: content.columnWidth - 50
                     visible: root.apPurpose === "aa"
                     text: root.apVerdictText()
-                    font.pixelSize: 18
+                    fontSize: 18
                     elide: Text.ElideRight
-                    color: root.aaBandMismatch ? "#FF7043" : "#7A7A7A"
+                    textColor: root.aaBandMismatch ? "#FF7043" : "#7A7A7A"
                 }
                 // The daemon states what this AP is for (identity, band policy,
                 // services).  The page only renders it, so the label can never
                 // promise a different product than the one being started.
-                QText {
+                SStatusLine {
                     x: 24
                     y: 248
                     width: content.columnWidth - 50
                     visible: root.mode === "carplay" && root.apRoleNote.length > 0
                     text: root.apRoleNote
-                    font.pixelSize: 16
-                    elide: Text.ElideRight
-                    color: "#7A7A7A"
-                }
+                  }
+                  // Only shown when the AP is not up, so a healthy screen stays quiet.
+                SStatusLine {
+                    x: 24
+                    y: 272
+                    width: content.columnWidth - 50
+                    visible: root.mode === "carplay" && root.apFailReason.length > 0
+                             && !root.apActive
+                    text: "AP hiba: " + root.apFailReason
+                    textColor: "#FF7043"
+                  }
             }
 
             Rectangle {
@@ -1693,15 +1730,15 @@ Item {
                 // Import USB is in the shared action row above.
             }
 
-            QText {
+            SLabel {
                 x: 0
                 y: 308
                 width: content.width
                 text: (root.pairMessage !== "" && root.daemonMessage !== "")
                       ? (root.pairMessage + "   \u00b7   " + root.daemonMessage)
                       : (root.pairMessage !== "" ? root.pairMessage : root.daemonMessage)
-                font.pixelSize: 18
-                color: (root.pairMessage !== "" || root.daemonMessage !== "") ? "#FFB300" : "#7A7A7A"
+                fontSize: 18
+                textColor: (root.pairMessage !== "" || root.daemonMessage !== "") ? "#FFB300" : "#7A7A7A"
                 elide: Text.ElideRight
             }
 
@@ -2199,15 +2236,15 @@ Item {
                 }
             }
 
-            QText {
+            SLabel {
                 x: 0
                 y: 308
                 width: content.width
                 text: root.pendingPost !== ""
                       ? "sent: " + root.pendingPost + " (waiting for the daemon)"
                       : (root.daemonMessage !== "" ? root.daemonMessage : "no daemon message")
-                font.pixelSize: 18
-                color: root.daemonMessage !== "" ? "#FFB300" : "#7A7A7A"
+                fontSize: 18
+                textColor: root.daemonMessage !== "" ? "#FFB300" : "#7A7A7A"
                 elide: Text.ElideRight
             }
 
@@ -2239,13 +2276,13 @@ Item {
                            : root.aaVerdict === "" ? "#7A7A7A" : "#FFB300"
                     elide: Text.ElideRight
                 }
-                QText {
+                SLabel {
                     x: 24
                     y: 70
                     width: content.width - 60
                     text: root.aaReason
-                    font.pixelSize: 20
-                    color: root.aaVerdict === "aa-wireless-possible" ? "#4CAF50" : "#B0B0B0"
+                    fontSize: 20
+                    textColor: root.aaVerdict === "aa-wireless-possible" ? "#4CAF50" : "#B0B0B0"
                     elide: Text.ElideRight
                     visible: root.aaReason !== ""
                   }

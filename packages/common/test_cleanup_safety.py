@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Fixture-only safety tests for packages/common/runtime_cleanup.sh.
 
-Every path lives under /tmp/opencode.  Nothing here touches the host /etc,
+Every path lives under the process temp dir.  Nothing here touches the host /etc,
 /proc, /rw_data or /app, and no real process is signalled.
 """
 import hashlib
@@ -52,6 +52,7 @@ class Fixture:
 
     def shell(self, body: str, env_extra=None) -> subprocess.CompletedProcess:
         env = dict(os.environ,
+                   SCOURGE_NO_BEEP="1",
                    CLEANUP_PROC_ROOT=str(self.proc),
                    RUNTIME_CLEANUP_LOG="",
                    HELPER=str(HELPER),
@@ -99,7 +100,7 @@ def remove_call(fixture: Fixture, expected: str = "", archive: str = "") -> str:
 
 
 def test_bounded_logs() -> None:
-    with tempfile.TemporaryDirectory(prefix="cleanup-logs-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-logs-") as d:
         fixture = Fixture(Path(d))
         wifi1b = fixture.runtime / "wifi1b"
         wifi1b.mkdir()
@@ -119,7 +120,7 @@ def test_bounded_logs() -> None:
 
 
 def test_stale_temps() -> None:
-    with tempfile.TemporaryDirectory(prefix="cleanup-temps-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-temps-") as d:
         fixture = Fixture(Path(d))
         wifi1b = fixture.runtime / "wifi1b"
         wifi1b.mkdir()
@@ -153,13 +154,13 @@ def test_stale_temps() -> None:
 
 
 def test_removed_wifi_evidence() -> None:
-    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-") as d:
         fixture = Fixture(Path(d))
         marker_absent(fixture)
         result = fixture.shell(remove_call(fixture))
         assert (fixture.wifi / "config.conf").exists(), result.stdout
         assert "no verified private archive" in result.stdout
-    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-ok-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-ok-") as d:
         fixture = Fixture(Path(d))
         marker_absent(fixture)
         archive = make_archive(fixture)
@@ -170,14 +171,14 @@ def test_removed_wifi_evidence() -> None:
         assert receipt.read_text().splitlines()[0] == "SCOURGE_WIFI_REMOVAL_RECEIPT"
         assert f"archive_sha256={expected}" in receipt.read_text()
         assert "removed owned WiFi runtime" in result.stdout
-    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-corrupt-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-corrupt-") as d:
         fixture = Fixture(Path(d))
         marker_absent(fixture)
         make_archive(fixture, corrupt=True)
         result = fixture.shell(remove_call(fixture))
         assert (fixture.wifi / "config.conf").read_text() == "owner-credential\n", result.stdout
         assert "no verified private archive" in result.stdout
-    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-installed-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-installed-") as d:
         fixture = Fixture(Path(d))
         make_archive(fixture)
         (fixture.qml / QML_FILES[0]).write_text("// WIFI_PAYLOAD_260128\n")
@@ -186,7 +187,7 @@ def test_removed_wifi_evidence() -> None:
         result = fixture.shell(remove_call(fixture))
         assert (fixture.wifi / "config.conf").read_text() == "owner-credential\n", result.stdout
         assert "WiFi marker" in result.stdout or "WiFi UI still present" in result.stdout or "service still present" in result.stdout
-    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-unreadable-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-unreadable-") as d:
         fixture = Fixture(Path(d))
         marker_absent(fixture)
         make_archive(fixture)
@@ -196,7 +197,7 @@ def test_removed_wifi_evidence() -> None:
         assert (fixture.wifi / "config.conf").read_text() == "owner-credential\n", result.stdout
         assert "unreadable marker" in result.stdout
         advanced.chmod(0o644)
-    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-symlink-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-symlink-") as d:
         fixture = Fixture(Path(d))
         marker_absent(fixture)
         make_archive(fixture)
@@ -211,7 +212,7 @@ def test_removed_wifi_evidence() -> None:
         result = fixture.shell(remove_call(fixture))
         assert (target / "config.conf").read_text() == "owner-credential\n", result.stdout
         assert "refused symlink WiFi runtime dir" in result.stdout
-    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-dangling-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-dangling-") as d:
         fixture = Fixture(Path(d))
         marker_absent(fixture)
         make_archive(fixture)
@@ -224,7 +225,7 @@ def test_removed_wifi_evidence() -> None:
         result = fixture.shell(remove_call(fixture))
         assert (fixture.wifi / "config.conf").read_text() == "owner-credential\n", result.stdout
         assert "WiFi UI still present" in result.stdout
-    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-bundle-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-wifi-bundle-") as d:
         fixture = Fixture(Path(d))
         marker_absent(fixture)
         make_archive(fixture)
@@ -265,6 +266,7 @@ def make_wrapper_bundle(fixture: Fixture, corrupt=False) -> Path:
 
 def run_wrapper(fixture: Fixture, wrapper: Path) -> subprocess.CompletedProcess:
     env = dict(os.environ,
+               SCOURGE_NO_BEEP="1",
                USB_DIR=str(fixture.stick),
                COMBO_RW_DIR=str(fixture.runtime / "combo"),
                COMBO_RUNTIME_ROOT=str(fixture.runtime),
@@ -276,7 +278,7 @@ def run_wrapper(fixture: Fixture, wrapper: Path) -> subprocess.CompletedProcess:
 
 
 def test_wrapper_cleanup() -> None:
-    with tempfile.TemporaryDirectory(prefix="cleanup-wrapper-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-wrapper-") as d:
         fixture = Fixture(Path(d))
         marker_absent(fixture)
         make_archive(fixture)
@@ -287,7 +289,7 @@ def test_wrapper_cleanup() -> None:
         assert not fixture.wifi.exists(), "verified archive did not authorise wrapper cleanup"
         assert (fixture.runtime / "combo/wifi-removed.receipt").exists()
         assert "status=OK" in (fixture.stick / "wrapper_result.txt").read_text()
-    with tempfile.TemporaryDirectory(prefix="cleanup-wrapper-corrupt-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-wrapper-corrupt-") as d:
         fixture = Fixture(Path(d))
         marker_absent(fixture)
         make_archive(fixture)
@@ -296,7 +298,7 @@ def test_wrapper_cleanup() -> None:
         assert result.returncode != 0
         assert (fixture.wifi / "config.conf").read_text() == "owner-credential\n"
         assert "status=FAIL" in (fixture.stick / "wrapper_result.txt").read_text()
-    with tempfile.TemporaryDirectory(prefix="cleanup-wrapper-marker-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="cleanup-wrapper-marker-") as d:
         fixture = Fixture(Path(d))
         marker_absent(fixture)
         make_archive(fixture)

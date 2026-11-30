@@ -140,7 +140,7 @@ are not automatically deleted because they may belong to vendor/owner tooling.
 
 Run `make test` for behavioral, Qt input, packaging and fake-root install/restore
 checks (host Qt6 development tools and Node.js are needed for UI tests). Tests
-use private paths under `/tmp/opencode`; they do not run vehicle binaries or
+use private paths under the process temp dir; they do not run vehicle binaries or
 modify the host account database. Exported logs are filtered event summaries,
 not raw historical credential-bearing transcripts; original logs remain private.
 
@@ -340,6 +340,26 @@ boot from `/etc/passwd.legacy` or `/etc/passwd.secure`. The installer patches
 both templates (and the daemon re-checks at startup), so the `car` account
 survives a reboot. SSH defaults to port 2222; if that port is busy, the daemon
 falls back to 2223/2224/... and reports the actual port in the UI.
+
+**A mode apply gets a bigger command budget.** `cmd_budget()` gives the worker
+15 s (`g_apply_cmd_budget`) instead of the 8 s default while a `WORK_MODE`
+apply runs, and the observation probe 4 s instead of 1.5 s while an apply is in
+flight. Reason: on 2026-11-30 16:34 the AA AP never came up because the worker
+hit a 8018 ms timeout (and the probe three 1519 ms ones) on the cold radio right
+after the install, so `ap_start_static()` was never reached and the parent
+logged "worker failed; result absent, invalid or stale". The same line now names
+the program that ran out of budget (`program=wl`), and the reason travels to
+`/status` as `ap_fail_reason`, which the WifiPage shows under the AP role note
+when the AP is not active.
+
+**The listener binds to every IPv4 address of `wlan0`, not to one of them**
+(`wlan_listen_specs()`, `wifi_daemon.c`). Bounding it to the address that made
+the ready check pass meant SSH died on a role change: on 2026-11-30 the AA AP
+was up on the tether address and handed out a DHCP lease, while dropbear was
+still bound to the previous client address — from the AP side every port was
+closed (ARP and DHCP fine, 22/2222/8090 all refused or dropped) until the unit
+was switched back to client mode. `rmnet` (cellular) is deliberately never in
+the list, so the port is not exposed on the modem side.
 
 Recommended hardening:
 

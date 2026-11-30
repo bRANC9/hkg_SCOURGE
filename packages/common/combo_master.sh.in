@@ -114,16 +114,24 @@ if ! : >> "$USB_DIR/.scourge-rw-probe" 2>/dev/null; then
     else
         printf 'stick=%s ro=1 boot=%s time=%s note=read-only medium, nothing installed\n'             "$USB_DIR" "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"             "$(date -u 2>/dev/null)" >> "$RW_DIR/run_stuff_ro_stick.txt" 2>/dev/null || true
         # No EXIT finalizer runs before the stick is writable; signal start and completion directly.
+    # SCOURGE_NO_BEEP=1 silences every cue: the tones are a real feature on the
+    # car (the owner waits for them), but on a developer laptop they are noise,
+    # so host tests, VM runs and manual stage replays set it.
+    beep_enabled() { [ "${SCOURGE_NO_BEEP:-0}" != "1" ]; }
         _early_done="$USB_DIR/beep-done.dat"
         [ -f "$_early_done" ] || _early_done="$USB_DIR/combo/bin/beep-done.dat"
         [ -f "$_early_done" ] || _early_done="$USB_DIR/beep-start.dat"
-        aplay -q -f S16_LE -r 44100 -c 1 "$USB_DIR/beep-start.dat" >/dev/null 2>&1 || true
-        _i=0
-        while [ "$_i" -lt 5 ]; do
+        if [ "${SCOURGE_NO_BEEP:-0}" = "1" ]; then
+        printf 'beep: suppressed (SCOURGE_NO_BEEP=1)\n' >> "$RW_DIR/combo.log" 2>/dev/null || true
+        else
+            aplay -q -f S16_LE -r 44100 -c 1 "$USB_DIR/beep-start.dat" >/dev/null 2>&1 || true
+            _i=0
+            while [ "$_i" -lt 5 ]; do
             [ "$_i" -eq 0 ] || sleep 0.5 2>/dev/null || true
-            aplay -q -f S16_LE -r 44100 -c 1 "$_early_done" >/dev/null 2>&1 || true
-            _i=$((_i + 1))
-        done
+                aplay -q -f S16_LE -r 44100 -c 1 "$_early_done" >/dev/null 2>&1 || true
+                _i=$((_i + 1))
+            done
+        fi
         exit 1
     fi
 fi
@@ -202,6 +210,10 @@ audio_wake(){
 }
 play_tone(){   # play_tone <file> <count>: logs which device actually played it
     _wav="$1"; _n="$2"; _k=0
+    if [ "${SCOURGE_NO_BEEP:-0}" = "1" ]; then
+        log "beep: suppressed $(basename "$_wav") x$_n (SCOURGE_NO_BEEP=1)"
+        return 0
+    fi
     audio_wake
     while [ "$_k" -lt "$_n" ]; do
         _ok=""
@@ -484,6 +496,10 @@ beep_once(){
         [ "$_n" -ge 3 ] 2>/dev/null && _bundle="$USB_DIR/combo/bin/beep-done.dat"
         [ -f "$_bundle" ] && _wav="$_bundle"
     fi
+    if [ "${SCOURGE_NO_BEEP:-0}" = "1" ]; then
+        log "beep: suppressed $_n tone(s) (SCOURGE_NO_BEEP=1)"
+        return 0
+    fi
     # Audible signal must not depend on the medium: say in the log which path was
     # taken, and fall back to synthesising the tone when the .dat files are gone.
     if [ -f "$_wav" ]; then
@@ -500,6 +516,10 @@ beep_once(){
 }
 beep_n(){
     _n=$1
+    if [ "${SCOURGE_NO_BEEP:-0}" = "1" ]; then
+        log "beep: suppressed $_n tone(s) (SCOURGE_NO_BEEP=1)"
+        return 0
+    fi
     log "beep: $_n tone(s)"
     beep_init 2>/dev/null || true
     _i=0
@@ -590,7 +610,11 @@ EOF_STAGE_DIGESTS
     # Wifi1b must not fail on unknown current bytes or patch them first.
     _defer=""
     [ "$name" = wifi1b ] && [ -f "$COMBO/migrate/stage.sh" ] && _defer=1
-    USB_DIR="$stage_dir" SCOURGE_STICK_DIR="$STICK_DIR" WIFI1B_DEFER_QML="$_defer" SCOURGE_DEFER_WIFI_WAIT="${SCOURGE_DEFER_WIFI_WAIT:-1}"         SCOURGE_DEFER_UI_RESTART=1         /bin/sh "$script" >> "$LOG" 2>&1
+    # STICK_ROOT as well as SCOURGE_STICK_DIR: a stage that resolves the stick root
+    # from "$USB_DIR/run_stuff.sh" (the AA stage does) finds nothing in the combo
+    # layout, because USB_DIR points at combo/<pkg>.  Exporting the root directly
+    # makes markers like aa_arm / uds_probe work from every stage.
+    USB_DIR="$stage_dir" SCOURGE_STICK_DIR="$STICK_DIR" STICK_ROOT="$STICK_DIR" WIFI1B_DEFER_QML="$_defer" SCOURGE_DEFER_WIFI_WAIT="${SCOURGE_DEFER_WIFI_WAIT:-1}"         SCOURGE_DEFER_UI_RESTART=1         /bin/sh "$script" >> "$LOG" 2>&1
     stage_rc=$?
     log "stage $name exit=$stage_rc"
     status=$(sed -n 's/^status=\([^ ]*\).*/\1/p' "$stage_result" 2>/dev/null | tail -n 1)

@@ -80,6 +80,10 @@ cp -a "$HERE/scripts/page.instance.qml" "$OUT/payload/qml/AmbientPage.instance.q
 cp -a "$HERE/scripts/run_stuff.sh" "$OUT/run_stuff.sh"
 cp -a "$HERE/scripts/run_stuff_restore.sh" "$OUT/run_stuff_restore.sh"
 
+# Shared QML components (SButton, SCard, SLabel, SStatusLine): one source, shipped
+# by every package that has a page.  Must run BEFORE the manifest is generated so
+# the copy is gated too.
+sh "$HERE/../common/qml_shared.sh" "$OUT/payload/qml/AppHomeScreen/qml_eco3.0"
 (
     cd "$OUT"
     find payload -type f -print | sort | while IFS= read -r f; do md5sum "$f"; done > manifest.md5
