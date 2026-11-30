@@ -106,7 +106,7 @@ bridge, in route C on the unit, but never in a transparent accessory.
 | AA1 | Frame layer + channel vocabulary + strict/ASan tests | **Done offline** — `packages/aa`, `make check` passes |
 | AA2 | Protobuf wire codec + control-channel state machine (version, auth, discovery, channel open, ping, shutdown) | **Done offline** — three test programs pass normally and under ASan/UBSan |
 | AA3 | TLS seam (provider contract, handshake sequencing, bounds) + session glue (frames in/out, encryption table, queue) | **Done offline** — a scripted phone drives the whole negotiation; five test programs pass normally and under ASan/UBSan |
-| AA4 | SENSOR channel: start handshake, value events, EV energy model toward the phone | **Done offline** — aa_bridge accepts a validated Battery-owned aa_sensor_vehicle snapshot and pushes it through the request-gated session; `aa_vehicle_status` maps the Battery `/status` object into that snapshot and `aa_dump status` proves the mapping. No runtime transport calls the provider yet |
+| AA4 | SENSOR channel: start handshake, value events, EV energy model toward the phone | **Done offline** — aa_bridge accepts a validated Battery-owned aa_sensor_vehicle snapshot and pushes it through the request-gated session; `aa_vehicle_status` parses the Battery `/status` object, but the current status has no pack capacity, so `aa_dump status` refuses it and `aa_dump ev-model` remains the probe. No runtime transport calls the provider yet |
 | AA5 | NAVIGATION: turn-by-turn extraction and cluster delivery plan | **Host-only bridge seam tested** — aa_session decrypts and dispatches NAVIGATION messages to aa_bridge; the bridge queues measured 0x115/0x123/0x1E7 frames and bounded 0x049B text payloads. aa_dump nav-* inspects the five supported shapes. No MICOM/D-Bus/CAN sender is wired; on-car writes remain behind the stationary gate (§6 gate 4) |
 | AA5b | Gen5W cluster bytes (aa_cluster): pure MICOM frame encoding for 0x115 turn, 0x123 bar, 0x1E7 destination and 0x049B text payload | **Done offline only** — fixed vectors cover measured bytes; aa_bridge uses these encoders and leaves TP segmentation/sending to a future platform adapter. No car validation |
 | AA6 | AOA accessory-mode responder (`aa_aoap`): request table, six identification strings, START gate, descriptor values | **Done offline** for the responder half; the bulk frame pipe and the phone-role protocol mirror are AA8 |
@@ -378,7 +378,7 @@ produce a bounded queue of measured cluster bytes, and aa_bridge_update_vehicle
 accepts a Battery-owned snapshot for the existing request-gated EV SENSOR
 encoder. `aa_vehicle_status` is the provider seam: it parses the Battery
 daemon's `/status` object (including the EV SoC permille) into that snapshot and
-refuses a missing or stale EV block. The queue still has no MICOM sender, no
+refuses a missing or invalid EV block. The queue still has no MICOM sender, no
 runtime transport calls the provider yet, and no two-sided pass-through is
 implemented.
 
@@ -708,15 +708,23 @@ vehicle numbers as arguments, so the car's own readouts can be fed straight in:
 aa_dump ev-model soc=505 cap=80000 range=300000 charge=150000 discharge=150000 regen=1
 ```
 
-When the Battery daemon is already publishing from the Battery tab, the same
-bytes come straight from its status object:
+When the Battery daemon is already publishing from the Battery tab, its status
+object carries the live SoC.  Pack capacity is not there yet, so a status-only
+translation cannot build the EV model until a real capacity source lands:
 
 ```sh
 curl -s http://127.0.0.1:8088/status | aa_dump status
 ```
 
-The status path needs `ev_valid`, `ev_soc_permille` and `ev_capacity_wh`; absent
-EV data is refused instead of being replaced by zeros.
+The status path needs `ev_valid`, `ev_soc_permille` and `ev_capacity_wh`; an old
+daemon without `ev_soc_permille` falls back to `soc_valid` + `soc_pct`. Absent
+EV data is refused instead of being replaced by zeros.  Current Battery builds
+publish `ev_capacity_wh = -1` on purpose: the factory `AppPHEVModel.batCapacity`
+is a 0–20 charge-level glyph step, not kWh.  Until a real pack-capacity source
+exists, use `ev-model` with the pack rating for a probe; the status path refuses
+the missing capacity instead of inventing one.  Range, max charge/discharge
+power and regen are likewise left unknown (the `ev-model` form can still set
+them for a probe).
 
 That is the probe for the "state of charge does not appear in Maps" question: run
 it on the unit with the values `BatteryPage` shows, hand the bytes to a phone

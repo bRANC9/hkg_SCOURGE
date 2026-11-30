@@ -241,6 +241,7 @@ POST /dash/off
 POST /chargedoor/open
 POST /chargedoor/close
 POST /chargedoor/toggle
+POST /ev
 GET  /logs?source=daemon|install|restore
 POST /logs/dump
 ```
@@ -256,7 +257,22 @@ POST /logs/dump
 `smack`, `smack_expected`, `smack_ok`, `smack_send`, `smack_monitor`,
 `micom_name`, `micom_path`, `dump_state`, `dump_message`, `dump_dir`,
 `home_seq`, `home_source`, `last_app_key`, `home_monitor`,
-`ver`, `send_ok`, `send_fail`, `last_send`.
+`ver`, `send_ok`, `send_fail`, `last_send`,
+`ev_valid`, `ev_age_ms`, `ev_soc_permille`, `ev_capacity_wh`, `ev_power_w`,
+`ev_consumption_w`, `ev_target_soc`, `ev_charging`, `ev_fast_charge`,
+`ev_remain_min`, `ev_v2l_target`, `ev_v2l_remain_min`, `ev_conditioning`,
+`ev_conditioning_known`, `ev_winter`, `ev_winter_known`, `ev_low_soc`.
+
+The `ev_*` block comes from `POST /ev`, not from a new CAN decode.  The request
+requires `soc_permille` in `0..1000`; `power_w`, `consumption_w`, `target_soc`,
+`charging`, `fast_charge`, `remain_min`, `v2l_target`, `v2l_remain_min`,
+`conditioning`, `winter` and `low_soc` are optional.  A request without a usable
+`soc_permille` is refused with HTTP 400.  `ev_valid` turns false after a 15 s
+publication gap; `ev_soc_permille` is the factory `AppPHEVModel.batLevel`
+scaled by ten, or the daemon's own `0x2FC` SoC when `batLevel` is unavailable.
+`ev_capacity_wh` is `-1` unless a caller supplies a bounded
+`capacity_wh`; the QML page does **not** publish one because
+`AppPHEVModel.batCapacity` is a 0–20 charge-level glyph step, not kWh.
 
 The daemon also mirrors the JSON to `/rw_data/battery/status.json` every second.
 
@@ -400,6 +416,7 @@ The `QListViewHomePage` model and page count are unchanged.
 | READY | `AppPHEVModel.vcuEvReady` |
 | utility mode | `AppPHEVModel.utilityMode === 2` |
 | SoC fallback | `AppPHEVModel.batLevel` |
+| EV publication for AA (`POST /ev`) | `pwrInstantDrivingKw`, `consumptionPower`, `batChgSts`/`fastChgSts`/`stdChgSts`, `batChgLvlFast`/`batChgLvlNormal`, `fastChgRemTime`/`portChgRemTime`, `dischargingLevel`, `V2LDischargeTime`, `batteryConditionMode`, `winterMode`/`winterModeAvailable`, `percentLowSoc`, and `batLevel` (or the daemon `0x2FC` fallback) for `ev_soc_permille`; no pack-capacity source yet |
 | battery-care instant power | `AppPHEVModel.pwrInstantHeat` + `AppPHEVModel.pwrInstantBattery` (W, shown as kW) |
 | exterior temperature | `appClimateModel.ambienTemp` |
 

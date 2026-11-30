@@ -14,8 +14,8 @@ updater, bootloader and partitions are untouched.
 - Minimum battery cell temperature from I-CAN `0x2FC`
 - Exterior temperature
 - State of charge
-- EV data publication for the AA bridge: SoC/capacity/power/target/charging/V2L/conditioning/winter/low-SOC
-  are POSTed to the daemon `/ev` endpoint from the factory `AppPHEVModel` while the page is loaded; `/status` exposes the validated snapshot + age
+- EV data publication for the AA bridge: SoC/power/target/charging/V2L/conditioning/winter/low-SOC
+  are POSTed to the daemon `/ev` endpoint from the factory `AppPHEVModel` while the page is loaded; `/status` exposes the validated snapshot + age.  Pack capacity is **not** published: `AppPHEVModel.batCapacity` is a 0–20 charge-level glyph step, not kWh, so `ev_capacity_wh` stays `-1` until a real pack-capacity source exists.
 - Battery heater state (Off / Preparing / Active / Requested) and battery-care
   instantaneous power (kW)
 - An **Engage battery preheater** toggle
@@ -36,7 +36,7 @@ The head unit's `can0` is **I-CAN**, not M-CAN:
 | Gear / Park | M-CAN | QML `AppNModeModel.gearPosRightTxtImg` |
 | READY, utility | M-CAN | QML `AppPHEVModel` |
 | Battery-care instant power (`pwrInstantHeat` + `pwrInstantBattery`, W) | M-CAN | QML `AppPHEVModel` |
-| EV capacity/target/V2L/conditioning for AA | M-CAN/QML | `AppPHEVModel` → `POST /ev` → `/status` |
+| EV SoC/target/V2L/conditioning for AA | M-CAN/QML | `AppPHEVModel` → `POST /ev` → `/status`; pack capacity source missing |
 | Preheat, dash, charge-door commands | M-CAN | micom D-Bus `SetCANMicomRecv` |
 
 `battery_daemon --sniff [seconds]` prints the IDs visible on `can0` so the bus

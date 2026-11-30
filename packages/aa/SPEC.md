@@ -109,7 +109,7 @@ under ASan/UBSan:
 | `aa_control` | start → version match → TLS handshake → auth complete → discovery → READY, channel-open accept/refuse, ping echo, shutdown, state/channel/parse errors, advertised-channel policy |
 | `aa_tls` | provider contract (missing ops, provider errors, `take()` buffer handling), establishment gate on encrypt/decrypt, handshake round and blob bounds, plaintext bound |
 | `aa_sensor` | repeated channel open, start handshake (including a non-EV type and malformed bodies), all five value events with fixed vectors, range gates, remaining-energy derivation, and the EV model parsed back (current/capacity/reserve/powers/regen/consumption/prefs) |
-| `aa_vehicle_status` | Battery `/status` → `aa_sensor_vehicle`: full EV snapshot, legacy `soc_pct` fallback, missing EV/SoC refusal, capacity bounds and empty input |
+| `aa_vehicle_status` | Battery `/status` → `aa_sensor_vehicle`: published EV SoC, legacy `soc_pct` fallback, missing EV/SoC/capacity refusal, capacity overflow/bounds and malformed/empty input |
 | `test_tcp.py` | a scripted phone over a real socket: version, handshake, auth, discovery, sensor open and start, ending in `state=ready` and `ev=yes` |
 | `aa_wireless` | the whole wireless path: AP readback, the five RFCOMM stages, then an AA session driven to READY with the EV push queued; plus off-air, public-address, wrong-order and truncated-packet refusals |
 | `aa_ap` | a Wifi1b-shaped readback end to end into the first packet, plus every refusal (off air, short key, non-canonical BSSID, public or malformed IPv4, zero port) |

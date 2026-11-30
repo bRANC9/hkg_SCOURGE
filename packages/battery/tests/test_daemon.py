@@ -201,15 +201,15 @@ def main():
 
         # ---- EV publication from BatteryPage -> /status for the AA bridge ----
         r = http("/ev", "POST", {
-            "soc_permille": 640, "capacity_wh": 80000, "power_w": 12000, "consumption_w": 15000,
+            "soc_permille": 640, "power_w": 12000, "consumption_w": 15000,
             "target_soc": 80, "charging": False, "fast_charge": False,
             "remain_min": -1, "v2l_target": 20, "v2l_remain_min": 120,
             "conditioning": True, "winter": False, "low_soc": 20,
         })
         assert r["ok"] is True, r
         st = http("/status")
-        assert st["ev_valid"] is True and st["ev_capacity_wh"] == 80000, st
-        assert st["ev_soc_permille"] == 640, st
+        assert st["ev_valid"] is True and st["ev_soc_permille"] == 640, st
+        assert st["ev_capacity_wh"] == -1, st
         assert st["ev_target_soc"] == 80 and st["ev_power_w"] == 12000, st
         assert st["ev_conditioning"] is True and st["ev_conditioning_known"] is True, st
         assert st["ev_winter_known"] is True and st["ev_low_soc"] == 20, st

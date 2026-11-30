@@ -10,8 +10,10 @@
  * and refuses to invent a vehicle when the EV snapshot or its SoC is absent.
  *
  * The keys are intentionally narrow because the daemon owns the schema:
- *   ev_valid, ev_soc_permille, ev_capacity_wh, ev_range_m,
- *   ev_max_charge_w, ev_max_discharge_w, ev_regen
+ *   ev_valid, ev_soc_permille, ev_capacity_wh
+ * Range, max charge/discharge power and regen are not published by the daemon
+ * yet, so this seam leaves them at the sensor encoder's unknown values instead
+ * of pretending a zero came from the car.
  * Older daemons may omit ev_soc_permille; soc_valid + soc_pct is accepted as
  * a fallback, using the whole percent from the daemon's one-decimal field.
  */
@@ -42,11 +44,7 @@ typedef struct {
     bool ev_valid;
     bool soc_known;
     int soc_permille;
-    uint32_t capacity_wh;
-    uint32_t range_m;
-    int32_t max_charge_power_w;
-    int32_t max_discharge_power_w;
-    bool regen_capable;
+    uint64_t capacity_wh;
 } aa_vehicle_status;
 
 aa_vehicle_status_result aa_vehicle_status_parse(const char *json, size_t len,

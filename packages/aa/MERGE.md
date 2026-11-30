@@ -12,7 +12,7 @@ half-finished lines through shared files. Nothing outside `packages/aa/` and
 | AA1 | `aa_wire` frame codec + `aa_channels` vocabulary | offline-tested |
 | AA2 | `aa_proto` wire codec + `aa_control` control-channel state machine | offline-tested |
 | AA3 | `aa_tls` seam + `aa_session` glue (frames in/out, encryption table) | offline-tested |
-| AA4 | `aa_sensor`: start handshake, value events, EV energy model toward the phone | offline-tested; the session bridge accepts Battery-owned vehicle snapshots, and `aa_vehicle_status` maps the Battery `/status` object into one (`aa_dump status`) |
+| AA4 | `aa_sensor`: start handshake, value events, EV energy model toward the phone | offline-tested; the session bridge accepts Battery-owned vehicle snapshots, and `aa_vehicle_status` parses the Battery `/status` object, though the current status still lacks pack capacity (`aa_dump status` refuses it) |
 | AA5/AA5b | aa_nav + aa_cluster through aa_bridge: decrypted phone NAVIGATION to bounded cluster-byte queue | offline-tested with a scripted encrypted phone; no MICOM sender or car validation |
 | AA6 | `aa_aoap`: AOA accessory-mode responder (phone-shaped plumbing) | offline-tested |
 | AA7 | `aa_btboot` wireless bootstrap codec, `aa_ap` readback seam, `aa_wireless` orchestration | offline-tested |
