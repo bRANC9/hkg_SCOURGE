@@ -187,4 +187,33 @@ grep -q 'status=FAIL' "$USB/run_stuff_result.txt"
 grep -q 'smack_check=mismatch' "$USB/run_stuff_result.txt"
 echo "smack runtime gate OK"
 
+echo "== backup retention =="
+# A stick left in the car re-runs on every power-on, so every install adds a
+# snapshot. The shared helper must keep the pre-install restore point plus the
+# two newest snapshots and drop the rest (docs/11: /rw_data reached 97%).
+rm -rf "$RW/backup"
+for stamp in 20260101T000000Z 20260102T000000Z 20260103T000000Z 20260104T000000Z; do
+    mkdir -p "$RW/backup/$stamp/HomeScreen"
+    printf 'stale %s\n' "$stamp" > "$RW/backup/$stamp/HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
+done
+ln -sfn "$RW/backup/20260101T000000Z" "$RW/backup/latest"
+run "$USB/run_stuff.sh"
+grep -q 'status=OK' "$USB/run_stuff_result.txt"
+[ "$(readlink "$RW/backup/latest")" = "$RW/backup/20260101T000000Z" ] || {
+    echo "reinstall repointed the restore point" >&2; exit 1; }
+# Prune runs BEFORE the new snapshot is allocated, so the steady state is the
+# restore point plus the two snapshots kept at prune time plus the new one.
+kept=$(ls -d "$RW"/backup/20* 2>/dev/null | wc -l)
+[ "$kept" -eq 4 ] || { echo "expected restore point + 2 kept + new, found $kept" >&2; exit 1; }
+test -d "$RW/backup/20260101T000000Z" || { echo "restore point pruned away" >&2; exit 1; }
+test ! -d "$RW/backup/20260102T000000Z" || { echo "stale snapshot survived" >&2; exit 1; }
+grep -q 'prune: freed' "$RW/install.log" || { echo "no prune line in the install log" >&2; exit 1; }
+# A second install must not grow the history: this is the case that filled
+# /rw_data on the car (one snapshot per power-on).
+run "$USB/run_stuff.sh"
+again=$(ls -d "$RW"/backup/20* 2>/dev/null | wc -l)
+[ "$again" -eq 4 ] || { echo "history grew on reinstall: $again" >&2; exit 1; }
+test ! -d "$RW/backup/20260103T000000Z" || { echo "stale snapshot survived a second run" >&2; exit 1; }
+echo "backup retention OK"
+
 echo "ALL INSTALLER TESTS PASSED"

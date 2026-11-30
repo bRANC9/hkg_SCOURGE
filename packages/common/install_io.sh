@@ -187,6 +187,106 @@ io_append_line() (
     io_copy "$temporary" "$1"
 )
 
+# --- backup retention ---------------------------------------------------------
+# Every installer writes one timestamped snapshot per run and keeps the first
+# pre-install one as the restore point. That history is unbounded: the loader's
+# md5 gate lives in /run (a tmpfs), so a stick left in the car re-runs on every
+# power-on - measured on the car as 97% /rw_data (58 + 23 snapshots, docs/11).
+# The contract below is the wifi package's, twice car-proven, in one place so a
+# package cannot forget it: prune before allocating, always keep the restore
+# point, keep the newest SCOURGE_BACKUP_KEEP snapshots.
+SCOURGE_BACKUP_KEEP=${SCOURGE_BACKUP_KEEP:-2}
+
+io_backup_latest_target() (
+    # Canonical path of the restore point, or empty when there is not one.
+    # readlink -f prints the target of a dangling symlink, so require a real dir.
+    backup_root=${1:-}
+    [ -n "$backup_root" ] || exit 0
+    target=$(readlink -f "$backup_root/latest" 2>/dev/null)
+    [ -n "$target" ] && [ -d "$target" ] || exit 0
+    printf '%s\n' "$target"
+)
+
+io_backup_prune() (
+    # $1 = backup root, $2 = how many newest snapshots to keep (default above).
+    backup_root=${1:-}
+    keep=${2:-$SCOURGE_BACKUP_KEEP}
+    case "$keep" in ''|*[!0-9]*) keep=$SCOURGE_BACKUP_KEEP ;; esac
+    [ -d "$backup_root" ] || exit 0
+    restore_point=$(io_backup_latest_target "$backup_root")
+    count=0
+    freed=0
+    for snapshot in $(ls -d "$backup_root"/20* 2>/dev/null | sort -r); do
+        [ -d "$snapshot" ] || continue
+        case "$snapshot" in
+            "$backup_root"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z*) ;;
+            *) continue ;;
+        esac
+        count=$((count + 1))
+        [ "$count" -le "$keep" ] && continue
+        # The caller's path spelling may differ from the canonical one; compare
+        # canonical forms so a trailing slash cannot hide the restore point.
+        if [ -n "$restore_point" ] &&
+           [ "$(readlink -f "$snapshot" 2>/dev/null)" = "$restore_point" ]; then
+            continue
+        fi
+        kilobytes=$(du -sk "$snapshot" 2>/dev/null | cut -f1)
+        rm -rf "$snapshot" || exit 1
+        freed=$((freed + ${kilobytes:-0}))
+    done
+    if [ -n "$restore_point" ] && [ ! -d "$restore_point" ]; then
+        log "ERROR: restore point vanished while pruning: $restore_point"
+        exit 1
+    fi
+    [ "$freed" -gt 0 ] && log "prune: freed $freed KB (kept restore point + $keep snapshots)"
+    exit 0
+)
+
+io_backup_begin() {
+    # $1 = backup root, $2 = optional stamp. Prunes first, then allocates a fresh
+    # snapshot directory in IO_BACKUP_DIR. Returns non-zero when it cannot.
+    _backup_root=${1:-}
+    _backup_stamp=${2:-}
+    [ -n "$_backup_root" ] || return 1
+    [ -n "$_backup_stamp" ] || _backup_stamp=$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null)
+    [ -n "$_backup_stamp" ] || _backup_stamp=manual
+    mkdir -p "$_backup_root" 2>/dev/null || return 1
+    io_backup_prune "$_backup_root" || return 1
+    IO_BACKUP_DIR="$_backup_root/$_backup_stamp"
+    _backup_suffix=0
+    while [ -e "$IO_BACKUP_DIR" ] || [ -L "$IO_BACKUP_DIR" ]; do
+        _backup_suffix=$((_backup_suffix + 1))
+        [ "$_backup_suffix" -le 100 ] || return 1
+        IO_BACKUP_DIR="$_backup_root/$_backup_stamp.$$.$_backup_suffix"
+    done
+    mkdir -m 700 -p "$IO_BACKUP_DIR" 2>/dev/null || return 1
+    return 0
+}
+
+io_backup_set_latest() {
+    # $1 = backup root, $2 = snapshot. Points the restore point at the snapshot.
+    # The CALLER owns the policy: battery/tweaks pass it only when the live file
+    # is not ours yet, because a reinstall must not repoint the restore point at
+    # an already patched file.
+    _latest_root=${1:-}
+    _latest_dir=${2:-}
+    [ -n "$_latest_root" ] && [ -n "$_latest_dir" ] || return 1
+    [ -d "$_latest_dir" ] || return 1
+    ln -sfn "$_latest_dir" "$_latest_root/latest" 2>/dev/null || return 1
+    return 0
+}
+
+io_backup_ensure_latest() {
+    # $1 = backup root, $2 = snapshot. Sets the restore point only when there is
+    # no usable one yet - the "never lose the first pre-install state" form.
+    _ensure_root=${1:-}
+    _ensure_dir=${2:-}
+    [ -n "$_ensure_root" ] && [ -n "$_ensure_dir" ] || return 1
+    [ -d "$_ensure_dir" ] || return 1
+    [ -n "$(io_backup_latest_target "$_ensure_root")" ] && return 0
+    io_backup_set_latest "$_ensure_root" "$_ensure_dir"
+}
+
 io_restore_entry() (
     source=$1
     target=$2

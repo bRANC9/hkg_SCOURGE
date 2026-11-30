@@ -57,6 +57,15 @@ if [ -d "$QML_DIR" ]; then
     done
     _cur="$QML_DIR/$ADV"
     if [ -f "$_cur" ] && [ -f "$PAYLOAD/lib/qml_inject.sh" ]; then
+        # Restore point before the first injection: the live Advanced file,
+        # with the shared retention rule (restore point + newest snapshots,
+        # pruned before the new one is allocated - docs/11).
+        io_backup_begin "$RW_DIR/backup" || fail backup_alloc
+        BACKUP_HU="$IO_BACKUP_DIR"
+        mkdir -p "$BACKUP_HU/HomeScreen" 2>/dev/null || fail backup_mkdir
+        io_copy "$_cur" "$BACKUP_HU/$ADV" || fail backup_copy
+        io_backup_ensure_latest "$RW_DIR/backup" "$BACKUP_HU" || true
+        log "HU backup: $BACKUP_HU"
         if grep -q "FAKE_ENGINE_TILE_V2" "$_cur" 2>/dev/null; then
             echo "qml: already injected" >> "$LOG"
             # The floating corner instance is gone from this payload; strip it from
