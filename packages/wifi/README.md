@@ -378,12 +378,12 @@ drop these keys:
 # 1) inside wifi.txt, so the UI's "Import USB" provisions it together with the key
 ssid=SCOURGE-HUB
 psk=…
-static_ip=10.99.0.50/24
-static_gw=10.99.0.1
+static_ip=198.51.100.50/24
+static_gw=198.51.100.1
 dhcp_probe=1        # optional: keep ONE informational DHCP query in the log
 
 # 2) the stage: static_ip / static_gw files at the stick root
-# 3) by hand over SSH: printf '10.99.0.50/24' > /rw_data/wifi/static_ip
+# 3) by hand over SSH: printf '198.51.100.50/24' > /rw_data/wifi/static_ip
 ```
 
 `dhcp_probe=1` never configures the interface: it asks once
