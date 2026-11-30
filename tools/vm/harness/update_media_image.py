@@ -15,6 +15,8 @@ import zlib
 from pathlib import Path
 
 VERSION = 'NE_E.EUR.S5W_L.001.001.260128'
+ROOTFS_ROW_ID = 341174
+XML_ROW_ID = 341175
 PAYLOAD = Path('HU/images/mango-rootfs.tar.gz')
 BLOB = Path('.lge.upgrade.xml')
 VER = Path('IONIQ5_EU.ver')
@@ -44,9 +46,9 @@ def build_update_image(output: Path, size_mb: int = 32,
     blob = b'\x0f\x09\x21\x8f' + bytes(range(64))
     ver = (
         f'+|21393|{VERSION}|HM|IONIQ5_EU|1489|1\n'
-        f'IONIQ5_EU\\HU\\images|mango-rootfs.tar.gz|341174|'
+        f'IONIQ5_EU\\HU\\images|mango-rootfs.tar.gz|{ROOTFS_ROW_ID}|'
         f'{_crc32(payload)}|{len(payload)}|1\n'
-        f'IONIQ5_EU|.lge.upgrade.xml|341175|{_crc32(blob)}|{len(blob)}|1\n'
+        f'IONIQ5_EU|.lge.upgrade.xml|{XML_ROW_ID}|{_crc32(blob)}|{len(blob)}|1\n'
     ).encode()
     manifest = (f'{_digest(ver)}  {VER.as_posix()}\n'
                 f'{_digest(payload)}  {PAYLOAD.as_posix()}\n').encode()
@@ -67,4 +69,6 @@ def build_update_image(output: Path, size_mb: int = 32,
                 f'mke2fs failed: {completed.stderr.strip() or completed.stdout.strip()}')
     return {'output': str(output), 'size_mb': size_mb,
             'payload_bytes': len(payload), 'payload_sha256': _digest(payload),
-            'version': VERSION, 'manifest_sha256': _digest(manifest)}
+            'version': VERSION, 'manifest_sha256': _digest(manifest),
+            'rootfs_row_id': ROOTFS_ROW_ID, 'xml_row_id': XML_ROW_ID,
+            'rootfs_row_crc': _crc32(payload), 'xml_row_crc': _crc32(blob)}
