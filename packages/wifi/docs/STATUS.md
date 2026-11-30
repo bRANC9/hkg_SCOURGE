@@ -153,7 +153,7 @@ The historical pending list above was superseded by later car work: wlan0, SSH a
 - The single-supplicant-owner AP fix is now car-observed: on 2026-11-30 the integrated AA AP reached ch149 / 5745 MHz, `SCOURGE-AA`, `10.42.0.1`, and a DHCP lease. It was then torn down by the separate CarPlay-only watchdog condition; the purpose-aware watchdog fix still needs a car run.
 - Validate client recovery after AP teardown with the upstream SCOURGE-HUB powered on. The latest return to client mode completed, but the upstream network was not visible, so it did not test association.
 - Prove a real iPhone wireless CarPlay session; AP readiness alone is not a session proof.
-- Finish the wireless AA SDP/RFCOMM channel-8 bridge; see [docs/23-vbtd-aa-bootstrap.md](../../../docs/23-vbtd-aa-bootstrap.md).
+- Finish the wireless AA SDP/RFCOMM channel-8 bridge; see [docs/30-vbtd-aa-bootstrap.md](../../../docs/30-vbtd-aa-bootstrap.md).
 - Keep the requested 2.4 GHz AA trial research-only and separate until the 5 GHz baseline works.
 
 ## AP roles (2026-11-30)

@@ -2,14 +2,14 @@
 # SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 # TARGET: Ioniq 5 Gen5W_L, firmware NE_E.EUR.S5W_L.001.001.260128 (EU).
-# 22_build_vm.sh — build the fidelity or usable VM workspace from local inputs.
+# 29_build_vm.sh — build the fidelity or usable VM workspace from local inputs.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 source "$HERE/lib.sh"
 
 usage() {
     cat >&2 <<'EOF'
-usage: bash scripts/22_build_vm.sh fidelity|usable [options]
+usage: bash scripts/29_build_vm.sh fidelity|usable [options]
 
   fidelity: GPT eMMC projection, vendor kernel, esinit boot path
   usable:   flat rootfs for the compat kernel (Mode C)

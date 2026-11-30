@@ -115,7 +115,7 @@ Public references are consistent with these failure modes: hostapd/nl80211 Could
 
 A vbtd restart interrupts Bluetooth. Any adapter test must be opt-in, parked, reversible and separate from the passive bt_tap_run marker.
 
-Full ABI notes and resume steps: docs/23-vbtd-aa-bootstrap.md.
+Full ABI notes and resume steps: docs/30-vbtd-aa-bootstrap.md.
 
 ## AA bootstrap adapter (2026-11-30)
 
@@ -223,7 +223,7 @@ Details: packages/battery/SPEC.md and packages/battery/docs/MICOM_WHITELIST.md.
 
 - Root/update/runtime: README.md, docs/06-run-stuff.md, docs/07-packages.md, docs/17-usb-update-confirmed.md
 - WiFi implementation/evidence: packages/wifi/README.md, packages/wifi/docs/STATUS.md, packages/wifi/docs/FINDINGS.md
-- AA protocol/HUD: docs/22-aa-core.md, docs/23-vbtd-aa-bootstrap.md, packages/aa/README.md
+- AA protocol/HUD: docs/22-aa-core.md, docs/30-vbtd-aa-bootstrap.md, packages/aa/README.md
 - Ambient: docs/24-ambient-capture-notes.md, packages/ambient/README.md, packages/ambient/SPEC.md
 - Battery/MICOM: packages/battery/SPEC.md, docs/15-micom-commands.md
 - UI contracts: docs/ui/styleguide.md, docs/ui/deployment-modes.md, docs/ui/APP_OVERLAY_CHECKLIST.md

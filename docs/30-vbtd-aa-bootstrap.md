@@ -1,4 +1,4 @@
-# vbtd / Android Auto Bluetooth bootstrap research
+# 30 — vbtd / Android Auto Bluetooth bootstrap research
 
 **Status: WIP (2026-11-29).** The live vehicle exposes the required SDP/RFCOMM symbols, and this repository contains the AA protocol codecs. The vendor callback adapter, actual service registration, and a phone-to-car session are not complete or validated.
 
