@@ -69,6 +69,8 @@ class PackageTests(unittest.TestCase):
             self.assertTrue(lib.is_file())
             self.assertTrue((usb / "payload" / "bin" / "aa-vbtd-wrapper.sh").is_file())
             self.assertTrue((usb / "payload" / "bin" / "aa-disarm.sh").is_file())
+            self.assertTrue((usb / "payload" / "bin" / "aa-arm-now.sh").is_file())
+            self.assertTrue((usb / "payload" / "bin" / "aa-arm-now.sh").is_file())
             subprocess.run(["md5sum", "-c", "manifest.md5"], cwd=usb,
                            check=True, stdout=subprocess.PIPE, text=True)
 
@@ -128,7 +130,8 @@ class PackageTests(unittest.TestCase):
             env = dict(os.environ, USB_DIR=str(usb), AA_RW_DIR=str(rw),
                        AA_ETC_DIR=str(etc), SCOURGE_STICK_DIR=str(usb),
                        INSTALL_IO_ROOT=str(tempdir), INSTALL_IO_MOUNTS=str(mounts),
-                       AA_VBTD_LINK=str(link_dir / "vbtd"), AA_GUARD_SLEEP="1")
+                       AA_VBTD_LINK=str(link_dir / "vbtd"), AA_GUARD_SLEEP="1",
+                       AA_ARM_NOW_DRY_RUN="1")
             subprocess.run(["sh", str(usb / "run_stuff.sh")], check=True, env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             self.assertTrue((rw / "ARMED").is_file())
@@ -136,7 +139,8 @@ class PackageTests(unittest.TestCase):
             self.assertTrue((rw / "lib" / "install_io.sh").is_file())
             self.assertFalse((usb / "aa_reboot").exists())
             self.assertTrue((usb / "aa_reboot.done").exists())
-            self.assertTrue((rw / "reboot_requested").is_file())
+            self.assertFalse((rw / "reboot_requested").exists())
+            self.assertIn("reboot=no", (usb / "run_stuff_result.txt").read_text())
             patched = script.read_text()
             self.assertIn("SCOURGE AA bootstrap wrapper", patched)
             self.assertIn("aa-vbtd-wrapper.sh", patched)

@@ -19,11 +19,12 @@ through the AA wrapper.  The wrapper falls back to the vendor vbtd and restores
 the original boot script if vbtd does not stay alive; after two failed boots it
 disarms automatically.
 
-Add an empty `aa_reboot` file next to `aa_arm` to request one clean reboot.  The
-AA stage consumes the marker (`aa_reboot.done`) and leaves a request; the combo
-master reboots only after every stage and diagnostic has finished, so a
-multi-package install is not truncated.  Leaving the stick in cannot create a
-boot loop.  Restore removes the shim, helpers and boot-script patch.
+Add an empty `aa_reboot` file next to `aa_arm` to arm immediately: the AA stage
+consumes the marker (`aa_reboot.done`), restarts vbtd through the wrapper, and
+checks whether the shim survived.  On success there is no reboot (only a short
+BT drop); on failure it leaves a request and the combo master reboots after
+every stage and diagnostic.  Leaving the stick in cannot create a boot loop.
+Restore removes the shim, helpers and boot-script patch.
 
 Activation environment (manual, parked only):
 

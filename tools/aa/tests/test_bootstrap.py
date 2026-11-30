@@ -100,7 +100,7 @@ def main() -> int:
         expect("server", "1")
         expect("service_uuid", "0x1101")
         expect("mtu", "640")
-        expect("attr_0x0001", AA_UUID)
+        expect("attr_0x0001", "35111c" + AA_UUID)
         protocol = fields.get("attr_0x0004", "")
         if "0100" not in protocol or "0003" + "08" not in protocol:
             raise SystemExit(f"FAIL protocol list lacks L2CAP 3 / RFCOMM 8: {protocol}")

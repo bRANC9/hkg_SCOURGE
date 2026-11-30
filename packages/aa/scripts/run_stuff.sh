@@ -51,7 +51,7 @@ md5_after=$(md5sum "$RW_DIR/bt/libaa_bootstrap.so" 2>/dev/null | cut -d' ' -f1)
 [ -n "$md5_after" ] || fail "installed shim is unreadable"
 
 [ -f "$PAYLOAD/docs/README.txt" ] && cp -f "$PAYLOAD/docs/README.txt" "$RW_DIR/README.txt" 2>/dev/null || true
-for helper in aa-vbtd-wrapper.sh aa-disarm.sh; do
+for helper in aa-vbtd-wrapper.sh aa-disarm.sh aa-arm-now.sh; do
     [ -f "$PAYLOAD/bin/$helper" ] || fail "payload missing bin/$helper"
     cp -f "$PAYLOAD/bin/$helper" "$RW_DIR/bin/$helper" || fail "cannot copy $helper"
     chmod 755 "$RW_DIR/bin/$helper" 2>/dev/null || true
@@ -67,6 +67,18 @@ if [ -f "$STICK_ROOT/aa_arm" ] || [ -f "$USB_DIR/aa_arm" ] || [ -f "$RW_DIR/ARME
     if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
         io_init || fail "cannot inspect the root mount"
         io_settle_root || fail "root did not become writable"
+    fi
+    ld_preload="$ETC_DIR/ld.so.preload"
+    ld_backup="$RW_DIR/backup/ld.so.preload.orig"
+    if [ -f "$ld_preload" ] && [ ! -f "$ld_backup" ]; then
+        if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
+            io_copy "$ld_preload" "$ld_backup" || fail "cannot back up $ld_preload"
+        else
+            cp -f "$ld_preload" "$ld_backup" || fail "cannot back up $ld_preload"
+        fi
+    fi
+    if ! grep -qxF "$RW_DIR/bt/libaa_bootstrap.so" "$ld_preload" 2>/dev/null; then
+        printf '%s\n' "$RW_DIR/bt/libaa_bootstrap.so" >> "$ld_preload" || fail "cannot update $ld_preload"
     fi
     backup="$RW_DIR/backup/setup_bt_patchram.sh.orig"
     if [ ! -f "$backup" ]; then
@@ -144,14 +156,24 @@ log "installed: $RW_DIR/bt/libaa_bootstrap.so md5=$md5_after previous=${md5_befo
 result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=$armed"
 
 reboot_requested=no
+armed_now=no
 if [ "$armed" = yes ]; then
     for candidate in "$STICK_ROOT/aa_reboot" "$USB_DIR/aa_reboot"; do
         [ -f "$candidate" ] || continue
         mv "$candidate" "$candidate.done" 2>/dev/null || rm -f "$candidate" 2>/dev/null || true
         if [ -f "$candidate" ]; then
             log "aa_reboot could not be consumed; refusing to request a reboot"
+        elif [ -x "$RW_DIR/bin/aa-arm-now.sh" ]; then
+            if AA_RW_DIR="$RW_DIR" AA_ETC_DIR="$ETC_DIR" "$RW_DIR/bin/aa-arm-now.sh"; then
+                armed_now=yes
+                log "aa_reboot: vbtd restarted with the shim; no reboot needed"
+            else
+                reboot_requested=yes
+                log "aa_reboot: immediate arm failed; asking the master for a reboot"
+            fi
         else
             reboot_requested=yes
+            log "aa_reboot: aa-arm-now helper missing; asking the master for a reboot"
         fi
         break
     done
@@ -160,6 +182,8 @@ if [ "$reboot_requested" = yes ]; then
     : > "$RW_DIR/reboot_requested"
     sync 2>/dev/null || true
     result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=yes" "reboot=requested"
-    log "aa_reboot consumed; the combo master will reboot after all stages"
+    log "aa_reboot: combo master will reboot after all stages"
+elif [ "$armed_now" = yes ]; then
+    result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=yes" "reboot=no"
 fi
 log "=== AA bootstrap install done ==="
