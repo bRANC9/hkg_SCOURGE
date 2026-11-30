@@ -37,7 +37,7 @@ trap '[ -z "${BATTERY_BUILD:-}" ] || rm -rf "$BATTERY_BUILD"' EXIT
 [ "$TARGET" != "/" ] || { echo "refusing to deploy to /" >&2; exit 1; }
 
 # --- package selection -----------------------------------------------------------
-AVAILABLE="battery wifi tweaks ambient fake-engine wifi1b migrate java button-gate applauncher dmclient-gate"
+AVAILABLE="battery wifi aa tweaks ambient fake-engine wifi1b migrate java button-gate applauncher dmclient-gate"
 DEFAULT_ORDER="battery wifi tweaks"
 WIP_STAGES="button-gate applauncher dmclient-gate"
 
@@ -45,6 +45,7 @@ if [ -z "$SELECTION" ]; then
     echo "Which packages should go on the stick?"
     echo "  battery — Battery tile + preconditioning/charge-door daemon"
     echo "  wifi    — WiFi client / CarPlay AP / SSH (dropbear)"
+    echo "  aa      — dormant Android Auto Bluetooth bootstrap (libaa_bootstrap.so)"
     echo "  tweaks  — night-mode fixes, auto-DST, OTA block, disclaimer, Reboot app"
     echo "  ambient — Ambience: ambient-light page/tile, reactive to music levels"
     echo "  fake-engine — parked engine sound (own synthesised loop, 127.0.0.1:8095)"
@@ -103,7 +104,7 @@ fi
 if [ "${SCOURGE_SKIP_BUILD:-0}" != "1" ]; then
     for pkg in $SELECTED; do
         case "$pkg" in
-        battery|wifi|tweaks|wifi1b|migrate|ambient|fake-engine|java)
+        battery|wifi|aa|tweaks|wifi1b|migrate|ambient|fake-engine|java)
             echo "== building package: $pkg"
             if [ "$pkg" = battery ]; then
                 mkdir -p "$HERE/battery/out"
@@ -271,7 +272,7 @@ stage_wip() {
 
 for pkg in $SELECTED; do
     case "$pkg" in
-    battery|wifi|tweaks|wifi1b|migrate|ambient|fake-engine|java) stage_pkg "$pkg" ;;
+    battery|wifi|aa|tweaks|wifi1b|migrate|ambient|fake-engine|java) stage_pkg "$pkg" ;;
     *) stage_wip "$pkg" ;;
     esac
 done

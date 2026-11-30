@@ -116,3 +116,5 @@ packages/aa/bt_owner.target
 packages/aa/bt_owner.selftest
 packages/aa/vbtd-api
 packages/aa/vbtd_api.target
+packages/aa/libaa_bootstrap.so
+packages/aa/out/
