@@ -69,3 +69,11 @@ used_for  = the signed regulatory.db + regulatory.db.p7s the WiFi payload instal
 files.regulatory.db.sha256     = 7e236caecd939c8ec98be4870bf30422f28ffef2565a38aaaa2d9ddabd0c2641
 files.regulatory.db.p7s.sha256 = 50332f0db09b8bcc719235ec4985c27377f2cc2f42abb7b5dcf951866c5a888a
 sha256.2026.09.03-1 = 3a7fba8c6aff128ca715235504e026f6e30d873c032ee2f7c924e7fe6b94f624
+
+[hudnav-upstream]
+url       = https://github.com/Midda-C/hkg_SCOURGE
+license   = AGPL-3.0-only (fetched only; local fixes ship as patch files)
+commit    = 734dd8b2564decd0df7a07de29c6c7f10fbf3d40
+used_for  = packages/hudnav reference backend, tests and porting tooling; never copied into tracked source
+sha256.packages-hudnav.tar.gz = 0fc47ec068a6b29453407ee90777fcb7ed91f8b5a23d9a851f57c31ac570a575
+sha256.packages-projection.tar.gz = f7d84ce41d3a3098a2742a799f0c14978e05f55151db519ff3db71fce4eb0963

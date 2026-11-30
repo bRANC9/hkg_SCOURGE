@@ -1,4 +1,4 @@
-# Ioniq 5 Gen5W — VM Lab plan (final, decisions applied)
+# 27 — Ioniq 5 Gen5W VM Lab plan (final, decisions applied)
 
 **Date:** 2026-11-07 · **Workspace:** `~/ioniq/vm` (→ dedicated repo) · **Sync target:** this repository (SCOURGE)
 
@@ -187,7 +187,7 @@ docs/14 runbook seed + master plan (WIP)", pushed to
 1. Plan copied into the local ioniq workspace for posterity
    (`~/ioniq/vm/PLAN.md`, untracked until P0-1 gitignores it).
 2. SCOURGE gained `docs/14-vm-lab.md` (runbook seed) and
-   `docs/14-vm-lab-plan.md` (this plan, sanitized: local paths and host
+   `docs/27-vm-lab-plan.md` (this plan, sanitized: local paths and host
    details genericized, mirror note attached), plus an AGENTS.md routing
    row and a README bullet.
 3. No source import yet — `tools/vm/` source sync happens at P1-13 once

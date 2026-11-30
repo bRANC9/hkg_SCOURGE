@@ -378,19 +378,28 @@ drop these keys:
 # 1) inside wifi.txt, so the UI's "Import USB" provisions it together with the key
 ssid=SCOURGE-HUB
 psk=…
-static_ip=198.51.100.50/24
-static_gw=198.51.100.1
+static_ip=<head-unit-ip>/24
+static_gw=<gateway-ip>
 dhcp_probe=1        # optional: keep ONE informational DHCP query in the log
 
 # 2) the stage: static_ip / static_gw files at the stick root
-# 3) by hand over SSH: printf '198.51.100.50/24' > /rw_data/wifi/static_ip
+# 3) by hand over SSH: printf '<head-unit-ip>/24' > /rw_data/wifi/static_ip
 ```
 
 `dhcp_probe=1` never configures the interface: it asks once
 (`dhcp_client --no-config`) and logs what a lease *would* have been
-(`dhcp: probe (informational only, static … kept): …`), so a bundle still answers
-"what if there had been a DHCP server?".  Without it, no DHCP traffic happens at all
-while a static address is configured.
+(`dhcp: probe (informational only, static … kept): …`), so a bundle can check whether
+the configured upstream network replies and what lease it offers.  Without it, this
+package's informational DHCP query is not sent while a static address is configured.
+
+### Field observation (2026-11-27): client DHCP only
+
+The install USB's `wifi_probe.txt` captured `DHCP[wlan0] - DISCOVER [TX]`,
+`OFFER [RX]`, `REQUEST [TX]`, `ACK [RX]`.  This records an upstream DHCP server
+answering the head unit as a **client/station** during that run.  It does not test
+our AP's `ap_dhcpd` or prove that a phone received a lease from the head unit.  The
+same run reported `DAEMON_UNVERIFIED`, a failed late profile import, and `country 00`
+with 5 GHz `PASSIVE-SCAN`; no AP startup occurred.
 
 `src/dhcp_client.c` is the first element of that chain now (payload
 `bin/dhcp_client`, ~930 kB static, no libnl, no shell-outs):
@@ -448,6 +457,25 @@ the socket path (multicast is not usable in every sandbox).
 
 ---
 
+## Read-only vendor Wi-Fi dump
+
+To collect the exact Wi-Fi driver and vendor control files for offline reverse
+engineering, create an empty file named `dump_wifi_vendor` at the USB root and
+insert the stick. The dump-only branch exits before the installer can write to
+`/rw_data` or change the radio. It verifies that the stick root is a mounted
+filesystem, then writes `wifi_vendor_dump/` on that stick with any files found
+among `bcmdhd.ko[.xz|.gz|.zst]`, `cfg80211.ko[.xz|.gz|.zst]`, `wl`,
+`rtecdc.bin`, and `nvram.txt`. It also captures module dependency maps, matching
+module-load configuration, `/proc/modules`, read-only `iw phy`/`iw reg get` output,
+and only bcmdhd/cfg80211-related `dmesg` lines (MACs redacted). File hashes and
+source paths are in `manifest.txt`. It does not change radio state or reload a driver.
+
+Leave the marker in place until you unplug the stick: the failsafe may rerun the
+script when the new dump files change the stick contents, and the marker keeps
+that rerun in dump-only mode. `nvram.txt` can contain board calibration or
+hardware identifiers; keep the raw dump private and do not commit it. Remove the
+marker later on a computer, not while the stick is still connected to the unit.
+
 ## Access point: method and purpose
 
 `connmanctl tether` is refused by the vendor on this unit (`AP tether request
@@ -463,6 +491,34 @@ The sequence is Wifi1b's, step for step: validate SSID/key → regulatory domain
 AP config → interface up → supplicant → static address (10.42.0.1/24) →
 readiness → DHCP (pool .10-.200) → owned firewall rules.
 
+The daemon's actual AP-start check runs only when AP mode is requested: it waits for
+`AP_WAIT_READY`, requires `ap_dhcpd_ensure()`, and logs `static AP: up ... freq=...`
+only after the AP is ready. The installer's `probe_radio fast` is read-only and does
+not start an AP; a client-mode install therefore cannot be treated as a 5 GHz AP
+startup test.
+
+### Three AP products, one radio role
+
+`ap_role()` in `src/wifi_daemon.c` is the single decision point. Every identity,
+band, service and watchdog rule derives from it; no call site repeats the old
+`aa_ap || ap_purpose == AP_PURPOSE_AA` test.
+
+| Role | `purpose=` | `app_info` | Band | CarPlay IE / iAP2 / mDNS / VBT | Watchdog contract |
+| --- | --- | --- | --- | --- | --- |
+| CarPlay | `carplay` | 1 | 5 GHz, one 2.4 GHz ch6 fallback allowed | **required** | AP ready **and** IE **and** iAP2 **and** mDNS |
+| Android Auto | `aa` | 0 | **5 GHz only**, no fallback | off | AP ready only |
+| Plain (SSH) | `plain` | 0 | 2.4 GHz allowed | off | AP ready only |
+
+`/ap/start?ssid=…&method=static&purpose=<role>` selects the product; the legacy
+`aa=1` query and the legacy `ap_purpose=ssh` config value still work — the latter is
+migrated to `carplay` on load, because that is what it actually did before the split.
+`/mode?value=carplay`, `/carplay/start` and `/carplay/restart` all pin the role to
+`carplay` so an earlier plain/AA choice cannot survive a CarPlay button press.
+
+Status carries `ap_role` (`carplay`|`aa`|`plain`) and `ap_role_note`, a sentence the
+WiFi page renders verbatim, so the UI can never describe a different product than the
+one the daemon is running.
+
 The regulatory domain is the whole 5 GHz story, and on **this** unit (kernel
 **4.1.27-abl**, measured 2026-11-25) only one of the three paths can work:
 
@@ -471,7 +527,7 @@ The regulatory domain is the whole 5 GHz story, and on **this** unit (kernel
 | `regulatory.db` + `regulatory.db.p7s` in `/lib/firmware` | **inert** — cfg80211 only learned to read the signed database in 4.15. We still ship it (payload `firmware/`, upstream wireless-regdb pinned in `config/third_party.lock`, `scripts/fetch_regdb.py`, installed with a `.scourge-bak` and an `RGDB` magic check) because it costs nothing and any newer kernel uses it. |
 | `ieee80211_regdom` hint (`/etc/modprobe.d/90-scourge-regdom.conf`, `HU`) | **read, but ineffective** — the module parameter is `HU` after boot (verified), yet 4.1 passes the regdomain request to **CRDA**, a userspace daemon that does not exist on this image, so `iw reg get` stays `country 00` (world) and world forbids 5 GHz beacons. |
 | vendor firmware country (`wl -i wlan0 country HU`) | **works** — `wl -i wlan0 country` went `DE (DE/0) GERMANY` → `HU (HU/0) HUNGARY`. The FullMAC firmware keeps its own country table and never publishes it to cfg80211, so this is the lever that decides whether the driver will beacon on a 5 GHz channel. |
-| `regd` — the CRDA stand-in (payload `bin/regd`, unit `regd.service`) | **works** — 4.1 answers a regulatory hint by asking userspace (CRDA) and nothing on this image answered, which is the whole reason `iw reg get` stayed `country 00`. `regd` parses the signed `regulatory.db` we already ship, sends `NL80211_CMD_SET_REG` (no libnl, no RSA) and then **reads the regdomain back**, so the verdict is measured, not assumed. Exit 6 means cfg80211 kept another country: the driver manages its own regdomain and only `wl country` is left. |
+| `regd` — the CRDA stand-in (payload `bin/regd`, unit `regd.service`) | **rejected on the 2026-11-29 integrated AA AP run** — it sent `NL80211_CMD_SET_REG` for HU, but this kernel returned `EINVAL`; `iw reg get` stayed at `country 00`. Host tests do not prove that cfg80211 accepts this request on the car. The separate vendor `wl country HU` call still succeeded; do not conflate its firmware-country result with cfg80211's regdomain. |
 
 `HU` is the owner's country (ETSI; same 5 GHz ranges as the vendor's own
 `ccode=GB`, MICOM country EU). The daemon sets `iw reg set HU`, calls
@@ -501,10 +557,38 @@ view of the radio correct (HU allows 5725–5875 MHz at 25 mW with no NO-IR,
 i.e. ch149..165 may beacon, while world keeps them passive), and it is what the
 supplicant's own `set channel` needs when it is not handed a primed chanspec.
 
+### HU AP attempt (2026-11-29)
+
+> For the newer host-tested AP/client fix and current validation matrix, see the [session knowledge base](../../docs/28-session-knowledge-base.md) and [WiFi status](docs/STATUS.md).
+
+The 2026-11-29 AA AP attempt requested HU, and the vendor tool returned `HU/0 HUNGARY`; `wl chanspec 149/20` was accepted (`0xd095`) and `iw dev wlan0 info` showed AP mode immediately before launch. The CRDA stand-in received `EINVAL` from `NL80211_CMD_SET_REG`, and `iw reg get` stayed at `00`. After launch the readiness probe still reported `state=1`, `role=0`, blank actual SSID, and `ap_active=false`; the collected supplicant log includes `nl80211: Could not configure driver mode`. Thus the vendor prime alone is not enough for this integrated `app_info=0` path. The manual ch149 beacon test used a different captured config with `app_info=1` and is not proof of AA readiness. Changing HU to DK is not a fix: the 5 GHz rule dumps are identical.
+
+The attempted station recovery then failed to join the configured network: its trace reports `CTRL-EVENT-SCAN-FAILED`, `ap_scan=2` unsupported, and a rejected scan-less join. This is a separate recovery failure, not evidence that the AA AP started. The 2.4 GHz AA trial requested for later remains research-only; production AA still refuses silent band fallback.
+
 The status and the Status card show `ap_method`, `ap_purpose`,
 `ap_dhcp_pool`, `ap_dhcp_leases` and the **actual** band/channel, plus the AA
 verdict ("Android Auto needs 5 GHz …") when `ap_purpose=aa` and the AP is not
 on 5 GHz.
+
+### AP/client recovery fix (2026-11-29, host-tested)
+
+The failure above exposed two owner/configuration defects:
+
+- `ensure_wifi_ready()` started a station supplicant immediately before the static AP launcher. The AP path then started another process for the same FullMAC interface. AP readiness now checks the managed radio without starting that station instance, and `supplicant_try()` stops the existing station owner before an AP role launch.
+- Client mode used the unsupported `ap_scan=2` fallback after a scan failure. It now keeps `ap_scan=1` and writes `scan_ssid=1` so a hidden configured SSID can still be found by a normal directed scan. This is the public wpa_supplicant/nl80211 behavior as well: the ap_scan=2 warning and the need to stop a competing supplicant before AP/hostapd initialization are documented upstream/user reports.
+
+The AP path now also returns a sanitized, key-free supplicant error tail when launch fails. These are host-tested fixes, **not yet car-validated**; the next car run must show a single supplicant owner, no `Could not configure driver mode`, and a working client join after AP teardown.
+
+
+### AA AP car result and watchdog fix (2026-11-30)
+
+Build `d182c0dfe54b8ba523ec00f2d5cf23870c3ca8aa2ea3f495c906770936e4bb30` **did bring up the integrated 5 GHz AA AP** on the car: ch149 / 5745 MHz, SSID `SCOURGE-AA`, address `10.42.0.1`, DHCP server active, and at least one DHCP lease was acknowledged. This is the first successful integrated AA AP evidence; it is not yet an AA phone/session proof.
+
+The AP then collapsed roughly every 10–20 seconds because the watchdog still required CarPlay IE, iAP2 and mDNS for every `MODE_CARPLAY` apply. An AA AP intentionally has none of those. The log repeatedly showed a ready AP followed by `watchdog: CarPlay AP down; re-applying`, which stopped the supplicant and primed the interface again.
+
+The watchdog is now purpose-aware: a ready AA AP requires only its AP contract, while real CarPlay still requires IE/iAP2/mDNS. Genuine AA AP loss still triggers recovery. The new build is `f54929f6af965be64fde8949d501629b3afd9d230185641a9ce077c71403846f`; regression/client/daemon tests and strict host compilation pass, but the watchdog fix is **car-pending**.
+
+The attempted return to Client mode completed its mode transition, but the configured upstream `SCOURGE-HUB` was not visible (0 of 1 configured networks). That run cannot distinguish a client-recovery defect from an absent hotspot. Repeat with the upstream AP powered on.
 
 ## Wireless CarPlay
 
@@ -525,6 +609,13 @@ CarPlay mode does:
 6. start `carplay_iAP2.service` and `carplay_mdnsd.service` if needed,
 7. set `ENABLE_WIRELESS_CARPLAY=true` in `/app/data/vbt/VBTConfig.json` and
    restart `vbtd` only if the file changed.
+
+**Android Auto AP is not a working Android Auto session yet.** The WiFi page button
+only starts the 5 GHz AP; it sets `app_info=0` (or `--appinfo 0` for a direct
+vendor tether request), so the phone must not classify that AP as CarPlay. The
+wireless-AA Bluetooth SDP/RFCOMM bootstrap shim and protocol session are not wired
+into this action. Exported vendor `vbtd` SDP/RFCOMM symbols and a ready AP are
+prerequisites, not proof that pairing/AA works.
 
 **Start CarPlay AP** (on the CarPlay AP tab) additionally:
 
@@ -603,6 +694,21 @@ the prompt-driven agent flow without logging raw interactive transcripts.
 
 Rename `run_stuff_diag.sh` to `run_stuff.sh` on the stick and plug it in. It
 writes `wifi_diag.txt` to the stick root and `/rw_data/wifi/diag.txt`.
+
+### AA route probe (SSH, not while the USB port is occupied)
+
+The WiFi installer stages a read-only helper at `/rw_data/wifi/bin/aa_route_probe.sh`;
+it does not run during install. Remove the stick, connect the AA dongle, start a
+navigation route, then invoke it over SSH:
+
+```sh
+ssh car@<head-unit-ip> -p 2222 'sh /rw_data/wifi/bin/aa_route_probe.sh'
+```
+
+It records firmware/binary hashes and target process maps, then captures only
+navigation-related D-Bus message headers for 12 seconds (no bodies or route text).
+The report is saved at `/rw_data/aa/aa_route_probe.txt` and printed to the SSH
+terminal; start or refresh a route during the capture window.
 
 For an **opt-in AP trace**, use `run_stuff_apdiag.sh` instead. It is not run by
 the installer or daemon. It captures 25 seconds of D-Bus **profile headers only**

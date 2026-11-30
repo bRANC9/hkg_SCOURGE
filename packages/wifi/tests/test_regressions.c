@@ -29,10 +29,15 @@ static const char *services_reply;
 static const char *iw_reply, *wext_reply, *ip_reply;
 static const char *service_reply;
 static const char *station_status;
+static bool dhcp_sport_rule_missing, fail_dhcp_sport_add;
+static int dhcp_sport_adds;
+static int wpa_stop_attempts;
 
 static int mock_command(char *out, size_t n, const char *cmd)
 {
+    int command_rc = 0;
     commands++;
+    if (strstr(cmd, "rm -f /var/run/wpa_supplicant/wlan0")) wpa_stop_attempts++;
     if (strstr(cmd, "connmanctl enable wifi")) power_enables++;
     if (strstr(cmd, "get ap_scan")) saw_ap_scan = true;
     if (strstr(cmd, "iwconfig wlan0")) saw_iwconfig = true;
@@ -76,13 +81,19 @@ static int mock_command(char *out, size_t n, const char *cmd)
         "/net/connman/technology/wifi\n  Powered = True\n  Tethering = True\n  TetheringIdentifier = IONIQ5-CarPlay\n" : powered ?
         "/net/connman/technology/wifi\n  Powered = True\n  Tethering = False\n  TetheringIdentifier = IONIQ5-CarPlay\n/net/connman/technology/cellular\n  Tethering = True\n" :
         "/net/connman/technology/wifi\n  Powered = False\n  Tethering = False\n";
+    if (dhcp_sport_rule_missing &&
+        strstr(cmd, "-C WIFI_APP_DHCP -i wlan0 -p udp --sport 67")) command_rc = 1;
+    if (strstr(cmd, "-A WIFI_APP_DHCP -i wlan0 -p udp --sport 67")) {
+        dhcp_sport_adds++;
+        if (fail_dhcp_sport_add) command_rc = 1;
+    }
     if (out && n) str_copy(out, n, reply ? reply : "");
     /* A second association owner must never be introduced. */
     assert(!strstr(cmd, "add_network") && !strstr(cmd, "remove_network") && !strstr(cmd, "set_network"));
     assert(!strstr(cmd, "-i wlan0 disconnect"));
     if (strstr(cmd, " -D INPUT ")) assert(strstr(cmd, " -j WIFI_APP_"));
     assert(!strstr(cmd, "autoconnect") && !strstr(cmd, "AutoConnect"));
-    return 0;
+    return command_rc;
 }
 
 static void wait_ms(int ms)
@@ -132,12 +143,13 @@ static void reset_ap_fixture(void)
     ap_active = stuck_off = unknown_role = no_actual_ssid = deny_tether = refuse_tether = false;
     static_ap_fixture = false;
     g_cfg.ap_method = AP_METHOD_TETHER;   /* the legacy cases below are tether */
-    g_cfg.ap_purpose = AP_PURPOSE_SSH;
+    g_cfg.ap_purpose = AP_PURPOSE_CARPLAY;
     g_tether_rejected = false;
     g_tether_rejected_ms = 0;
     transient_ip = ap_after_off = station_intrusion = false;
     success_request = ap_requests = active_probes = delay_ip = lose_after = off_requests = disconnects = 0;
     power_enables = 0;
+    wpa_stop_attempts = 0;
     tether_field = -1;
     services_reply = station_status = NULL;
     iw_reply = wext_reply = ip_reply = NULL;
@@ -242,7 +254,10 @@ static void test_ap_states(void)
         char st[8192] = "";
         build_status(st, sizeof(st));
         assert(strstr(st, "\"ap_method\":\"static\""));
-        assert(strstr(st, "\"ap_purpose\":\"ssh\""));
+        assert(strstr(st, "\"ap_role\":\"carplay\""));
+        assert(strstr(st, "\"ap_purpose\":\"carplay\""));
+        assert(strstr(st, "\"ap_role_note\":\"CarPlay AP"));
+        assert(strstr(st, "\"aa_ap\":false"));
         assert(strstr(st, "\"ap_dhcp_pool\":\"10.42.0.1 .10-.200\""));
         assert(strstr(st, "\"ap_dhcp_running\":"));  /* the field exists; no real server here */
     }
@@ -250,13 +265,32 @@ static void test_ap_states(void)
      * success and connect nothing, because the phone only joins a 5 GHz AP. */
     reset_ap_fixture();
     g_cfg.ap_method = AP_METHOD_TETHER;
-    g_cfg.aa_ap = true;
+    g_cfg.aa_ap = true; g_cfg.ap_purpose = AP_PURPOSE_AA;  /* explicit AA role */
     success_request = 0;                    /* the AP never appears */
     assert(!ap_start());
     assert(ap_requests == 1);               /* no band fallback request */
     assert(strstr(g_last_msg, "permission") || strstr(g_last_msg, "never enabled") ||
            strstr(g_last_msg, "5 GHz"));
     g_cfg.aa_ap = false;
+    /* AP startup must not start a station supplicant first: the pre-prime
+     * instance and the mode=2 launcher cannot share one FullMAC interface. */
+    reset_ap_fixture();
+    g_cfg.ap_method = AP_METHOD_STATIC;
+    static_ap_fixture = true;
+    test_supplicant_ok = true;
+    test_dhcpd_ok = 1;
+    test_static_ip_ok = 1;
+    test_owned_wpa = 1;
+    assert(ensure_wifi_ready());
+    assert(wpa_process_alive());  /* readiness does not spawn a second owner */
+    assert(ap_start());
+    assert(wpa_process_alive()); /* the mocked AP launcher owns it after handoff */
+    assert(wpa_stop_attempts >= 1);
+    test_supplicant_ok = false;
+    test_owned_wpa = 0;
+    char ap_conf[8192] = "";
+    assert(read_file(WPA_CONF, ap_conf, sizeof(ap_conf)) > 0);
+    assert(strstr(ap_conf, "mode=2") && strstr(ap_conf, "ap_scan=2"));
     test_supplicant_ok = false;
     test_dhcpd_ok = -1;
     test_static_ip_ok = -1;
@@ -325,13 +359,73 @@ static void test_ap_states(void)
     watchdog(); assert(!g_apply_pid && !g_work_pending);
     g_observed_ms = now_ms(); g_observed.ap.state = AP_UNKNOWN; g_last_watchdog_ms = 0;
     watchdog(); assert(!g_apply_pid && !g_work_pending);
+
+    /* The three AP products are distinct.  One accessor decides, legacy
+     * configs keep their old meaning, and app_info follows the role. */
+    {
+        config_t saved = g_cfg;
+        g_cfg.ap_purpose = AP_PURPOSE_UNSET; g_cfg.aa_ap = false;
+        assert(ap_role() == AP_PURPOSE_CARPLAY);          /* legacy default */
+        g_cfg.aa_ap = true;
+        assert(ap_role() == AP_PURPOSE_AA);               /* legacy aa_ap flag */
+        g_cfg.ap_purpose = AP_PURPOSE_SSH; g_cfg.aa_ap = false;
+        assert(ap_role() == AP_PURPOSE_SSH);
+        assert(!strcmp(ap_role_name(ap_role()), "plain"));
+        g_cfg.ap_purpose = AP_PURPOSE_CARPLAY;
+        assert(!strcmp(ap_role_name(ap_role()), "carplay"));
+        g_cfg.ap_purpose = AP_PURPOSE_AA;
+        assert(!strcmp(ap_role_name(ap_role()), "aa"));
+        /* app_info is the vendor's "this is CarPlay" flag: only CarPlay may set it. */
+        assert(strstr(ap_role_note(AP_PURPOSE_SSH), "Plain AP") != NULL);
+        assert(strstr(ap_role_note(AP_PURPOSE_AA), "5 GHz only") != NULL);
+        assert(strstr(ap_role_note(AP_PURPOSE_CARPLAY), "app_info=1") != NULL);
+        g_cfg = saved;
+    }
+
+    /* AA AP readiness is its own contract.  It intentionally has no CarPlay
+     * IE/iAP2/mDNS, and a healthy 5745 MHz AP must not be torn down for that. */
+    g_cfg.aa_ap = true; g_cfg.ap_purpose = AP_PURPOSE_AA;
+    g_carplay_ie = false;
+    g_observed = (observation_t){.gen = g_apply_gen, .ap_on = true,
+        .carplay_svc = false, .mdns_svc = false, .ssh_ours = true,
+        .ap = {.state = AP_READY, .role = 1, .tether = -1}};
+    str_copy(g_observed.ip, sizeof(g_observed.ip), "10.42.0.1");
+    g_observed_ms = now_ms(); g_ap_unready_ms = 0; g_last_watchdog_ms = 0;
+    watchdog(); assert(!g_apply_pid && !g_work_pending);
+
+    /* Actual CarPlay still requires its IE and both services. */
+    g_cfg.aa_ap = false; g_cfg.ap_purpose = AP_PURPOSE_CARPLAY;
+    g_carplay_ie = false;
+    test_owned_wpa = 1; powered = true; ip_reply = "inet addr:10.42.0.1\n";
+    g_observed_ms = now_ms(); g_ap_unready_ms = 0;
+    g_last_mode_ms = now_ms() - 120000; g_last_watchdog_ms = 0;
+    int before_gen = g_apply_gen;
+    watchdog(); assert(g_apply_gen == before_gen + 1);
+    g_work_pending = false;
+
+    /* A genuinely absent AA AP still recovers after the grace period. */
+    g_cfg.aa_ap = true; g_cfg.ap_purpose = AP_PURPOSE_AA;
+    g_observed.ap_on = false;
+    g_observed.ap = (ap_probe_t){.state = AP_ABSENT, .role = 0, .tether = 0};
+    g_observed.ip[0] = 0; g_observed.ssh_ours = false;
+    g_ap_unready_ms = now_ms() - 40000;
+    g_last_mode_ms = now_ms() - 120000; g_last_watchdog_ms = 0;
+    watchdog(); assert(g_apply_gen == before_gen + 1);
+    g_work_pending = false;
+
     g_cfg.ssh_enabled = false;
+    g_cfg.aa_ap = false; g_cfg.ap_purpose = AP_PURPOSE_CARPLAY;
     g_observed_ms = 0; g_ap_unready_ms = 0;
 }
 
 int main(int argc, char **argv)
 {
     (void)argc;
+    /* A stale control socket PONG is not a live supplicant child. */
+    assert(supplicant_start_ready(123, true, true));
+    assert(!supplicant_start_ready(123, false, true));
+    assert(!supplicant_start_ready(123, true, false));
+    assert(!supplicant_start_ready(-1, true, true));
     const char *base = strrchr(argv[0], '/');
     if (!strcmp(base ? base + 1 : argv[0], "connmanctl")) return fake_connmanctl();
     if (!strcmp(base ? base + 1 : argv[0], "supplicantmanager")) { for (;;) pause(); }
@@ -560,6 +654,21 @@ int main(int argc, char **argv)
         g_pair_stop_confirmed = false;
     }
 
+    /* A failed source-port-67 rule must fail the DHCP firewall setup, not be ignored. */
+    {
+        dhcp_sport_rule_missing = true;
+        fail_dhcp_sport_add = false;
+        dhcp_sport_adds = 0;
+        assert(fw_open_dhcp());
+        assert(dhcp_sport_adds == 1);
+        fail_dhcp_sport_add = true;
+        dhcp_sport_adds = 0;
+        assert(!fw_open_dhcp());
+        assert(dhcp_sport_adds == 1);
+        dhcp_sport_rule_missing = false;
+        fail_dhcp_sport_add = false;
+    }
+
     assert(is_pruneable_name("wifi_logs_20261109010203"));
     assert(!is_pruneable_name("wifi_logs_notes"));
     assert(!is_pruneable_name("wifi_logs_20261109010203_extra"));
@@ -580,6 +689,21 @@ int main(int argc, char **argv)
     DIR *d = opendir(usb); struct dirent *de; int bundles = 0;
     while ((de = readdir(d))) if (is_pruneable_name(de->d_name)) bundles++;
     closedir(d); assert(bundles == 5);
+    {
+        int saved_gen = g_apply_gen;
+        work_t saved_kind = g_work_kind;
+        struct stat before, after;
+        const char *worker_msg = "worker result already in log";
+        g_apply_gen = 777; g_work_kind = WORK_MODE;
+        set_msg("%s", worker_msg);
+        assert(stat(LOG_PATH, &before) == 0);
+        char result[256];
+        snprintf(result, sizeof(result), "%d 1\n%s\n", g_apply_gen, worker_msg);
+        assert(accept_apply_result(result));
+        assert(!strcmp(g_last_msg, worker_msg));
+        assert(stat(LOG_PATH, &after) == 0 && after.st_size == before.st_size);
+        g_apply_gen = saved_gen; g_work_kind = saved_kind;
+    }
     write_file_atomic(LOG_PATH, "2026 msg: harmless event\n2026 AP stage=enabled_then_lost role=0\n2026 msg: set_network 0 psk historical-secret\nconnmanctl> old-secret\nTetheringPassphrase = historical-ap-secret\n", 0600);
     copy_event_log(usb, LOG_PATH);
     char exported[8192], logpath[600]; snprintf(logpath, sizeof(logpath), "%s/daemon.log", usb);
@@ -590,6 +714,7 @@ int main(int argc, char **argv)
      * from wifi_logs_20261125070202 even though the daemon wrote them). */
     write_file_atomic(LOG_PATH,
         "2026 apply: phase=ap_start aa_ap=1 freq=5180 channel=36\n"
+          "2026 supplicant launch: role=static-ap prior_pid=24659 prior_alive=1 prior_control=PONG\n"
         "2026 AP tether refused by the vendor (rc=0); no AP retry for 600 s\n"
         "2026 ssh: AP refused by the vendor; listening on station address 192.0.2.60\n"
         "2026 ssh deferred: mode=carplay wlan_on=1 ap_state=1 applying=1 worker_pid=7313\n"
@@ -600,6 +725,34 @@ int main(int argc, char **argv)
     assert(strstr(exported, "AP tether refused by the vendor"));
     assert(strstr(exported, "ssh deferred: mode=carplay"));
     assert(!strstr(exported, "connmanctl>"));
+    assert(strstr(exported, "supplicant launch: role=static-ap"));
+
+    /* Retain AP-specific nl80211 failures and successful radio setup, but no raw
+     * credential-bearing or unrelated supplicant transcript lines. */
+    assert(write_file_atomic(WPA_LOG,
+        "wlan0: nl80211: Failed to set channel (freq=5745): -22 (Invalid argument)\n"
+        "wlan0: nl80211: Set beacon (beacon_set=0)\n"
+        "wlan0: CTRL-EVENT-AP-ENABLED\n"
+        "wlan0: CTRL-EVENT-SCAN-FAILED ret=-11 retry=1\n"
+        "wlan0: State: SCANNING -> DISCONNECTED\n"
+        "wlan0: CTRL-EVENT-SCAN-FAILED ret=-11 retry=1\n"
+        "wlan0: CTRL-EVENT-SCAN-FAILED ret=-11 retry=1\n"
+        "wlan0: psk=historical-secret-fixture\n"
+        "debug: unrelated supplicant detail\n", 0600) == 0);
+    copy_event_log(usb, WPA_LOG);
+    char wpa_export_path[600];
+    snprintf(wpa_export_path, sizeof(wpa_export_path), "%s/wpa_supplicant.log", usb);
+    assert(read_file(wpa_export_path, exported, sizeof(exported)) > 0);
+    assert(strstr(exported, "nl80211: Failed to set channel"));
+    assert(strstr(exported, "nl80211: Set beacon"));
+    assert(strstr(exported, "CTRL-EVENT-AP-ENABLED"));
+    char *scan_failure = strstr(exported, "\nwlan0: CTRL-EVENT-SCAN-FAILED");
+    assert(scan_failure && !strstr(scan_failure + 1, "\nwlan0: CTRL-EVENT-SCAN-FAILED"));
+    assert(strstr(exported, "scan-failure summary: count=3"));
+    assert(strstr(exported, "first=wlan0: CTRL-EVENT-SCAN-FAILED ret=-11 retry=1"));
+    assert(strstr(exported, "last=wlan0: CTRL-EVENT-SCAN-FAILED ret=-11 retry=1"));
+    assert(!strstr(exported, "historical-secret-fixture") &&
+           !strstr(exported, "unrelated supplicant detail"));
     log_msg("fixture credential must be masked: %s", g_cfg.psk);
     assert(read_file(LOG_PATH, exported, sizeof(exported)) > 0 && !strstr(exported, g_cfg.psk));
     str_copy(g_cfg.net2_psk, sizeof(g_cfg.net2_psk), "backup-fixture-password");

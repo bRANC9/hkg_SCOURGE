@@ -1,16 +1,28 @@
 #!/bin/sh
-# Pin the compiler: the host glibc is x86-64-v3 and any -static glibc build
-# faults on the head unit (Atom-class CPU). musl-gcc keeps the baseline ISA.
-MUSL_CC="$(command -v musl-gcc 2>/dev/null || true)"
-
+#!/bin/sh
 # SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 # TARGET: Ioniq 5 Gen5W_L EU 260128
 # Build a complete USB payload tree for the WiFi app.
 # Usage: sh scripts/build_payload.sh [output_dir]
+# The HU is an Atom-class x86-64 baseline CPU; static host-glibc builds from a
+# newer distribution can execute x86-64-v3 instructions and SIGILL on the HU.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
+MUSL_BIN="${SCOURGE_MUSL_BIN:-$ROOT/../../work/x86_64-linux-musl-cross/bin}"
+if [ -x "$MUSL_BIN/musl-gcc" ]; then
+    PATH="$MUSL_BIN:$PATH"
+    export PATH
+fi
+MUSL_CC=$(command -v musl-gcc 2>/dev/null || true)
+[ -n "$MUSL_CC" ] || { echo "musl-gcc required for HU-safe WiFi binaries; refusing host cc fallback" >&2; exit 1; }
+MUSL_TARGET=$("$MUSL_CC" -dumpmachine)
+case "$MUSL_TARGET" in
+    x86_64*-linux-musl*) ;;
+    *) echo "unexpected WiFi compiler target: $MUSL_TARGET (need x86_64-linux-musl)" >&2; exit 1 ;;
+esac
+export MUSL_CC
 OUT=${1:-"$ROOT/out/usb"}
 DROPBEAR="${SCOURGE_DROPBEAR:-$ROOT/bin/dropbearmulti}"
 SCOURGE_ROOTFS="${SCOURGE_ROOTFS:-$ROOT/../../work/rootfs}"
@@ -26,7 +38,10 @@ echo "== QML artifacts =="
 python3 scripts/build_artifacts.py
 
 echo "== build daemon =="
-make -C src CC="${MUSL_CC:-cc}"
+make -C src MUSL_CC="$MUSL_CC"
+
+echo "== build AA BT ownership probe =="
+make -C "$HERE/../../aa" target-bt-owner
 
 echo "== assemble $OUT =="
 rm -rf "$OUT"
@@ -58,6 +73,9 @@ else
     echo "note: packages/aa/aa_dump.target not built (make -C packages/aa target-aa-dump)" >&2
 fi
 mkdir -p "$OUT/payload/lib" "$OUT/payload/firmware"
+echo "== build target-ABI Bluetooth tap (dormant unless bt_tap_run) =="
+python3 "$HERE/../../../tools/bttap/build_target.py" \
+    --rootfs "$SCOURGE_ROOTFS" --out "$OUT/payload/bin/libbttap.so"
 # Signed regulatory database: without it cfg80211 stays on "country 00" (world),
 # which forbids beaconing on every 5 GHz channel, and the 5 GHz AP - the only band
 # wireless Android Auto accepts - cannot start.  Fetched, never hand-made: the
@@ -81,6 +99,7 @@ cp src/dhcp_client "$OUT/payload/bin/dhcp_client"
 # The image has no avahi; carplay_mdnsd only advertises CarPlay.  This one
 # advertises <host>.local and _ssh._tcp so the box is reachable by name.
 cp src/mdns_adv "$OUT/payload/bin/mdns_adv"
+cp scripts/aa_route_probe.sh "$OUT/payload/bin/aa_route_probe.sh"
 cp artifacts/assets/wifi/*.png "$OUT/payload/assets/wifi/"
 # The battery/hello assets are NOT installed by this stage (the battery stage
 # owns them), so shipping stale blue copies here only confused the audit.  Drop
@@ -110,7 +129,8 @@ cp "$DROPBEAR" "$OUT/payload/bin/dropbearmulti"
 python3 scripts/patch_mdnsd.py "$SCOURGE_ROOTFS/app/bin/mdnsd" "$OUT/payload/bin/mdnsd.rooted"
 chmod 755 "$OUT/payload/bin/wifi_daemon" "$OUT/payload/bin/regd" \
     "$OUT/payload/bin/dhcp_client" "$OUT/payload/bin/mdns_adv" \
-    "$OUT/payload/bin/dropbearmulti" "$OUT/payload/bin/mdnsd.rooted"
+    "$OUT/payload/bin/dropbearmulti" "$OUT/payload/bin/mdnsd.rooted" \
+    "$OUT/payload/bin/libbttap.so" "$OUT/payload/bin/aa_route_probe.sh"
 
 cp wifi.txt.sample "$OUT/payload/wifi.txt.sample"
 cp wifi.txt.sample "$OUT/README-wifi.txt"

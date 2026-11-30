@@ -18,32 +18,18 @@ watching the wire instead of guessing.
 
 | File | What it does |
 |---|---|
-| `shim.c` | `LD_PRELOAD` tap: records every `read`/`write` on the tty device into a log. Builds with `musl-gcc` (the head unit CPU needs the baseline ISA) and with host `gcc` for testing. |
+| `shim.c` | `LD_PRELOAD` UART tap: records every `read`/`write` on the tty. It is not passive: it requires restarting `vbtd`. The WiFi package builds it against the target glibc 2.25 with `build_target.py`; the self-test uses host `gcc`. |
 | `hci_decode.py` | Decodes an H4 stream down to HCI packets, L2CAP channels and RFCOMM frames (dlci, SABM/UA/DM/DISC/UIH, length and credits). |
 
-## Tapping on the unit (over SSH, port 2222)
+## Tapping on the unit (one-shot, opt-in)
 
-    # 1. build and push the shim
-    musl-gcc -O2 -shared -fPIC -o libbttap.so tools/bttap/shim.c -ldl
-    scp -P 2222 libbttap.so car@<head-unit-ip>:/rw_data/bt/
+The WiFi USB payload includes `libbttap.so` under `/rw_data/wifi/bt/`; it is installed dormant. To attach it for one diagnostic run, create an empty `bt_tap_run` file at the USB root before plugging the stick. The WiFi stage consumes this marker before it stops/restarts `vbtd`, so a later install will not re-arm the tap accidentally.
 
-    # 2. note vbtd exact command line, then stop it
-    tr '\0' ' ' < /proc/$(pidof vbtd)/cmdline
-    # ...stop whatever unit owns it, or kill the pid
+This is not a passive HCI monitor: it replaces the running vendor daemon with the same command line under `LD_PRELOAD`. Bluetooth may be unavailable while `vbtd` is restarting, and the shim remains attached until a normal reboot. Only do this parked, with a recovery path available. A phone must reconnect while the tap is active; otherwise the capture can be empty.
 
-    # 3. start it again under the shim
-    BT_TAP_OUT=/rw_data/bt/tap.bin BT_TAP_DEV=/dev/ttyS0 \
-    LD_PRELOAD=/rw_data/bt/libbttap.so \
-      /app/bin/vbtd -d /dev/ttyS0 -p /tmp/bt_patchram.hcd &
+At the end of the WiFi stage, the current `/rw_data/wifi/bt/tap.bin` snapshot is copied to `bt_tap.bin` at the USB root. If you make the phone interaction after that copy, run the WiFi stage once more (the marker was consumed) to publish the later capture, then reboot to restore the stock daemon. Decode it on the host:
 
-    # 4. pair/connect the phone, then stop the tap and analyse
-    python3 tools/bttap/hci_decode.py tap.bin --full
-
-**Risk, stated plainly**: while `vbtd` is stopped there is **no Bluetooth** -
-hands-free calls, media and wireless CarPlay pairing are unavailable, and if the
-restart fails the unit stays without BT until it is started again with its
-original command line.  Do this parked, keep that command line in hand, and
-revert by starting `vbtd` without `LD_PRELOAD`.
+    python3 tools/bttap/hci_decode.py bt_tap.bin --full
 
 ## What the decode tells you
 
@@ -82,20 +68,22 @@ Three rules, because this code runs **inside a vendor daemon**: no protocol code
 in the plugin (the five-stage bootstrap stays in the tested musl side), no
 allocation or blocking in the vendor callbacks, and the record must be removable
 — the whole thing stays opt-in (start `vbtd` without `LD_PRELOAD` to revert).
-The passive tap above can stay `musl-gcc -shared`; an active plugin that calls
-vendor exports and runs vendor callbacks must be built against the vendor
-**glibc 2.25**, not musl (`packages/wifi1b/scripts/build_carplay_native.py` is
-the working example of that build).
+The tap shim itself is built against the target rootfs `libc-2.25.so` and
+`libdl-2.25.so` by `tools/bttap/build_target.py`; it must load into the vendor
+`vbtd` process. An active plugin that calls vendor exports and runs vendor
+callbacks needs the same **glibc 2.25** ABI (`packages/wifi1b/scripts/build_carplay_native.py`
+is the reference for that linker setup).
 
 ## What it costs, and how the dump comes home
 
 Attaching the tap is **not** observation-only: the stage stops `vbtd` and starts
 it again under `LD_PRELOAD`, so the car has **no Bluetooth for the duration** —
 no hands-free telephony, no phone audio, no Bluetooth CarPlay. It starts only
-when the stick carries the `bt_tap_run` marker; delete that file to run a normal
-install. Do it parked, and note that the tap records only what happens while it
-is attached: a *phone has to pair or connect during the run*, otherwise there is
-nothing to decode.
+when the stick carries the one-shot `bt_tap_run` marker; the WiFi stage consumes
+it before attaching, so later installs do not restart `vbtd` under the tap again.
+Do it parked, and note that the tap records only what happens while it is attached:
+a *phone has to pair or connect during the capture*, otherwise there is nothing to
+decode. Reboot after capture to restore the stock `vbtd` process.
 
 The run publishes the recording back to the stick as `bt_tap.bin` next to
 `aa_probe.txt` (`packages/wifi/scripts/run_stuff.sh`, end-of-install report

@@ -27,6 +27,10 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "packages" / "compose.sh"
 INJECT = ROOT / "packages" / "ambient" / "scripts" / "qml_inject.sh"
 BOOT = ROOT / "packages" / "common" / "boot_profile.sh"
+MASTER_TEMPLATE = ROOT / "packages" / "common" / "combo_master.sh.in"
+WIFI_STAGE = ROOT / "packages" / "wifi" / "scripts" / "run_stuff.sh"
+WIFI_BUILD = ROOT / "packages" / "wifi" / "scripts" / "build_payload.sh"
+WIFI_MAKEFILE = ROOT / "packages" / "wifi" / "src" / "Makefile"
 PERF = ROOT / "packages" / "common" / "perf_snapshot.sh"
 STAGED = ROOT / "out" / "firstround"
 
@@ -157,6 +161,63 @@ class StagedBundle(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout.decode("utf-8", "replace"))
 
 
+class ComboMasterContracts(unittest.TestCase):
+    def test_ui_diagnostics_share_the_verified_boot_profile_helper(self):
+        master = MASTER_TEMPLATE.read_text(errors="replace")
+        compose = COMPOSE.read_text(errors="replace")
+        self.assertIn('cp "$HERE/common/boot_profile.sh" "$STAGE/combo/boot_profile.sh"', compose)
+        self.assertIn('BOOT_PROFILE_MD5=$(md5sum', compose)
+        self.assertIn('md5sum combo/install_io.sh combo/runtime_cleanup.sh combo/boot_profile.sh', compose)
+        self.assertIn('sh "$_prof" --ui-only', master)
+        self.assertNotIn("applauncher_diag.sh", master + compose)
+        result_body = master.split("result(){", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("capture_app_launcher_diag", result_body)
+        self.assertEqual(master.count("capture_app_launcher_diag\n"), 1,
+                         "UI diagnostics should be captured once by finalization")
+
+    def test_finalization_owns_result_export_flush_and_ready_tone(self):
+        master = MASTER_TEMPLATE.read_text(errors="replace")
+        self.assertIn("""trap 'finalize_run "$?"' EXIT""", master)
+        start = master.index("finalize_run(){")
+        end = master.index("\n}", start) + 2
+        finalizer = master[start:end]
+        for required in ("capture_app_launcher_diag", 'result "$_final_status"',
+                         "publish_logs", "sync", 'rm -rf "$RUN_LOCK"',
+                         'play_tone "$COMBO/bin/beep-ready.dat" 1'):
+            self.assertIn(required, finalizer)
+        self.assertEqual(master.count('play_tone "$COMBO/bin/beep-ready.dat" 1'), 1)
+        self.assertNotIn("diagnostics complete; USB ready-to-remove tone follows", master)
+
+    def test_full_boot_and_perf_are_opt_in_and_wifi_verification_fails_closed(self):
+        master = MASTER_TEMPLATE.read_text(errors="replace")
+        self.assertIn('if [ -f "$STICK_DIR/boot_profile_full" ]', master)
+        self.assertIn('sh "$COMBO/boot_profile.sh" /rw_data/boot_profile', master)
+        self.assertIn('if [ -f "$COMBO/perf_snapshot.sh" ] && { [ -f "$STICK_DIR/perf_snapshot" ]', master)
+        self.assertIn('wifi_verify=status=FAIL reason=no_build_id', master)
+        self.assertIn('rm -f "$STICK_DIR/boot_profile_full" "$STICK_DIR/force_boot_profile"', master)
+        self.assertIn('rm -f "$STICK_DIR/perf_snapshot" "$STICK_DIR/perf_sample_s"', master)
+        self.assertNotIn('wifi_verify=status=skipped reason=no_build_id', master)
+        self.assertIn('FAILED="$FAILED wifi_verify"', master)
+
+    def test_wifi_build_requires_the_target_musl_toolchain(self):
+        build = WIFI_BUILD.read_text(errors="replace")
+        makefile = WIFI_MAKEFILE.read_text(errors="replace")
+        self.assertIn('musl-gcc required for HU-safe WiFi binaries', build)
+        self.assertIn('make -C src MUSL_CC="$MUSL_CC"', build)
+        self.assertIn('$(error musl-gcc is required', makefile)
+        self.assertNotIn('|| echo cc', makefile)
+
+
+class ProbeContracts(unittest.TestCase):
+    def test_aa_probe_markers_are_consumed_after_one_attempt(self):
+        source = WIFI_STAGE.read_text(errors="replace")
+        block = source.split("# The AA probe is opt-in.", 1)[1].split(
+            "# Publish the collected reports at the very end", 1)[0]
+        self.assertIn('if [ -f "$_AA_STICK_ROOT/aa_probe_full" ]', block)
+        self.assertLess(block.index("probe_aa ||"), block.index('rm -f "$_aa_probe_marker"'))
+        self.assertIn('if [ -f "${SCOURGE_STICK_DIR:-$USB_DIR}/aa_probe_full" ]; then', source)
+
+
 class QmlInjector(unittest.TestCase):
     BASE = (
         "import QtQuick 2.0\n"
@@ -235,11 +296,27 @@ class Collectors(unittest.TestCase):
             self.assertIn("boot=", line)
             self.assertIn("uptime=", line)
             self.assertEqual(len(list(out.glob("*.txt"))), 1, "expected one report file")
-            report = next(out.glob("*.txt")).read_text()
+            boot_id = line.split()[0].split("=", 1)[1]
+            report = (out / (boot_id + ".txt")).read_text()
             # The driver waits for the disclaimer: its timeline must be in the
             # report, not inferred later from a different log file.
             self.assertIn("--- disclaimer path", report)
             self.assertIn("disclaimer_auto", report)
+
+    def test_boot_profile_ui_only_writes_app_launcher_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run(["/bin/sh", str(BOOT), "--ui-only", tmp],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  timeout=30)
+            self.assertEqual(done.returncode, 0, done.stderr.decode())
+            out = Path(tmp)
+            diag = out / "applauncher_diag.txt"
+            self.assertTrue(diag.is_file(), "AppLauncher diagnostic missing")
+            text = diag.read_text(errors="replace")
+            self.assertIn("SCOURGE_APP_LAUNCHER_DIAG", text)
+            self.assertIn("process=AppLauncher", text)
+            self.assertFalse((out / "boot.csv").exists(),
+                             "UI-only capture must not run the full boot profiler")
 
     def test_boot_profile_places_the_disclaimer_on_the_boot_timeline(self):
         # The disclaimer patch logs wall-clock milliseconds; the profile has to turn
@@ -263,7 +340,8 @@ class Collectors(unittest.TestCase):
                                   env=dict(os.environ, PATH=str(bindir) + ":" + os.environ["PATH"]),
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
             self.assertEqual(done.returncode, 0, done.stderr.decode())
-            report = next(profile.glob("*.txt")).read_text()
+            report = next(path for path in profile.glob("*.txt")
+                          if path.name != "applauncher_diag.txt").read_text()
             self.assertIn("--- disclaimer path", report)
             self.assertIn("disclaimer: confirm sent", report)
             line = (profile / "boot.csv").read_text().strip()

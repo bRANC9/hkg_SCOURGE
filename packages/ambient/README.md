@@ -22,10 +22,7 @@ What it does, one line each:
   LAN), `micom` (raw frame through the vendor D-Bus, explicit template only);
 - **UI** — its own tile and a full-screen overlay with the Gen5W overlay rules.
 
-Status: **WIP — host-validated only, never run on a car.** The factory ambient
-frame layout is not known, so no default micom template ships. See `SPEC.md`
-for the contract, `docs/HARDWARE.md` for the buses, the audio tap and the
-backend configuration, and `docs/README_STICK.txt` for the install steps.
+Status: **WIP — host tests pass; only a limited on-car install/restore and read-only capture have been exercised.** The 2026-11-28 USB install reported OK, but follow-up diagnostics found the daemon inactive and the restore returned PARTIAL. The 2026-11-29 D-Bus capture found no ambient-light command. No physical light output is validated; the factory frame layout remains unknown and no default MICOM template ships. See `SPEC.md` for the contract, `docs/HARDWARE.md` for current evidence and `docs/README_STICK.txt` for the guarded install steps.
 
 Layout:
 

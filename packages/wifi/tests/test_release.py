@@ -19,6 +19,9 @@ metadata = json.loads((tree / "payload/build.json").read_text())
 assert metadata["build_id"] == identity
 daemon = (tree / "payload/bin/wifi_daemon").read_bytes()
 assert daemon == (ROOT / "src/wifi_daemon").read_bytes() and identity.encode() in daemon
+for name in ("wifi_daemon", "regd"):
+    artifact = (tree / "payload/bin" / name).read_bytes()
+    assert b"GLIBC_" not in artifact, f"{name} contains glibc versioned runtime symbols"
 for name, expected in metadata["sha256"].items():
     assert hashlib.sha256((tree / name).read_bytes()).hexdigest() == expected, name
 for line in (tree / "manifest.md5").read_text().splitlines():

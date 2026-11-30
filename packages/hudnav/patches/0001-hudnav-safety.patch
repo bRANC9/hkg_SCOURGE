@@ -1,0 +1,398 @@
+diff --git a/bootguard/hudnav-bootguard.sh b/bootguard/hudnav-bootguard.sh
+index 46d12fb..1b098ca 100644
+--- a/bootguard/hudnav-bootguard.sh
++++ b/bootguard/hudnav-bootguard.sh
+@@ -117,6 +117,13 @@ rollback() {
+     log "carplay_iAP2.service MISSING"
+   fi
+ 
++  # Persistent premount/daemon units must not survive a rollback.  The kit
++  # rename alone would leave enabled units pointing at missing scripts.
++  for u in hudnav-storeguard.service hudnav-bootguard.service hudnav-bootok.service \
++           hudnav-premount.service hudnav-aa.service; do
++    rm -f "$R/etc/systemd/system/$u" "$R/etc/systemd/system/multi-user.target.wants/$u"
++  done
++
+   sync
+   if [ "$RW" = 1 ]; then
+     if mount -o remount,ro / 2>&1; then log "remount ro: ok"; else log "remount ro: failed"; fi
+diff --git a/persist/uninstall-persist.sh b/persist/uninstall-persist.sh
+index 4ef50da..b5ae0f6 100644
+--- a/persist/uninstall-persist.sh
++++ b/persist/uninstall-persist.sh
+@@ -27,6 +27,7 @@ rm -f "$KIT/enabled" "$KIT/aa-nav-enable" "$KIT/cp-rg-enable" \
+ echo "switches off, guards disarmed, premount CP gate removed"
+ [ -f "$BIN/hudnav-run.sh" ] && sh "$BIN/hudnav-run.sh" stop 2>&1 | tail -1
+ [ -f "$BIN/aa-session.sh" ] && sh "$BIN/aa-session.sh" stop --yes 2>&1 | tail -1
++[ -f "$BIN/cp-session.sh" ] && sh "$BIN/cp-session.sh" stop --yes 2>&1 | tail -1
+ 
+ if [ -z "$R" ]; then mount -o remount,rw / || echo "WARNING: remount rw failed"; fi
+ for u in $UNITS; do rm -f "$WANTS/$u" "$SD/$u"; done
+diff --git a/recovery/run_stuff.sh b/recovery/run_stuff.sh
+index 86b9514..9542dda 100644
+--- a/recovery/run_stuff.sh
++++ b/recovery/run_stuff.sh
+@@ -121,6 +121,13 @@ LOGR="$D/05_revert.txt"
+     mv "$HN" "$tgt" && echo "renamed $HN -> $tgt" || echo "rename of $HN FAILED"
+   else echo "no $HN"; fi
+ 
++  # Remove the persistent units as well as parking the kit; otherwise the
++  # next boot has enabled services whose ExecStart scripts no longer exist.
++  for u in hudnav-storeguard.service hudnav-bootguard.service hudnav-bootok.service \
++           hudnav-premount.service hudnav-aa.service; do
++    rm -f "$R/etc/systemd/system/$u" "$R/etc/systemd/system/multi-user.target.wants/$u"
++  done
++
+   sync
+   [ "$RW" = 1 ] && { mount -o remount,ro / 2>&1 && echo "remount ro: ok" || echo "remount ro: failed"; }
+   echo "ld.so.preload now: $(ls -l "$PRE" 2>&1)"
+diff --git a/recovery/ssh_revert.sh b/recovery/ssh_revert.sh
+index e8d8f4f..3397158 100644
+--- a/recovery/ssh_revert.sh
++++ b/recovery/ssh_revert.sh
+@@ -128,7 +128,13 @@ else
+   rm -f "$TMP"
+ fi
+ 
+-# 5. flush, then make / read-only again (skipped in test mode)
++# 5. persistent units: remove both the unit and its enablement link
++for u in hudnav-storeguard.service hudnav-bootguard.service hudnav-bootok.service \
++         hudnav-premount.service hudnav-aa.service; do
++  rm -f "$R/etc/systemd/system/$u" "$R/etc/systemd/system/multi-user.target.wants/$u"
++done
++
++# 6. flush, then make / read-only again (skipped in test mode)
+ sync; echo "sync: done"
+ if [ -n "$R" ]; then
+   echo "test mode: no remount"
+diff --git a/scripts/build.sh b/scripts/build.sh
+index 9902271..5a34219 100644
+--- a/scripts/build.sh
++++ b/scripts/build.sh
+@@ -34,6 +34,7 @@ $CC $CFLAGS -o out/cp_hook_probe tests/cp_hook_probe.c
+ # CP-A2: CarPlay Identification route-guidance wrapper + runtime patcher.
+ # Host test links the same wrapper with a fake real P (-DCP_RG_UNIT_TEST).
+ $CC $CFLAGS -DCP_RG_UNIT_TEST -o out/test_cp_rg_wrapper tests/test_cp_rg_wrapper.c src/cp_rg.c src/cp_rg_tlv.c
++$CC $CFLAGS -o out/test_cp_rg_restore tests/test_cp_rg_restore.c src/cp_rg_tlv.c
+ $CC $CFLAGS -shared -fPIC -o out/cp_rg.so src/cp_rg.c src/cp_rg_tlv.c src/cp_rg_send.c src/cp_rg_rx.c src/rgd_tlv.c src/convert.c
+ # iAP2Service-2.0 loads no libdl: dlsym / extra NEEDED entries would abort it.
+ if readelf --dyn-syms -W out/cp_rg.so | grep -q ' dlsym'; then
+diff --git a/scripts/test.sh b/scripts/test.sh
+index 9c83d29..17ed106 100644
+--- a/scripts/test.sh
++++ b/scripts/test.sh
+@@ -11,6 +11,7 @@ sh scripts/build.sh
+ ./out/test_cp_rg_tlv
+ ./out/test_cp_rg_send
+ ./out/test_cp_rg_wrapper
++./out/test_cp_rg_restore
+ ./out/test_settings
+ python3 tests/test_kit.py
+ python3 tests/test_handoff.py
+diff --git a/src/cp_hook.c b/src/cp_hook.c
+index 4d0956a..91219fe 100644
+--- a/src/cp_hook.c
++++ b/src/cp_hook.c
+@@ -245,16 +245,38 @@ ssize_t write(int fd, const void *buf, size_t count)
+         link_session = b[1]; have_session = 1; /* learn session from any frame */
+     }
+ 
++    /* A patched Identify is longer than the caller's buffer.  A short write
++     * must never be reported as a complete write of the original frame: the
++     * vendor would continue with a corrupt iAP2 stream.  Finish the patched
++     * frame on this blocking link, and report an error if it cannot be sent. */
+     in_hook = 1;
+-    ssize_t ret = real_write ? real_write(fd, out, outn)
+-                             : (ssize_t)syscall(SYS_write, fd, out, outn);
++    ssize_t ret;
++    if (out == copy) {
++        size_t done = 0u;
++        const char *max = getenv("CP_HOOK_TEST_MAX_WRITE");
++        size_t chunk = max ? (size_t)atoi_small(max) : 0u;
++        if (chunk == 0u) chunk = outn;
++        while (done < outn) {
++            size_t want = outn - done;
++            if (want > chunk) want = chunk;
++            ssize_t n = real_write ? real_write(fd, (const uint8_t *)out + done, want)
++                                   : (ssize_t)syscall(SYS_write, fd, (const uint8_t *)out + done, want);
++            if (n < 0 && errno == EINTR) continue;
++            if (n <= 0) { if (n == 0) errno = EIO; ret = -1; break; }
++            done += (size_t)n;
++        }
++        if (done == outn) ret = (ssize_t)count;
++    } else {
++        ret = real_write ? real_write(fd, out, outn)
++                         : (ssize_t)syscall(SYS_write, fd, out, outn);
++    }
+     in_hook = 0;
+     free(copy);
+ 
+     /* Submit StartRouteGuidanceUpdates after a successful patched Identify.
+      * This is the one place we generate a frame; it goes through the same fd. */
+     if (is_identify && is_link_fd(fd) && have_session && !start_sent &&
+-        ret > 0 && outn != count) {
++        ret == (ssize_t)count && outn != count) {
+         uint8_t start[8];
+         size_t sn = cp_build_start_link(start, sizeof start, link_session);
+         if (sn == sizeof start) {
+diff --git a/src/cp_rg.c b/src/cp_rg.c
+index 3679aa7..5d0b840 100644
+--- a/src/cp_rg.c
++++ b/src/cp_rg.c
+@@ -105,6 +105,10 @@ static cprg_p_fn cprg_real_p;
+ #define CPRG_REAL_P cprg_real_p
+ #endif
+ 
++/* Runtime starts disabled and enables only after every site is patched.
++ * Unit tests start active so they exercise the wrapper logic directly. */
++static int cprg_patch_active = 1;
++
+ /* Exact signature/calling convention of the stock function at 0x1cf4a.
+  * Returns void (0x1d09d/0x1d09e: leave; ret, no value set). */
+ void cp_rg_p_wrapper(void *buf, int len, int paramId,
+@@ -112,6 +116,10 @@ void cp_rg_p_wrapper(void *buf, int len, int paramId,
+ {
+     cprg_p_fn real_p = CPRG_REAL_P;
+     if (!real_p) return;                       /* fail-open */
++    if (!cprg_patch_active) {
++        real_p(buf, len, paramId, vecIds, vecPtrs, vecLens);
++        return;
++    }
+ 
+     if (paramId != 6 && paramId != 7) {
+         real_p(buf, len, paramId, vecIds, vecPtrs, vecLens);
+@@ -144,6 +152,30 @@ void cp_rg_p_wrapper(void *buf, int len, int paramId,
+     }
+ }
+ 
++/* Write 5 bytes under RW|X, then restore R|X. Handles a call crossing a page. */
++static int cprg_write5(uintptr_t site, const unsigned char bytes[5])
++{
++    uintptr_t ps = site & ~((uintptr_t)4095);
++    uintptr_t pe = (site + 5 + 4095) & ~((uintptr_t)4095);
++    size_t span = (size_t)(pe - ps);
++    if (mprotect((void *)ps, span, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return 0;
++    memcpy((void *)site, bytes, 5);
++    if (mprotect((void *)ps, span, PROT_READ | PROT_EXEC) != 0) {
++        (void)mprotect((void *)ps, span, PROT_READ | PROT_EXEC); /* best effort retry */
++        return 0;
++    }
++    return 1;
++}
++
++/* Restore and verify.  A failed mprotect after the copy must not be mistaken
++ * for a successful rollback.  Kept outside CP_RG_UNIT_TEST so the host test
++ * exercises the same primitive used by the runtime patcher. */
++static int cprg_restore5(uintptr_t site, const unsigned char bytes[5]) __attribute__((unused));
++static int cprg_restore5(uintptr_t site, const unsigned char bytes[5])
++{
++    return cprg_write5(site, bytes) && memcmp((void *)site, bytes, 5) == 0;
++}
++
+ #ifndef CP_RG_UNIT_TEST
+ /* ------------- receive dispatcher wrapper (0x13afa), send + receive plumbing ------------- */
+ typedef void (*cprg_disp_fn)(void *, void *, const unsigned char *, int, int, int);
+@@ -159,6 +191,10 @@ void cp_rg_dispatch_wrapper(void *self, void *a1, const unsigned char *d, int n,
+ {
+     cprg_disp_fn real = cprg_real_disp;
+     if (!real) return;
++    if (!cprg_patch_active) {
++        real(self, a1, d, n, r8, session);
++        return;
++    }
+     int id = cp_rg_msg_id(d, n);
+     if (id == 0x5201 || id == 0x5202 || id == 0x5204) cp_rx_feed_message(session, d, n);
+     real(self, a1, d, n, r8, session);
+@@ -204,20 +240,6 @@ static int cprg_rel32_ok(uintptr_t from, uintptr_t to)
+     return d >= (int64_t)INT32_MIN && d <= (int64_t)INT32_MAX;
+ }
+ 
+-/* Write 5 bytes under RW|X, then restore R|X. Handles a call crossing a page. */
+-static int cprg_write5(uintptr_t site, const unsigned char bytes[5])
+-{
+-    uintptr_t ps = site & ~((uintptr_t)4095);
+-    uintptr_t pe = (site + 5 + 4095) & ~((uintptr_t)4095);
+-    size_t span = (size_t)(pe - ps);
+-    if (mprotect((void *)ps, span, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return 0;
+-    memcpy((void *)site, bytes, 5);
+-    if (mprotect((void *)ps, span, PROT_READ | PROT_EXEC) != 0) {
+-        (void)mprotect((void *)ps, span, PROT_READ | PROT_EXEC); /* best effort retry */
+-        return 0;
+-    }
+-    return 1;
+-}
+ 
+ static int cprg_patch_call(uintptr_t site, uintptr_t thunk)
+ {
+@@ -356,27 +378,31 @@ __attribute__((constructor)) static void cprg_init(void)
+     /* Install the real-P pointer before the first patched call can execute. */
+     cprg_real_p = (cprg_p_fn)pp;
+ 
+-    unsigned char orig1[5], orig2[5];
++    unsigned char orig1[5], orig2[5], orig3[5];
+     memcpy(orig1, (void *)site1, 5);
+     memcpy(orig2, (void *)site2, 5);
++    memcpy(orig3, (void *)site3, 5);
++    cprg_patch_active = 0;
+     if (!cprg_patch_call(site1, th[0])) {
+-        cprg_trace("CPRG patch site1 failed; no action");
+-        cprg_real_p = NULL; cprg_real_disp = NULL;
++        cprg_trace("CPRG patch site1 failed; wrappers pass through");
+         return;
+     }
+     if (!cprg_patch_call(site2, th[1])) {
+-        (void)cprg_write5(site1, orig1);   /* undo the partial patch */
+-        cprg_real_p = NULL; cprg_real_disp = NULL;
+-        cprg_trace("CPRG patch site2 failed; rolled back");
++        int restored = cprg_restore5(site1, orig1);
++        if (restored) (void)munmap(page, 4096);
++        cprg_trace(restored ? "CPRG patch site2 failed; site1 restored"
++                            : "CPRG patch site2 failed; SITE1 RESTORE FAILED; wrappers pass through");
+         return;
+     }
+     if (!cprg_patch_call(site3, th[2])) {  /* identification lists without send/receive are pointless: stock */
+-        (void)cprg_write5(site1, orig1);
+-        (void)cprg_write5(site2, orig2);
+-        cprg_real_p = NULL; cprg_real_disp = NULL;
+-        cprg_trace("CPRG patch site3 failed; rolled back all");
++        int r1 = cprg_restore5(site1, orig1);
++        int r2 = cprg_restore5(site2, orig2);
++        if (r1 && r2) (void)munmap(page, 4096);
++        cprg_trace(r1 && r2 ? "CPRG patch site3 failed; all patched sites restored"
++                            : "CPRG patch site3 failed; RESTORE INCOMPLETE; wrappers pass through");
+         return;
+     }
++    cprg_patch_active = 1;
+     cprg_trace2("CPRG patched sites", (unsigned long)site1, (unsigned long)site2);
+     cprg_trace2("CPRG patched dispatcher site", (unsigned long)site3, 0);
+ }
+diff --git a/src/daemon.c b/src/daemon.c
+index e3ce245..d824169 100644
+--- a/src/daemon.c
++++ b/src/daemon.c
+@@ -265,12 +265,11 @@ static void handle_appmanager_line(hn_motion *m, input_buffer *input,
+             fprintf(stderr, "APPMANAGER owner=%ld\n", id);
+ #endif
+             hn_motion_on_owner(m, owner, now);
+-            if (owner == SRC_OEM)
+-                *guidance = false;
++            /* The tick emits guidance-off + clear when it observes OEM. */
+         }
+     } else if (input->service_signal && !strcmp(line, "   string \"com.lge.hyundai.avn.appmanager\"")) {
+         hn_motion_on_owner(m, SRC_OEM, now);  /* app manager restarted or disappeared */
+-        *guidance = false;
++        /* The tick emits guidance-off + clear when it observes OEM. */
+     }
+     input->owner_signal = signal_header(line, "path=/Information; interface=com.lge.avn.appmanager.info; "
+                                              "member=navi_route_guide_application");
+@@ -399,7 +398,8 @@ int main(int argc, char **argv)
+                 owner_fd = -1;
+                 monitor_ok = false;
+                 hn_motion_on_owner(&m, SRC_OEM, now);  /* unknown owner: inhibit all output */
+-                guidance_emitted = false;
++                /* Keep guidance_emitted set for one tick so the OEM branch sends
++                 * guidance-off + clear before going silent. */
+ #ifdef HUDNAV_DIAGNOSTIC
+                 fprintf(stderr, "hudnavd: AppManager monitor disconnected\n");
+                 exit_status = 1;
+@@ -427,7 +427,11 @@ int main(int argc, char **argv)
+             last_tick = now;
+             kit_poll(&kit, now, false);
+             if (m.owner == SRC_OEM) {
+-                guidance_emitted = false;
++                if (guidance_emitted) {
++                    out.emit_guidance(out.ctx, false);
++                    out.emit_clear(out.ctx);
++                    guidance_emitted = false;
++                }
+                 char body[512];
+                 status_body(body, sizeof body, &kit, &m, false, monitor_ok);
+                 status_write(&status, body, now);
+diff --git a/tests/cp_hook_probe.c b/tests/cp_hook_probe.c
+index 799ffcd..24044c0 100644
+--- a/tests/cp_hook_probe.c
++++ b/tests/cp_hook_probe.c
+@@ -50,6 +50,9 @@ int main(int argc, char **argv)
+     char fdbuf[16];
+     snprintf(fdbuf, sizeof fdbuf, "%d", fds[1]);
+     setenv("CP_HOOK_FD", fdbuf, 1);
++    /* Force short writes: the hook must finish the patched frame, not report the
++     * original caller count after a partial write. */
++    setenv("CP_HOOK_TEST_MAX_WRITE", "3", 1);
+ 
+     /* Synthetic Identify link body: [02][session][40 40 len 1D01 TLV6 TLV7]. */
+     uint8_t id[128]; size_t p = 2 + 6;
+@@ -92,6 +95,7 @@ int main(int argc, char **argv)
+         o = base + mlen;
+     }
+     CHECK(frames == 2);
++    unsetenv("CP_HOOK_TEST_MAX_WRITE");
+ 
+     /* A second Identify must NOT emit another 0x5200. */
+     CHECK(write(fds[1], id, p) == (ssize_t)p);
+diff --git a/tests/test_cp_rg_restore.c b/tests/test_cp_rg_restore.c
+new file mode 100644
+index 0000000..8d28c94
+--- /dev/null
++++ b/tests/test_cp_rg_restore.c
+@@ -0,0 +1,29 @@
++/* SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
++ * SPDX-License-Identifier: AGPL-3.0-only
++ * Host test for the runtime patcher's restore-and-verify primitive.
++ */
++#define CP_RG_UNIT_TEST
++#include "../src/cp_rg.c"
++
++cprg_p_fn cp_rg_test_real_p;
++
++int main(void)
++{
++    long page_size = sysconf(_SC_PAGESIZE);
++    if (page_size <= 0) return 2;
++    uint8_t *page = mmap(NULL, (size_t)page_size, PROT_READ | PROT_WRITE,
++                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    if (page == MAP_FAILED) return 2;
++    const uint8_t original[5] = {0xe8, 0x12, 0xa9, 0xff, 0xff};
++    const uint8_t patched[5] = {0xe8, 0x34, 0x12, 0x00, 0x00};
++    memcpy(page, original, sizeof original);
++    memcpy(page, patched, sizeof patched);
++    int ok = cprg_restore5((uintptr_t)page, original);
++    if (!ok || memcmp(page, original, sizeof original) != 0) {
++        munmap(page, (size_t)page_size);
++        return 1;
++    }
++    munmap(page, (size_t)page_size);
++    puts("cp rg restore: all checks passed");
++    return 0;
++}
+diff --git a/tests/test_handoff.py b/tests/test_handoff.py
+index b38966d..30be871 100644
+--- a/tests/test_handoff.py
++++ b/tests/test_handoff.py
+@@ -96,7 +96,12 @@ def verify_handoff(work):
+             assert tp_after_step() == [EMPTY_F2, f2(0xC9)]
+ 
+             owner(30)
+-            assert frames_after_step() == []
++            native_clear = frames_after_step()
++            # Native navigation takes ownership: clear projection guidance once.
++            assert [frame_id for frame_id, _ in native_clear] == [
++                0x4EA, 0x4E9, 0x63E, 0x640, 0x4E8, 0x4CC, 0x4E8], native_clear
++            assert native_clear[0][1][6] == 0
++            assert tp_after_step() == ["06e703f4000000", EMPTY_F2, "06e703f0000000"]
+             projected("OWNER src=cp", "STATE s=1", "TURN src=cp man=3", "DIST m=90")
+             assert frames_after_step() == []
+ 
+@@ -134,7 +139,11 @@ def verify_handoff(work):
+                         "ff ff ff 00 ff ff ff 00")
+             assert tp_after_step() == [EMPTY_F2, f2(0x43)]    # right turn
+             proc.stdin.close()
+-            assert frames_after_step() == []
++            disconnected_clear = frames_after_step()
++            # Loss of the AppManager feed inhibits output and clears once.
++            assert [frame_id for frame_id, _ in disconnected_clear] == [
++                0x4EA, 0x4E9, 0x63E, 0x640, 0x4E8, 0x4CC, 0x4E8], disconnected_clear
++            assert disconnected_clear[0][1][6] == 0
+         finally:
+             proc.terminate()
+             proc.wait(timeout=3)

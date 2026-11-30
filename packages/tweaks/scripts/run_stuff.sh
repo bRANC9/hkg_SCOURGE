@@ -675,11 +675,27 @@ install_variant() {
     [ -f "$1" ] || { log "no home-screen variant: $(basename "$1") - tile skipped"; return 0; }
     install_qml "$1" "$2" "$3"
 }
+# The five menu files are shared by every package: each one carries the tile set of
+# the bundle that built it, so installing them from a subset run (MODE=tweaks)
+# would drop the other packages' tiles.  A subset run keeps the menus on the unit
+# and only refreshes this package's own pages/components; "force_menu" on the
+# stick, or MODE=all, installs them anyway (2026-11-26).
+# A stock home screen has no SCOURGE tile, so installing the menus over it loses
+# nothing; one that already carries a tile of any package is kept.
+install_menus=1
+if [ "${SCOURGE_SUBSET_RUN:-0}" = 1 ] && [ ! -f "${SCOURGE_STICK_DIR:-$USB_DIR}/force_menu" ] &&
+   grep -q -e BATTERY_PAYLOAD_260128 -e HELLO_PAYLOAD_260128 -e WIFI_PAYLOAD_260128 \
+           -e AMBIENT_TILE_V2 -e TWEAKS_PAYLOAD_260128 "$cur_adv" 2>/dev/null; then
+    install_menus=0
+    log "menus kept: subset run (SCOURGE_SUBSET_RUN=1) - the other packages' tiles stay on screen (drop force_menu on the stick, or run MODE=all, to install this bundle's menus)"
+fi
+if [ "$install_menus" = 1 ]; then
 install_variant "$Q/HomeScreen/QHMI_HomeScreenMain_Advanced.$adv_variant.qml" "$cur_adv" "$cur_adv"
 install_variant "$Q/HomeScreen/QHMI_HomeScreenMain_Wide.$wide_variant.qml" "$cur_wide" "$cur_wide"
 install_variant "$Q/HomeScreen/Screen_HomeScreen_AllMenus.$all_variant.qml" "$cur_all" "$cur_all"
 install_variant "$Q/HomeScreen/Screen_HomeScreen_Submenu_Setup.$setup_variant.qml" "$cur_setup" "$cur_setup"
 install_variant "$Q/component/QCustomizedMenuListAllowEmpty.$custom_variant.qml" "$cur_custom" "$cur_custom"
+fi
 if ! grep -q 'indexOf("file://")' "$cur_theme" 2>/dev/null; then
     install_qml "$Q/component/common/Q_ThemeImage.qml" "$cur_theme" "$cur_theme"
 fi

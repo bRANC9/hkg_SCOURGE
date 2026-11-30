@@ -33,6 +33,10 @@ class OverlayContractTests(unittest.TestCase):
             self.assertIn("SPDX-FileCopyrightText: 2026 The SCOURGE Project", body)
             self.assertIn("SPDX-License-Identifier: AGPL-3.0-only", body)
 
+    def test_qml_ids_are_unique(self):
+        ids = re.findall(r"^\s*id:\s*([A-Za-z_]\w*)", self.page, re.MULTILINE)
+        duplicates = sorted({name for name in ids if ids.count(name) > 1})
+        self.assertEqual(duplicates, [])
     def test_overlay_geometry(self):
         # The page fills the 630 px content band; its instance snippet places
         # it at y = MENU_BAR_Y (checked in InjectionSnippetTests).
@@ -71,6 +75,12 @@ class OverlayContractTests(unittest.TestCase):
         self.assertIn('"/transition?ms="', self.page)
         self.assertIn('"/preset?name="', self.page)
         self.assertIn('"/reactive?enabled="', self.page)
+        self.assertIn("/capture/export", self.page)
+        self.assertIn("captureExportButton", self.page)
+        self.assertIn("daemonLogPanel", self.page)
+        self.assertIn("/logs", self.page)
+        self.assertIn("audioError", self.page)
+        self.assertIn("root.width >= 1600", self.page)
 
     def test_no_hardcoded_theme_colours(self):
         # The page may use status colours (#FFB300) and the dark backdrop, but

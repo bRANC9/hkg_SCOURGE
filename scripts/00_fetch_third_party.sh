@@ -12,7 +12,7 @@
 #   --from-archive <dir-or-tarball>   seed third_party/ from a local copy
 #   (an existing third_party/ cache is verified and reused as-is)
 #
-# Usage: 00_fetch_third_party.sh [--from-archive PATH] [--only toctou|key|nudl]
+# Usage: 00_fetch_third_party.sh [--from-archive PATH] [--only toctou|key|nudl|hudnav]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 source "$HERE/lib.sh"
@@ -184,7 +184,54 @@ fetch_nudl() {
     echo "== nudl $version verified (archive + binary)"
 }
 
+# --- 4. HUD Nav / Projection+ reference (fetched only; local fixes are patches) ---
+HUDNAV_PIN="734dd8b2564decd0df7a07de29c6c7f10fbf3d40"
+HUDNAV_URL="https://github.com/Midda-C/hkg_SCOURGE"
+HUDNAV_ARCHIVE_SHA="0fc47ec068a6b29453407ee90777fcb7ed91f8b5a23d9a851f57c31ac570a575"
+HUDNAV_PROJECTION_ARCHIVE_SHA="f7d84ce41d3a3098a2742a799f0c14978e05f55151db519ff3db71fce4eb0963"
+
+fetch_hudnav() {
+    local dst="$THIRD_PARTY_DIR/hudnav-upstream" archive got
+    if [ ! -d "$dst/.git" ]; then
+        if [ -n "$FROM_ARCHIVE" ] && [ -d "$FROM_ARCHIVE/hudnav-upstream" ]; then
+            echo "== seeding hudnav-upstream from $FROM_ARCHIVE"
+            cp -a "$FROM_ARCHIVE/hudnav-upstream" "$dst"
+        else
+            echo "== cloning $HUDNAV_URL @ $HUDNAV_PIN (fetched-only HUD Nav/Projection+ reference)"
+            git clone --quiet "$HUDNAV_URL" "$dst"
+        fi
+    fi
+    [ "$(git -C "$dst" rev-parse HEAD 2>/dev/null)" = "$HUDNAV_PIN" ] || {
+        echo "ERROR: hudnav-upstream HEAD does not match the pinned commit" >&2
+        exit 1
+    }
+    archive="$(mktemp)"
+    git -C "$dst" archive --format=tar.gz --prefix=hudnav-upstream/ \
+        "$HUDNAV_PIN" packages/hudnav > "$archive"
+    got="$(sha256sum "$archive" | cut -d' ' -f1)"
+    rm -f "$archive"
+    [ "$got" = "$HUDNAV_ARCHIVE_SHA" ] || {
+        echo "ERROR: hudnav-upstream packages/hudnav archive hash mismatch" >&2
+        echo "  got : $got" >&2
+        echo "  want: $HUDNAV_ARCHIVE_SHA" >&2
+        exit 1
+    }
+    archive="$(mktemp)"
+    git -C "$dst" archive --format=tar.gz --prefix=projection-upstream/ \
+        "$HUDNAV_PIN" packages/projection > "$archive"
+    got="$(sha256sum "$archive" | cut -d' ' -f1)"
+    rm -f "$archive"
+    [ "$got" = "$HUDNAV_PROJECTION_ARCHIVE_SHA" ] || {
+        echo "ERROR: hudnav-upstream packages/projection archive hash mismatch" >&2
+        echo "  got : $got" >&2
+        echo "  want: $HUDNAV_PROJECTION_ARCHIVE_SHA" >&2
+        exit 1
+    }
+    echo "== hudnav/projection upstream verified @ $HUDNAV_PIN"
+}
+
 want toctou && fetch_toctou
+want hudnav && fetch_hudnav
 want key && fetch_key
 want nudl && fetch_nudl
 

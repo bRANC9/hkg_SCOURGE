@@ -92,6 +92,9 @@ typedef struct {
     aa_control_event event;
 } aa_session_out;
 
+typedef void (*aa_session_navigation_handler)(void *context, uint16_t message_id,
+                                             const uint8_t *body, size_t body_len);
+
 typedef struct {
     const aa_tls_provider *provider;
     aa_control control;
@@ -107,6 +110,8 @@ typedef struct {
     uint8_t scratch[AA_SESSION_MAX_PAYLOAD];
     uint8_t cypher[AA_SESSION_MAX_FRAME];
     uint32_t ignored_channels;
+    aa_session_navigation_handler navigation_handler;
+    void *navigation_context;
 } aa_session;
 
 /* Prepare a fresh session.  provider may be NULL only when no handshake is
@@ -120,6 +125,13 @@ aa_session_status aa_session_start(aa_session *session, aa_session_out *out);
 /* Consume incoming bytes, queue outgoing frames. */
 aa_session_status aa_session_feed(aa_session *session, const uint8_t *data, size_t len,
                                   aa_session_out *out);
+
+/* Observe decrypted phone-to-head-unit NAVIGATION messages. The callback runs
+ * synchronously on the transport thread and must not retain body, which points
+ * into the session's scratch buffer. Passing NULL restores the ignored-channel
+ * behavior. */
+void aa_session_set_navigation_handler(aa_session *session,
+                                       aa_session_navigation_handler handler, void *context);
 
 /* Push the current vehicle state.  When the phone has requested sensor type 23
  * this queues an EV energy event; when the state is not valid or out of range

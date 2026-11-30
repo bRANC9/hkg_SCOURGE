@@ -119,7 +119,35 @@ It exits non-zero rather than hand over a stick that will fail closed on the uni
 scripts/24_sync_combo_stick.sh                  # copy out/firstround to the RIGIMG stick
 scripts/24_sync_combo_stick.sh --verify-only    # only re-check what is on it
 scripts/24_sync_combo_stick.sh --payload out/x --mount /run/media/me/STICK
+scripts/24_sync_combo_stick.sh --mode "wifi,tweaks"   # write the stick's MODE file
 ```
+
+### Choosing what a run installs (`MODE`)
+
+The loader puts the first line of the stick's `MODE` file into the master, so the
+selection is a file, not a rebuild:
+
+| `MODE` | effect |
+| --- | --- |
+| absent / `all` | every package in the bundle, in order; the removed-WiFi cleanup also runs |
+| `wifi` | one package, reinstall/update only (the older aliases still work) |
+| `wifi,tweaks` / `wifi tweaks` | exactly these, in the order given; a name with no `combo/<name>/stage.sh` is reported `status=missing` and the rest still run |
+| `restore` | the reverse-order restore of every package |
+
+A list run never touches a package it does not name: no reinstall, no deletion, no
+service churn, and the evidence-gated removed-WiFi cleanup stays off (it is `all`-only).
+It also **keeps the home-screen menu files already on the unit** — those five files
+(`QHMI_HomeScreenMain_Advanced`, `_Wide`, `Screen_HomeScreen_AllMenus`,
+`Submenu_Setup`, `QCustomizedMenuListAllowEmpty`) are shared by every package and each
+bundle carries only the tile set it was built for, which is why `MODE=wifi` used to
+replace the home screen with a battery+WiFi grid and the Tweaks, Ambient and
+engine-sound tiles "disappeared" (2026-11-26). A subset run therefore keeps the menus
+it finds **when the live home screen already carries a SCOURGE tile** (`BATTERY_…`,
+`WIFI_…`, `HELLO_…`, `TWEAKS_PAYLOAD_260128`, `AMBIENT_TILE_V2`); over a stock screen it
+installs them, since there is nothing to lose. The Ambient package injects its tile into
+the live file and is unaffected either way. Drop a file named `force_menu` on the stick
+(or run `MODE=all`) when the menus really should be replaced. The WiFi stage reports the
+choice as `menus=0|1` in its `run_stuff_result.txt`.
 
 ## Combo sticks
 

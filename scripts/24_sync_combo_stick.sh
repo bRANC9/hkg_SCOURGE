@@ -4,7 +4,12 @@
 # 24_sync_combo_stick.sh — put a built combo bundle on a stick and PROVE it landed.
 #
 #   scripts/24_sync_combo_stick.sh [--payload out/firstround] [--label RIGIMG]
-#                                  [--standby] [--verify-only]
+#                                  [--mode "wifi,tweaks"] [--standby] [--verify-only]
+#
+# --mode writes the stick's MODE file, which the loader reads before it runs the
+# master.  A comma list ("wifi,tweaks") installs or updates only those packages and
+# leaves everything else on the unit alone; "all" is the full bundle; "restore"
+# reverts.  Without --mode an existing MODE file is left as it was.
 #
 # Why this exists: a plain `cp` followed by `md5sum -c` lies. The verification
 # reads through the page cache, so bytes that never reached the medium look fine.
@@ -26,6 +31,7 @@ LABEL="RIGIMG"
 STANDBY=1
 VERIFY_ONLY=0
 MOUNT_OVERRIDE=""
+MODE_LIST=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --payload) PAYLOAD="${2:?--payload needs a directory}"; shift 2 ;;
@@ -33,10 +39,19 @@ while [ "$#" -gt 0 ]; do
         --standby) STANDBY=0; shift ;;
         --verify-only) VERIFY_ONLY=1; shift ;;
         --mount)   MOUNT_OVERRIDE="${2:?--mount needs a directory}"; shift 2 ;;
+        --mode)    MODE_LIST="${2:?--mode needs a package list}"; shift 2 ;;
         -h|--help) sed -n '4,8p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
+if [ -n "$MODE_LIST" ]; then
+    # The loader puts the first line of MODE straight into the master's case
+    # statement, so anything but package names, commas and spaces is a typo that
+    # would end as "unknown MODE" on the unit, far from here.
+    case "$MODE_LIST" in
+        *[!a-z0-9,.\ -]*) echo "--mode takes package names, commas or spaces: $MODE_LIST" >&2; exit 2 ;;
+    esac
+fi
 [ -d "$PAYLOAD" ] || { echo "no payload at $PAYLOAD (run packages/compose.sh first)" >&2; exit 1; }
 [ -f "$PAYLOAD/run_stuff.sh" ] || { echo "$PAYLOAD/run_stuff.sh missing" >&2; exit 1; }
 
@@ -115,6 +130,12 @@ copy_payload() {
     for wav in "$ROOT"/out/dumpstick/beep-start.dat "$ROOT"/out/dumpstick/beep-done.dat; do
         [ -f "$wav" ] && cp -f "$wav" "$MOUNT/"
     done
+    # The selection the unit will run.  Written before the remount check so a stick
+    # that loses it is caught like any other file.
+    if [ -n "$MODE_LIST" ]; then
+        printf '%s\n' "$MODE_LIST" > "$MOUNT/MODE"
+        echo "   MODE=$MODE_LIST (only these packages are installed or updated)"
+    fi
     [ "$STANDBY" = 0 ] || : > "$MOUNT/combo/tweaks/no-standby"
     # A lock left behind by an interrupted run makes the next plug do nothing at
     # all (the master exits silently). The payload just replaced everything, so no
@@ -150,6 +171,11 @@ verify() {   # prints the bad entries, one per line, as "<pkg>/<path>" or "combo
         got="$(md5sum "$MOUNT/$name" 2>/dev/null | cut -d' ' -f1)"
         [ "$want" = "$got" ] || bad="$bad $name"
     done
+    if [ -n "$MODE_LIST" ]; then
+        # FAT keeps the first line verbatim; a wrong or unreadable MODE runs the whole
+        # bundle (or the wrong subset) with no other symptom.
+        [ "$(head -n 1 "$MOUNT/MODE" 2>/dev/null | tr -d '\r')" = "$MODE_LIST" ] || bad="$bad MODE"
+    fi
     if [ -f "$MOUNT/combo/preflight.md5" ]; then
         out="$( cd "$MOUNT" && md5sum -c combo/preflight.md5 2>/dev/null | grep -v ': OK$' | sed 's/: FAILED$//' || true )"
         [ -z "$out" ] || bad="$bad $(printf '%s\n' "$out" | sed 's|^|  |')"
@@ -163,6 +189,7 @@ recopy() {   # recopy <pkg/path ...>
         case "$f" in
             combo/*) cp -f "$PAYLOAD/$f" "$MOUNT/$f" ;;
             beep-*.dat) cp -f "$ROOT/out/dumpstick/$f" "$MOUNT/$f" ;;
+            MODE) printf '%s\n' "$MODE_LIST" > "$MOUNT/MODE" ;;
             *) pkg="${f%%/*}"; rel="${f#*/}"
                mkdir -p "$MOUNT/combo/$pkg/$(dirname "$rel")"
                cp -f "$PAYLOAD/combo/$pkg/$rel" "$MOUNT/combo/$pkg/$rel" ;;
@@ -182,7 +209,8 @@ while [ "$round" -le 6 ]; do
     bad="$(echo "$bad" | tr ' ' '\n' | sed '/^$/d')"
     if [ -z "$bad" ]; then
         echo "== verified after remount: clean (round $round)"
-        echo "   master $(md5sum "$MOUNT/run_stuff.sh" | cut -c1-16)  mode $(grep -m1 -o 'SCOURGE_MODE:-[a-z]*' "$MOUNT/run_stuff.sh" | cut -d: -f2)"
+        echo "   master $(md5sum "$MOUNT/run_stuff.sh" | cut -c1-16)  default mode $(grep -m1 -o 'SCOURGE_MODE:-[a-z]*' "$MOUNT/run_stuff.sh" | cut -d: -f2)"
+        echo "   MODE file: $(head -n 1 "$MOUNT/MODE" 2>/dev/null || echo '(none - the default runs)')"
         unmount_stick
         echo "== unmounted; safe to pull"
         exit 0

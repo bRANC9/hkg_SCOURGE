@@ -270,6 +270,9 @@ static char g_state_dir[256] = "/rw_data/ambient";
 static char g_config_path[400];
 static char g_status_path[400];
 static char g_presets_path[400];
+static char g_audio_cmd[256];
+static char g_audio_file[256];
+static bool g_audio_cli_set;
 
 static int g_backend = BK_NONE;
 static char g_target[256];
@@ -399,6 +402,13 @@ static void config_load(void)
                 if (tr >= 0) g_state.transition_style = tr;
             } else if (!strcmp(key, "reactive")) g_state.reactive = atoi(val) != 0;
             else if (!strcmp(key, "audio_gain")) g_state.audio_gain = atoi(val);
+            else if (!strcmp(key, "audio_cmd") && !g_audio_cli_set && val[0]) {
+                snprintf(g_audio_cmd, sizeof(g_audio_cmd), "%s", val);
+                g_audio_file[0] = 0;
+            } else if (!strcmp(key, "audio_file") && !g_audio_cli_set && val[0]) {
+                snprintf(g_audio_file, sizeof(g_audio_file), "%s", val);
+                g_audio_cmd[0] = 0;
+            }
             else if (!strcmp(key, "zones")) g_state.zones = atoi(val);
             else if (!strcmp(key, "backend")) {
                 int bk = backend_by_name(val);
@@ -435,6 +445,8 @@ static void config_save(void)
              "transition_style=%s\n"
              "reactive=%d\n"
              "audio_gain=%d\n"
+             "audio_cmd=%s\n"
+             "audio_file=%s\n"
              "zones=%d\n"
              "backend=%s\n"
              "target=%s\n"
@@ -447,7 +459,8 @@ static void config_save(void)
              g_state.color.r, g_state.color.g, g_state.color.b,
              g_state.brightness, g_state.speed, g_state.intensity,
              g_state.transition_ms, TR_NAMES[g_state.transition_style],
-             g_state.reactive ? 1 : 0, g_state.audio_gain, g_state.zones,
+             g_state.reactive ? 1 : 0, g_state.audio_gain,
+               g_audio_cmd, g_audio_file, g_state.zones,
              backend_name(), g_target, g_target_port, g_fps, g_output_hz,
              g_micom_template, g_micom_send);
     write_atomic(g_config_path, text);
@@ -627,8 +640,6 @@ typedef struct {
 } audio_t;
 
 static audio_t g_audio;
-static char g_audio_cmd[256];
-static char g_audio_file[256];
 static float g_audio_rate = AUDIO_RATE_DEFAULT;
 
 static void audio_open(void)
@@ -647,11 +658,16 @@ static void audio_open(void)
         }
         g_audio.fd = fd;
         g_audio.enabled = true;
+        g_audio.error[0] = 0;
         snprintf(g_audio.source, sizeof(g_audio.source), "file:%s", g_audio_file);
         log_msg("audio source: %s", g_audio.source);
         return;
     }
-    if (!g_audio_cmd[0]) return;
+    if (!g_audio_cmd[0]) {
+          if (!g_audio.error[0])
+              snprintf(g_audio.error, sizeof(g_audio.error), "no audio source configured; see audio_probe.txt");
+          return;
+      }
 
     int pipefd[2];
     if (pipe(pipefd) != 0) {
@@ -679,6 +695,7 @@ static void audio_open(void)
     g_audio.fd = pipefd[0];
     g_audio.pid = pid;
     g_audio.enabled = true;
+    g_audio.error[0] = 0;
     snprintf(g_audio.source, sizeof(g_audio.source), "cmd:%s", g_audio_cmd);
     log_msg("audio source: %s (pid %d)", g_audio.source, (int)pid);
 }
@@ -1418,6 +1435,131 @@ static void capture_state(char *out, size_t n)
     snprintf(out, n, "running");
 }
 
+static bool mount_fs_is_usb(const char *fs)
+{
+    return !strcmp(fs, "vfat") || !strcmp(fs, "msdos") ||
+           !strcmp(fs, "exfat") || !strcmp(fs, "fuseblk") ||
+           !strcmp(fs, "ntfs") || !strcmp(fs, "ntfs3");
+}
+
+static bool path_is_on_mount(const char *path, const char *mount)
+{
+    size_t n = strlen(mount);
+    while (n > 1 && mount[n - 1] == '/') n--;
+    return !strncmp(path, mount, n) && (path[n] == 0 || path[n] == '/');
+}
+
+static bool usb_root_is_mounted(const char *root)
+{
+    const char *table = getenv("AMBIENT_MOUNT_TABLE");
+    if (!table || !table[0]) table = "/proc/mounts";
+    FILE *f = fopen(table, "r");
+    if (!f) return false;
+    bool found = false;
+    char line[1024], source[256], mount[512], fs[64], options[256];
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "%255s %511s %63s %255s", source, mount, fs, options) < 3)
+            continue;
+        if (mount_fs_is_usb(fs) && path_is_on_mount(root, mount)) {
+            found = true;
+            break;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+static bool read_usb_root(char *out, size_t n)
+{
+    if (!out || n < 2) return false;
+    out[0] = 0;
+    const char *env = getenv("AMBIENT_USB_ROOT");
+    if (env && env[0]) {
+        snprintf(out, n, "%s", env);
+    } else {
+        char hint[512];
+        snprintf(hint, sizeof(hint), "%s/usb_root.txt", g_state_dir);
+        if (read_file(hint, out, n) < 0) return false;
+    }
+    size_t len = strlen(out);
+    while (len && (out[len - 1] == '\n' || out[len - 1] == '\r' || out[len - 1] == ' '))
+        out[--len] = 0;
+    if (!len || out[0] != '/' || strstr(out, "/../") || !strcmp(out, "/.."))
+        return false;
+    return true;
+}
+
+static int capture_export_to_usb(char *error, size_t error_size)
+{
+    char capture_state_text[16];
+    capture_state(capture_state_text, sizeof(capture_state_text));
+    if (strcmp(capture_state_text, "done")) {
+        snprintf(error, error_size, "capture is not finished");
+        return 409;
+    }
+
+    char usb_root[512], source[512], target[600], temp[640];
+    if (!read_usb_root(usb_root, sizeof(usb_root))) {
+        snprintf(error, error_size, "USB root is not configured; rerun the Ambient USB installer");
+        return 503;
+    }
+    struct stat root_st, source_st;
+    if (!usb_root_is_mounted(usb_root) || stat(usb_root, &root_st) != 0 ||
+        !S_ISDIR(root_st.st_mode) || access(usb_root, W_OK) != 0) {
+        snprintf(error, error_size, "configured USB stick is not mounted and writable");
+        return 503;
+    }
+    snprintf(source, sizeof(source), "%s/hw_capture.txt", g_state_dir);
+    if (stat(source, &source_st) != 0 || !S_ISREG(source_st.st_mode) || source_st.st_size <= 0) {
+        snprintf(error, error_size, "completed capture file is missing or empty");
+        return 409;
+    }
+    snprintf(target, sizeof(target), "%s/ambient_capture_ui.txt", usb_root);
+    snprintf(temp, sizeof(temp), "%s/.ambient_capture_ui.tmp.%ld", usb_root, (long)getpid());
+    int in = open(source, O_RDONLY);
+    if (in < 0) {
+        snprintf(error, error_size, "cannot read completed capture: %s", strerror(errno));
+        return 500;
+    }
+    int out = open(temp, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (out < 0) {
+        snprintf(error, error_size, "cannot create USB export: %s", strerror(errno));
+        close(in);
+        return 500;
+    }
+    bool ok = true;
+    char buf[8192];
+    for (;;) {
+        ssize_t got = read(in, buf, sizeof(buf));
+        if (got == 0) break;
+        if (got < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        ssize_t off = 0;
+        while (off < got) {
+            ssize_t wrote = write(out, buf + off, (size_t)(got - off));
+            if (wrote < 0 && errno == EINTR) continue;
+            if (wrote <= 0) { ok = false; break; }
+            off += wrote;
+        }
+        if (!ok) break;
+    }
+    if (ok && fsync(out) != 0 && errno != EINVAL) ok = false;
+    if (close(out) != 0) ok = false;
+    close(in);
+    if (ok && rename(temp, target) == 0) {
+        log_msg("capture exported to USB: ambient_capture_ui.txt (%lld bytes)",
+                (long long)source_st.st_size);
+        return 200;
+    }
+    int saved_errno = errno;
+    unlink(temp);
+    snprintf(error, error_size, "USB capture export failed: %s", strerror(saved_errno));
+    return 500;
+}
+
 static void build_status(char *out, size_t n)
 {
     double h, s, v;
@@ -1441,8 +1583,11 @@ static void build_status(char *out, size_t n)
 
     char cap_state[16];
     int cap_events = 0, cap_light = 0;
+    const char *audio_error = g_audio.error;
     capture_state(cap_state, sizeof(cap_state));
     capture_summary(&cap_events, &cap_light);
+    if (!audio_error[0] && !g_audio_cmd[0] && !g_audio_file[0])
+        audio_error = "no audio source configured; run the Ambient USB audio probe";
 
     snprintf(out, n,
              "{\"ok\":true,\"version\":\"%s\",\"power\":%s,\"effect\":\"%s\","
@@ -1476,7 +1621,7 @@ static void build_status(char *out, size_t n)
              (double)g_audio.mid_env, (double)g_audio.high_env,
              g_audio.beats,
              g_audio.last_beat_ms ? (long long)(g_audio.clock_ms - g_audio.last_beat_ms) : -1,
-             g_audio.error, zones_json, preset_names,
+             audio_error, zones_json, preset_names,
              g_home_seq, introspect, g_mon_enabled ? "true" : "false",
              cap_state, cap_events, cap_light, g_config_path);
 }
@@ -1764,13 +1909,27 @@ static void handle_config(const char *query, char *body, size_t n, int *code)
     }
     if (found) { g_output_hz = num; changed = true; }
     if (query_get(query, "audio_cmd", val, sizeof(val))) {
+        if (strchr(val, '\n') || strchr(val, '\r')) {
+              snprintf(body, n, "{\"ok\":false,\"error\":\"audio_cmd must be one line\"}\n");
+              *code = 400;
+              return;
+          }
         snprintf(g_audio_cmd, sizeof(g_audio_cmd), "%s", val);
         g_audio_file[0] = 0;
+        g_audio.error[0] = 0;
+        g_audio.open_retry_ms = 0;
         changed = true;
     }
     if (query_get(query, "audio_file", val, sizeof(val))) {
+        if (strchr(val, '\n') || strchr(val, '\r')) {
+            snprintf(body, n, "{\"ok\":false,\"error\":\"audio_file must be one line\"}\n");
+            *code = 400;
+            return;
+        }
         snprintf(g_audio_file, sizeof(g_audio_file), "%s", val);
         g_audio_cmd[0] = 0;
+        g_audio.error[0] = 0;
+        g_audio.open_retry_ms = 0;
         changed = true;
     }
     if (query_get(query, "micom_template", val, sizeof(val))) {
@@ -1981,6 +2140,15 @@ static void http_handle(int fd)
                          "\"toggle_in_s\":8,\"window_s\":15}\n");
             }
         }
+    } else if (is_post && !strcmp(path, "/capture/export")) {
+        char export_error[192] = "";
+        code = capture_export_to_usb(export_error, sizeof(export_error));
+          if (code == 200) {
+            snprintf(body, sizeof(body), "{\"ok\":true,\"file\":\"ambient_capture_ui.txt\"}\n");
+        } else {
+            snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"%s\"}\n",
+                     export_error[0] ? export_error : "capture export failed");
+        }
     } else {
         code = 404;
         snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"not found\"}\n");
@@ -2051,15 +2219,22 @@ int main(int argc, char **argv)
             snprintf(g_micom_send, sizeof(g_micom_send), "%s", argv[++i]);
         else if (!strcmp(argv[i], "--micom-template") && i + 1 < argc)
             snprintf(g_micom_template, sizeof(g_micom_template), "%s", argv[++i]);
-        else if (!strcmp(argv[i], "--audio-cmd") && i + 1 < argc)
+        else if (!strcmp(argv[i], "--audio-cmd") && i + 1 < argc) {
             snprintf(g_audio_cmd, sizeof(g_audio_cmd), "%s", argv[++i]);
-        else if (!strcmp(argv[i], "--audio-file") && i + 1 < argc)
+            g_audio_file[0] = 0;
+            g_audio_cli_set = true;
+        }
+        else if (!strcmp(argv[i], "--audio-file") && i + 1 < argc) {
             snprintf(g_audio_file, sizeof(g_audio_file), "%s", argv[++i]);
+            g_audio_cmd[0] = 0;
+            g_audio_cli_set = true;
+        }
         else if (!strcmp(argv[i], "--audio-rate") && i + 1 < argc)
             g_audio_rate = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--audio-off")) {
             g_audio_cmd[0] = 0;
             g_audio_file[0] = 0;
+            g_audio_cli_set = true;
             g_state.reactive = false;
         }
         else if (!strcmp(argv[i], "--session-bus-file") && i + 1 < argc)

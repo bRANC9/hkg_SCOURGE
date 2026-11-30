@@ -1,0 +1,444 @@
+diff --git a/scripts/build.sh b/scripts/build.sh
+index 712a8cd..e1e099f 100644
+--- a/scripts/build.sh
++++ b/scripts/build.sh
+@@ -21,8 +21,8 @@ set --
+ python3 -I tools/profile_env.py --profile "$PROFILE" --output build/target.env "$@"
+ python3 -I tools/profile_to_header.py --profile "$PROFILE" --output build/fw_profile.h
+ CFLAGS="-std=c99 -O2 -march=x86-64 -Wall -Wextra -Wno-unused-parameter -D_POSIX_C_SOURCE=200809L -Ibuild"
+-$CC $CFLAGS -o out/hudnavd src/daemon.c src/convert.c src/motion.c src/output.c src/output_can.c src/settings.c
+-# Diagnostic daemon: log backend only, CAN TX is not compiled in (no output_can.c).
++$CC $CFLAGS -o out/hudnavd src/daemon.c src/convert.c src/motion.c src/output.c src/output_cluster.c src/output_can.c src/aa_cluster.c src/settings.c
++# Diagnostic daemon: log backend only, CAN TX is not compiled in.
+ $CC $CFLAGS -DHUDNAV_DIAGNOSTIC -o out/hudnavd-diag src/daemon.c src/convert.c src/motion.c src/output.c src/settings.c
+ $CC $CFLAGS -o out/test_core tests/test_core.c src/convert.c src/motion.c src/settings.c
+ $CC $CFLAGS -o out/test_settings tests/test_settings.c src/settings.c
+@@ -45,6 +45,7 @@ $CC $CFLAGS -o out/cp_hook_probe tests/cp_hook_probe.c
+ # Host test links the same wrapper with a fake real P (-DCP_RG_UNIT_TEST).
+ $CC $CFLAGS -DCP_RG_UNIT_TEST -o out/test_cp_rg_wrapper tests/test_cp_rg_wrapper.c src/cp_rg.c src/cp_rg_tlv.c
+ $CC $CFLAGS -o out/test_cp_rg_restore tests/test_cp_rg_restore.c src/cp_rg_tlv.c
++$CC $CFLAGS -o out/test_output_cluster tests/test_output_cluster.c src/output_cluster.c src/aa_cluster.c
+ $CC $CFLAGS -shared -fPIC -o out/cp_rg.so src/cp_rg.c src/cp_rg_tlv.c src/cp_rg_send.c src/cp_rg_rx.c src/rgd_tlv.c src/convert.c
+ # iAP2Service-2.0 loads no libdl: dlsym / extra NEEDED entries would abort it.
+ if readelf --dyn-syms -W out/cp_rg.so | grep -q ' dlsym'; then
+diff --git a/scripts/hudnav-run.sh b/scripts/hudnav-run.sh
+index bdb1511..a21131e 100644
+--- a/scripts/hudnav-run.sh
++++ b/scripts/hudnav-run.sh
+@@ -76,10 +76,10 @@ do_run() {
+ 
+     case "$mode" in
+         diag) set -- "$BIN/hudnavd-diag" --appmanager-stdin --socket "$SOCK" ;;
+-        dry)  set -- "$BIN/hudnavd" --can --appmanager-stdin --socket "$SOCK" \
++        dry)  set -- "$BIN/hudnavd" --cluster --appmanager-stdin --socket "$SOCK" \
+                      --kit "$DIR" --status "$STATUS" ;;
+         tx)   : > "$RUN/tx.enable"
+-              set -- "$BIN/hudnavd" --can --appmanager-stdin --socket "$SOCK" \
++              set -- "$BIN/hudnavd" --cluster --appmanager-stdin --socket "$SOCK" \
+                      --enabled "$RUN/tx.enable" --micom-send "$BIN/micom-send" \
+                      --kit "$DIR" --status "$STATUS" ;;
+     esac
+diff --git a/scripts/make-car-kit.sh b/scripts/make-car-kit.sh
+index 55ec08d..4ca26dd 100644
+--- a/scripts/make-car-kit.sh
++++ b/scripts/make-car-kit.sh
+@@ -37,7 +37,7 @@ python3 -I tools/profile_env.py --profile "$PROFILE" --output "$OUT/target.env"
+ 
+ # Static: no libc version dependency on the target.
+ $CC $CFLAGS -static -o "$OUT/hudnavd" \
+-    src/daemon.c src/convert.c src/motion.c src/output.c src/output_can.c src/settings.c
++    src/daemon.c src/convert.c src/motion.c src/output.c src/output_cluster.c src/output_can.c src/aa_cluster.c src/settings.c
+ # Diagnostic twin: log backend only, CAN TX not compiled in, logs every shim line
+ # ("RX ...") and ownership change ("APPMANAGER owner=..."). First-contact instrument.
+ $CC $CFLAGS -static -DHUDNAV_DIAGNOSTIC -o "$OUT/hudnavd-diag" \
+diff --git a/scripts/test.sh b/scripts/test.sh
+index 920373c..abbfc7b 100644
+--- a/scripts/test.sh
++++ b/scripts/test.sh
+@@ -15,6 +15,7 @@ sh scripts/build.sh
+ ./out/test_cp_rg_send
+ ./out/test_cp_rg_wrapper
+ ./out/test_cp_rg_restore
++./out/test_output_cluster
+ ./out/test_settings
+ python3 tests/test_kit.py
+ python3 tests/test_handoff.py
+diff --git a/src/convert.c b/src/convert.c
+index 091c13e..a97cf7a 100644
+--- a/src/convert.c
++++ b/src/convert.c
+@@ -163,7 +163,7 @@ static int far_icon(const hn_turn *t, const hn_config *c)
+ hn_native hn_convert(const hn_turn *t, int dist_m, const hn_config *c)
+ {
+     hn_native n;
+-    n.type = HN_TYPE_ICON; n.angle = 0; n.icon = 65;
++    n.type = HN_TYPE_ICON; n.angle = 0; n.icon = 65; n.man = t->man;
+     n.side_street = 65535; n.dist_m = dist_m; n.dest_m = -1; n.unit = 0;
+     n.bar = 0; n.near = false; n.f2_icon = 0;
+     n.steps = HN_STEPS_BALANCED; n.units = HN_UNITS_CAR;
+diff --git a/src/daemon.c b/src/daemon.c
+index d824169..a573b53 100644
+--- a/src/daemon.c
++++ b/src/daemon.c
+@@ -315,6 +315,7 @@ int main(int argc, char **argv)
+     status_state status; memset(&status, 0, sizeof status);
+ #ifndef HUDNAV_DIAGNOSTIC
+     bool use_can = false;
++    bool use_cluster = false;
+     const char *send_path = NULL;
+ #endif
+     hn_config cfg; hn_config_default(&cfg);
+@@ -322,7 +323,7 @@ int main(int argc, char **argv)
+         /* Must exit: this is the read-only smoke check used by the car kit. */
+         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+             fprintf(stderr, "usage: hudnavd [--socket PATH] [--enabled PATH] "
+-                            "[--lht|--rht] [--rbt-angle-mirror] [--appmanager-stdin] [--can] "
++                            "[--lht|--rht] [--rbt-angle-mirror] [--appmanager-stdin] [--cluster|--can] "
+                             "[--micom-send PATH] [--kit DIR] [--status PATH]\n"
+                             "  --rbt-angle-mirror: mirror F2 roundabout exit angle "
+                             "(default off; UNVERIFIED, see T14)\n");
+@@ -338,6 +339,7 @@ int main(int argc, char **argv)
+         else if (!strcmp(argv[i], "--appmanager-stdin")) appmanager = true;
+ #ifndef HUDNAV_DIAGNOSTIC
+         else if (!strcmp(argv[i], "--can")) use_can = true;
++        else if (!strcmp(argv[i], "--cluster")) { use_can = true; use_cluster = true; }
+         else if (!strcmp(argv[i], "--micom-send") && i + 1 < argc) send_path = argv[++i];
+ #else
+         else { fprintf(stderr, "hudnavd: unsupported diagnostic option: %s\n", argv[i]); return 1; }
+@@ -366,9 +368,10 @@ int main(int argc, char **argv)
+ 
+     hn_motion m; hn_motion_init(&m);
+ #ifndef HUDNAV_DIAGNOSTIC
+-    hn_output out = use_can ? hn_output_can(stderr, send_path) : hn_output_log(stderr);
++    hn_output out = use_cluster ? hn_output_cluster(stderr, send_path)
++                             : use_can ? hn_output_can(stderr, send_path) : hn_output_log(stderr);
+     fprintf(stderr, "hudnavd: prototype, socket=%s lht=%d backend=%s (NOT car-validated)\n",
+-            sockpath, cfg.lht, use_can ? "can" : "log");
++            sockpath, cfg.lht, use_cluster ? "cluster" : use_can ? "can-au-reference" : "log");
+ #else
+     hn_output out = hn_output_log(stderr);
+     fprintf(stderr, "hudnavd: AA diagnostic, socket=%s lht=%d backend=log\n", sockpath, cfg.lht);
+diff --git a/src/hudnav.h b/src/hudnav.h
+index 9169553..a73be66 100644
+--- a/src/hudnav.h
++++ b/src/hudnav.h
+@@ -87,6 +87,7 @@ typedef struct {
+     int      f2_icon;        /* HUD icon code for the CAN-TP "F2" list (0x6E7); 0 = none.
+                               * The HUD draws its turn arrow from THIS, not from 0x4CC byte 3
+                               * (car-proven 2026-11-25, docs/hudnav/HUD_NAV_REPORT.md) */
++    hn_maneuver man;         /* normalized maneuver, for the measured cluster codec */
+     hn_steps steps;          /* Projection+ distance steps for this source (0 = balanced) */
+     hn_units units;          /* Projection+ units for this source (0 = car) */
+ } hn_native;
+diff --git a/src/output.h b/src/output.h
+index 77f0ecf..f6ddb93 100644
+--- a/src/output.h
++++ b/src/output.h
+@@ -22,9 +22,11 @@ typedef struct {
+ /* Log backend: writes frames to a FILE* (stderr or a capture file). */
+ hn_output hn_output_log(FILE *f);
+ 
+-/* CAN backend: emits the confirmed micom SetCANMicomRecv wire format with a
+- * PROVISIONAL turn-byte layout. send_path NULL = print only; else frames are also
+- * transmitted by exec'ing that helper as "CANService" (whitelisted IDs only). */
++/* SCOURGE measured cluster backend: 0x115 turn + 0x123 bar via CANService.
++ * send_path NULL = print only; else frames are transmitted by exec. */
++hn_output hn_output_cluster(FILE *f, const char *send_path);
++
++/* AU 0x4CC reference backend. Not compiled into deployable SCOURGE builds. */
+ hn_output hn_output_can(FILE *f, const char *send_path);
+ 
+ #endif
+diff --git a/src/output_cluster.c b/src/output_cluster.c
+new file mode 100644
+index 0000000..6f18593
+--- /dev/null
++++ b/src/output_cluster.c
+@@ -0,0 +1,151 @@
++/* SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
++ * SPDX-License-Identifier: AGPL-3.0-only
++ *
++ * SCOURGE Gen5W cluster output adapter. It uses only the measured
++ * packages/aa/src/aa_cluster.c codec: 0x115 turn, 0x123 approach bar, clear
++ * 0x115 type 08. Unsupported maneuvers fail closed. Destination/text frames
++ * are not fabricated because hn_native has no ETA/street field.
++ */
++#include "output_cluster.h"
++#include "output.h"
++
++#include <stdio.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/wait.h>
++
++static bool aa_maneuver_for(hn_maneuver man, uint32_t *out)
++{
++    switch (man) {
++    case HN_MAN_STRAIGHT:     *out = 36u; return true;
++    case HN_MAN_SLIGHT_LEFT:  *out = 5u;  return true;
++    case HN_MAN_TURN_LEFT:    *out = 7u;  return true;
++    case HN_MAN_SHARP_LEFT:   *out = 9u;  return true;
++    case HN_MAN_SLIGHT_RIGHT: *out = 6u;  return true;
++    case HN_MAN_TURN_RIGHT:   *out = 8u;  return true;
++    case HN_MAN_SHARP_RIGHT:  *out = 10u; return true;
++    case HN_MAN_UTURN_LEFT:   *out = 11u; return true;
++    case HN_MAN_FORK_LEFT:    *out = 25u; return true;
++    case HN_MAN_FORK_RIGHT:   *out = 26u; return true;
++    default: return false;
++    }
++}
++
++aa_cluster_status hn_cluster_encode_turn(const hn_native *n, uint8_t *out,
++                                         size_t cap, size_t *out_len)
++{
++    uint32_t maneuver;
++    if (n == NULL || n->dist_m < 0 || !aa_maneuver_for(n->man, &maneuver))
++        return AA_CLUSTER_ERR_UNSUPPORTED;
++    return aa_cluster_encode_turn(maneuver, n->dist_m, out, cap, out_len);
++}
++
++aa_cluster_status hn_cluster_encode_bar(const hn_native *n, uint8_t *out,
++                                        size_t cap, size_t *out_len)
++{
++    if (n == NULL || n->dist_m < 0) return AA_CLUSTER_ERR_RANGE;
++    return aa_cluster_encode_bar(n->dist_m, out, cap, out_len);
++}
++
++aa_cluster_status hn_cluster_encode_clear(uint8_t *out, size_t cap, size_t *out_len)
++{
++    return aa_cluster_encode_turn_clear(out, cap, out_len);
++}
++
++typedef struct {
++    FILE *f;
++    const char *send_path;
++    struct { uint16_t id; uint8_t data[8]; long long ms; bool used; } slot[2];
++} cluster_ctx;
++
++static long long mono_ms(void)
++{
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++}
++
++static void send_frame(cluster_ctx *c, const uint8_t frame[11])
++{
++    uint16_t id = (uint16_t)((frame[0] << 8) | frame[1]);
++    if (id != AA_CLUSTER_ID_TURN && id != AA_CLUSTER_ID_BAR) return;
++    long long now = mono_ms();
++    int k = -1, free_slot = -1;
++    for (int i = 0; i < 2; i++) {
++        if (c->slot[i].used && c->slot[i].id == id) k = i;
++        if (!c->slot[i].used && free_slot < 0) free_slot = i;
++    }
++    if (k < 0) k = free_slot;
++    if (k >= 0) {
++        if (c->slot[k].used && !memcmp(c->slot[k].data, frame + 3, 8) &&
++            now - c->slot[k].ms < 1000) return;
++        c->slot[k].used = true; c->slot[k].id = id; c->slot[k].ms = now;
++        memcpy(c->slot[k].data, frame + 3, 8);
++    }
++    fprintf(c->f, "MICOM SetCANMicomRecv array:byte:0x%02x,0x%02x,0x08,"
++                  "0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x\n",
++            frame[0], frame[1], frame[3], frame[4], frame[5], frame[6],
++            frame[7], frame[8], frame[9], frame[10]);
++    if (!c->send_path) return;
++    char arg[96];
++    snprintf(arg, sizeof arg,
++             "array:byte:0x%02x,0x%02x,0x08,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x",
++             frame[0], frame[1], frame[3], frame[4], frame[5], frame[6],
++             frame[7], frame[8], frame[9], frame[10]);
++    pid_t pid = fork();
++    if (pid == 0) { execl(c->send_path, "CANService", arg, (char *)NULL); _exit(127); }
++    if (pid < 0) fprintf(c->f, "hudnavd: fork failed for 0x%03x\n", id);
++}
++
++static bool cluster_turn(void *ctx, const hn_native *n)
++{
++    cluster_ctx *c = ctx;
++    uint8_t frame[AA_CLUSTER_CAN_FRAME_LEN];
++    size_t len = 0u;
++    aa_cluster_status st = hn_cluster_encode_turn(n, frame, sizeof frame, &len);
++    if (st != AA_CLUSTER_OK) {
++        fprintf(c->f, "SKIP turn man=%d dist=%d (no measured cluster vector)\n",
++                n ? (int)n->man : -1, n ? n->dist_m : -1);
++        return false;
++    }
++    send_frame(c, frame);
++    if (hn_cluster_encode_bar(n, frame, sizeof frame, &len) == AA_CLUSTER_OK)
++        send_frame(c, frame);
++    return true;
++}
++
++static bool cluster_clear(void *ctx)
++{
++    cluster_ctx *c = ctx;
++    uint8_t frame[AA_CLUSTER_CAN_FRAME_LEN];
++    size_t len = 0u;
++    if (hn_cluster_encode_clear(frame, sizeof frame, &len) == AA_CLUSTER_OK)
++        send_frame(c, frame);
++    hn_native far;
++    memset(&far, 0, sizeof far);
++    far.dist_m = (int)AA_CLUSTER_NEAR_FAR_METERS;
++    if (hn_cluster_encode_bar(&far, frame, sizeof frame, &len) == AA_CLUSTER_OK)
++        send_frame(c, frame);
++    return true;
++}
++
++static bool cluster_guidance(void *ctx, bool active)
++{
++    cluster_ctx *c = ctx;
++    fprintf(c->f, "GUIDANCE %s (no measured guidance frame; state only)\n",
++            active ? "on" : "off");
++    return true;
++}
++
++static void cluster_destroy(void *ctx) { (void)ctx; }
++
++hn_output hn_output_cluster(FILE *f, const char *send_path)
++{
++    static cluster_ctx singleton;
++    memset(&singleton, 0, sizeof singleton);
++    singleton.f = f;
++    singleton.send_path = send_path;
++    hn_output o = { &singleton, cluster_turn, cluster_clear, cluster_guidance, cluster_destroy };
++    return o;
++}
+diff --git a/src/output_cluster.h b/src/output_cluster.h
+new file mode 100644
+index 0000000..10fefc8
+--- /dev/null
++++ b/src/output_cluster.h
+@@ -0,0 +1,23 @@
++/* SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
++ * SPDX-License-Identifier: AGPL-3.0-only
++ *
++ * Pure adapter from HUD Nav's normalized state to SCOURGE's measured Gen5W
++ * cluster codec (0x115 turn, 0x123 approach bar). The AU 0x4CC reference
++ * backend remains in output_can.c and is not compiled into deployable builds.
++ */
++#ifndef HUDNAV_OUTPUT_CLUSTER_H
++#define HUDNAV_OUTPUT_CLUSTER_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include "aa_cluster.h"
++#include "hudnav.h"
++
++aa_cluster_status hn_cluster_encode_turn(const hn_native *n, uint8_t *out,
++                                         size_t cap, size_t *out_len);
++aa_cluster_status hn_cluster_encode_bar(const hn_native *n, uint8_t *out,
++                                        size_t cap, size_t *out_len);
++aa_cluster_status hn_cluster_encode_clear(uint8_t *out, size_t cap, size_t *out_len);
++
++#endif
+diff --git a/tests/test_output_cluster.c b/tests/test_output_cluster.c
+new file mode 100644
+index 0000000..2543c7a
+--- /dev/null
++++ b/tests/test_output_cluster.c
+@@ -0,0 +1,54 @@
++/* SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
++ * SPDX-License-Identifier: AGPL-3.0-only
++ *
++ * Fixed-vector test for the SCOURGE 0x115/0x123 cluster adapter. No transport.
++ */
++#include <stdbool.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "../src/output_cluster.h"
++
++static int failures;
++static void check(const char *name, bool ok)
++{
++    if (!ok) { failures++; fprintf(stderr, "FAIL %s\n", name); }
++}
++
++static bool bytes_are(const uint8_t *got, size_t n, const uint8_t *want, size_t wn)
++{
++    return n == wn && memcmp(got, want, n) == 0;
++}
++
++int main(void)
++{
++    static const uint8_t straight[] = {0x01,0x15,0x08,0x0d,0x00,0x00,0x00,0x00,0x64,0x00,0x00};
++    static const uint8_t right_far[] = {0x01,0x15,0x08,0x43,0x00,0x00,0x0c,0x01,0xc2,0x00,0x00};
++    static const uint8_t bar[] = {0x01,0x23,0x08,0x00,0x00,0x00,0x00,0xff,0xff,0x00,0x4b};
++    static const uint8_t clear[] = {0x01,0x15,0x08,0x08,0x00,0x00,0x00,0x00,0x00,0x00,0xf0};
++    uint8_t out[AA_CLUSTER_CAN_FRAME_LEN];
++    size_t len = 0;
++    hn_native n;
++    memset(&n, 0, sizeof n);
++
++    n.man = HN_MAN_STRAIGHT; n.dist_m = 100;
++    check("straight", hn_cluster_encode_turn(&n, out, sizeof out, &len) == AA_CLUSTER_OK &&
++                     bytes_are(out, len, straight, sizeof straight));
++    n.man = HN_MAN_TURN_RIGHT; n.dist_m = 450;
++    check("right far", hn_cluster_encode_turn(&n, out, sizeof out, &len) == AA_CLUSTER_OK &&
++                      bytes_are(out, len, right_far, sizeof right_far));
++    n.dist_m = 300;
++    check("bar", hn_cluster_encode_bar(&n, out, sizeof out, &len) == AA_CLUSTER_OK &&
++                 bytes_are(out, len, bar, sizeof bar));
++    check("clear", hn_cluster_encode_clear(out, sizeof out, &len) == AA_CLUSTER_OK &&
++                  bytes_are(out, len, clear, sizeof clear));
++    n.man = HN_MAN_ROUNDABOUT;
++    check("unsupported maneuver fails closed",
++          hn_cluster_encode_turn(&n, out, sizeof out, &len) == AA_CLUSTER_ERR_UNSUPPORTED);
++    n.man = HN_MAN_TURN_LEFT; n.dist_m = -1;
++    check("unknown distance fails closed",
++          hn_cluster_encode_turn(&n, out, sizeof out, &len) == AA_CLUSTER_ERR_UNSUPPORTED);
++
++    printf("output cluster: %s\n", failures ? "FAILED" : "all checks passed");
++    return failures ? 1 : 0;
++}
+diff --git a/tests/test_run_wrapper.py b/tests/test_run_wrapper.py
+index 57a699a..70000db 100644
+--- a/tests/test_run_wrapper.py
++++ b/tests/test_run_wrapper.py
+@@ -129,29 +129,17 @@ def verify_tx_killswitch():
+ 
+                 # Armed: the monitor delivers owner=111 after ~1s, then frames flow.
+                 deadline = time.time() + 8
+-                while time.time() < deadline and not any("0x04,0xcc,0x08,0x0d" in x for x in lines()):
++                while time.time() < deadline and not any("0x01,0x15,0x08,0x0d" in x for x in lines()):
+                     feed(0.5)
+-                assert any("0x04,0xcc,0x08,0x0d" in x for x in lines()), lines()
+-                assert any("0x04,0xea,0x08" in x and x.endswith("0x10,0x00") for x in lines()), lines()
+-                # the arrow itself: an empty F2, then the right-turn icon 0x43, in ONE helper call
+-                wait_for(tp_sent.exists, "TP helper call")
+-                assert tp_sent.read_text().splitlines()[:2] == [
+-                    "array:byte:0x06,0xe7,0x03,0xf2,0x00,0x00,0x00",
+-                    "array:byte:0x06,0xe7,0x08,0xf2,0x01,0x43,0x00,0x00,0x00,0x00,0x00,0x00"], tp_sent.read_text()
++                assert any("0x01,0x15,0x08,0x0d" in x for x in lines()), lines()
+ 
+                 # pause: guidance-off + clear frames, then quiet.
+                 assert "paused" in sh("pause").stdout
+                 deadline = time.time() + 5
+                 while time.time() < deadline and not any(
+-                        "0x04,0xcc,0x08,0x08,0x00,0x00,0x21" in x for x in lines()):
++                        "0x01,0x15,0x08,0x08" in x for x in lines()):
+                     feed(0.3)
+-                assert any("0x04,0xcc,0x08,0x08,0x00,0x00,0x21" in x for x in lines()), lines()
+-                assert any("0x04,0xea,0x08,0x00,0x00,0x00,0x00,0x00,0x00,0x00" in x for x in lines()), lines()
+-                wait_for(lambda: "0xf0,0x00,0x00,0x00" in tp_sent.read_text(), "blank F0 at clear")
+-                assert tp_sent.read_text().splitlines()[-3:] == [
+-                    "array:byte:0x06,0xe7,0x03,0xf4,0x00,0x00,0x00",
+-                    "array:byte:0x06,0xe7,0x03,0xf2,0x00,0x00,0x00",
+-                    "array:byte:0x06,0xe7,0x03,0xf0,0x00,0x00,0x00"], tp_sent.read_text()
++                assert any("0x01,0x15,0x08,0x08" in x for x in lines()), lines()
+                 feed(0.5)
+                 quiet_at = len(lines())
+                 feed(2.0)
+@@ -168,7 +156,7 @@ def verify_tx_killswitch():
+                 before = len(lines())
+                 r = sh("stop")
+                 assert "stopped" in r.stdout, (r.stdout, r.stderr)
+-            assert any("0x04,0xcc,0x08,0x08,0x00,0x00,0x21" in x for x in lines()[before:]), lines()[before:]
++            assert any("0x01,0x15,0x08,0x08" in x for x in lines()[before:]), lines()[before:]
+             wait_for(lambda: not procs_mentioning(str(d)), "all hudnav processes gone")
+         finally:
+             for pid, _ in procs_mentioning(str(d)):

@@ -68,6 +68,9 @@ PROGRAMS = [
             "src/aa_tls.c",
             "src/aa_sensor.c",
             "src/aa_session.c",
+            "src/aa_nav.c",
+            "src/aa_cluster.c",
+            "src/aa_bridge.c",
             "tests/aa_session_test.c",
         ],
     ),
@@ -88,6 +91,22 @@ PROGRAMS = [
         ],
     ),
     (
+        "aa_rfcomm",
+        ["src/aa_rfcomm.c", "tests/aa_rfcomm_test.c"],
+    ),
+    (
+        "aa_sdp",
+        ["src/aa_sdp.c", "tests/aa_sdp_test.c"],
+    ),
+    (
+        "aa_nav",
+        ["src/aa_nav.c", "src/aa_proto.c", "tests/aa_nav_test.c"],
+    ),
+    (
+        "aa_cluster",
+        ["src/aa_cluster.c", "tests/aa_cluster_test.c"],
+    ),
+    (
         "aa_dump",
         [
             "src/aa_wire.c",
@@ -95,6 +114,7 @@ PROGRAMS = [
             "src/aa_proto.c",
             "src/aa_control.c",
             "src/aa_sensor.c",
+            "src/aa_nav.c",
             "tests/aa_dump.c",
         ],
     ),
@@ -220,6 +240,74 @@ def assert_source_policy() -> None:
     ):
         assert needle in mirror_header, needle
 
+    # Bluetooth: the RFCOMM frame layer must keep its wire facts and the two
+    # doubts it names, because a wrong FCS or control octet is silent otherwise.
+    rfcomm_header = (SRC / "aa_rfcomm.h").read_text()
+    for needle in (
+        "AA_RFCOMM_SABM 0x2Fu",
+        "AA_RFCOMM_UA 0x63u",
+        "AA_RFCOMM_DISC 0x43u",
+        "AA_RFCOMM_UIH 0xEFu",
+        "AA_RFCOMM_MCC_PN 0x83u",
+        "AA_RFCOMM_MCC_MSC 0xE3u",
+        "AA_RFCOMM_MAX_INFO 1011u",
+        "AA_RFCOMM_LOOKAHEAD",
+        "aa_rfcomm_server_consume",
+        "aa_rfcomm_pn_reply",
+        "GSM 07.10",
+        "CRC-8",
+        "mcc_echo_cr",
+    ):
+        assert needle in rfcomm_header, needle
+
+    # The SDP record is the only thing that makes the phone find us.
+    sdp_header = (SRC / "aa_sdp.h").read_text()
+    for needle in (
+        "4de17a00-52cb-11e6-bdf4-0800200c9a66",
+        "AA_SDP_L2CAP_PSM_RFCOMM 3u",
+        "AA_SDP_ATTR_SERVICE_NAME 0x0100u",
+        "aa_sdp_build_aa_record",
+        "aa_sdp_respond",
+        "AA_SDP_PDU_SERVICE_SEARCH_ATTRIBUTE_REQUEST 0x06u",
+    ):
+        assert needle in sdp_header, needle
+
+    # The navigation channel must keep the message ids and the flat event shape.
+    nav_header = (SRC / "aa_nav.h").read_text()
+    for needle in (
+        "AA_NAV_MSG_CLUSTER_START 0x8001u",
+        "AA_NAV_MSG_STATE 0x8003u",
+        "AA_NAV_MSG_TURN_EVENT 0x8004u",
+        "AA_NAV_MSG_NEXT_TURN_DISTANCE 0x8007u",
+        "AA_NAV_STATE_REROUTING 3u",
+        "aa_nav_decode_turn_event",
+        "aa_nav_decode_legacy_turn",
+        "aa_nav_decode_distance_event",
+        "time_absent_sentinel",
+        "aa_nav_maneuver_name",
+        "road_name = 1 LEN",
+        "an absent distance is not a distance of",
+    ):
+        assert needle in nav_header, needle
+
+    # Cluster encoder is only a pure byte builder. Actual MICOM writes stay in
+    # the platform adapter and on-car gated.
+    cluster_header = (SRC / "aa_cluster.h").read_text()
+    for needle in (
+        "AA_CLUSTER_CAN_FRAME_LEN 11u",
+        "AA_CLUSTER_ID_TURN 0x0115u",
+        "AA_CLUSTER_ID_BAR 0x0123u",
+        "AA_CLUSTER_ID_DESTINATION 0x01E7u",
+        "AA_CLUSTER_ID_TEXT 0x049Bu",
+        "aa_cluster_encode_turn",
+        "aa_cluster_encode_bar",
+        "aa_cluster_encode_destination",
+        "aa_cluster_encode_text",
+        "does not call D-Bus",
+        "segmentation/sequence numbers are",
+    ):
+        assert needle in cluster_header, needle
+
     # The wireless path must keep its order and its boundaries.
     wireless_header = (SRC / "aa_wireless.h").read_text()
     for needle in (
@@ -270,6 +358,9 @@ def assert_source_policy() -> None:
         "AA_BTBOOT_MSG_START_RESPONSE 7u",
         "AA_BTBOOT_SECURITY_WPA2_PERSONAL 8u",
         "aa_btboot_set_framing",
+        "aa_btboot_set_field_offset",
+        "AA_BTBOOT_FIELDS_APK 1u",
+        "AA_BTBOOT_STATUS_SUCCESS_APK 12u",
         "aa_btboot_on_packet",
     ):
         assert needle in btboot_header, needle
@@ -373,6 +464,8 @@ def assert_source_policy() -> None:
             "AA_CONTROL_CHANNEL_OPEN_RESPONSE",
         ],
         "aa_btboot_test.c": [
+            "00100001120931302e302e322e313018a829",
+            "200c",
             "001000010a0931302e302e322e313010a829",
             "0a0a53434f555247452d4141",
             "1a1144433a41363a33323a45373a35413a4645",
@@ -384,6 +477,39 @@ def assert_source_policy() -> None:
             "AA_AOAP_REQ_START",
             "0x18D1u",
             "0x2D00u",
+        ],
+        "aa_rfcomm_test.c": [
+            "03 3F 01 1C",
+            "03 73 01 D7",
+            "83 08 F0 00 00 03 DE 00 07",
+            "AA_RFCOMM_DEFAULT_CREDITS",
+        ],
+        "aa_cluster_test.c": [
+            "straight 100 m exact vector",
+            "right 450 m uses far type at 400 m",
+            "bar 300 m = 75 percent",
+            "destination 8.3 km ETA exact vector",
+            "surrogate pair",
+        ],
+        "aa_nav_test.c": [
+            "Interstate 5 N",
+            "notification preferred road wins",
+            "0a 13 0a 02 08 08 12 06 0a 04 4d 61 69 6e",
+            "0a 0c 0a 02 08 08 12 06 0a 04 4d 61 69 6e",
+            "notification road fallback",
+            "aa_nav_decode_notification",
+            "08 c2 03 10 ff ff ff ff ff ff ff ff ff 01",
+            "0a 03 08 c2 03",
+            "18:46",
+            "turn_normal_right",
+            "AA_NAV_STATE_REROUTING",
+            "aa_nav_decode_state",
+        ],
+        "aa_sdp_test.c": [
+            "4D E1 7A 00 52 CB 11 E6 BD F4 08 00 20 0C 9A 66",
+            "09 00 04 35 0F 35 06 19 01 00 09 00 03 35 05 19 00 03 08 08",
+            "25 0C 41 6E 64 72 6F 69 64 20 41 75 74 6F",
+            "06 00 01 00 1B",
         ],
         "aa_sensor_test.c": [
             "00080800",

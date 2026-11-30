@@ -57,6 +57,13 @@
 #define STATUS_PATH    APP_DIR "/status.json"
 #define LOG_PATH       APP_DIR "/daemon.log"
 #define WIFI_TXT_COPY  APP_DIR "/wifi.txt"
+/* The Android Auto bootstrap (tools/aa/aa_bootstrap.c) runs inside vbtd and
+ * needs the AP endpoint.  It is written only while the AA AP is up and removed
+ * otherwise, so the key does not sit on disk for a CarPlay or plain AP. */
+#define AA_ENDPOINT    APP_DIR "/aa_endpoint.conf"
+/* The wireless AA bootstrap announces this port to the phone; the AA core uses
+ * the same default (packages/aa/src/aa_ap.h). */
+#define AA_AP_PORT_DEFAULT 5288u
 #define SSH_DIR        APP_DIR "/ssh"
 /* The AA probe writes the vendor BT symbol measurement next to the WiFi state. */
 #define AA_BT_API      APP_DIR "/../aa/bt_api.json"
@@ -142,14 +149,64 @@ typedef struct {
      * default is our own static wpa_supplicant AP with our own DHCP server
      * (packages/common/ap_dhcpd.inc). */
     int ap_method;   /* AP_METHOD_STATIC | AP_METHOD_TETHER */
-    int ap_purpose;  /* AP_PURPOSE_SSH | AP_PURPOSE_AA */
+    int ap_purpose;  /* ap_purpose_t: UNSET | SSH | CARPLAY | AA; see ap_role() */
 } config_t;
 
 typedef enum { AP_METHOD_STATIC = 0, AP_METHOD_TETHER = 1 } ap_method_t;
-typedef enum { AP_PURPOSE_SSH = 0, AP_PURPOSE_AA = 1 } ap_purpose_t;
+/* What the access point is FOR.  These are three different products on one
+ * radio role, and conflating them caused real faults: the AA build was torn
+ * down by CarPlay service checks (2026-11-30), and the UI could not say which
+ * identity an AP had.  AP_PURPOSE_CARPLAY = 1 because legacy configs wrote
+ * "ssh" for the CarPlay behaviour; config_load migrates it. */
+typedef enum {
+    /* No explicit choice yet.  Resolves to CarPlay, which is what every build
+     * before the role split did; a plain AP is only entered on purpose. */
+    AP_PURPOSE_UNSET = 0,
+    AP_PURPOSE_SSH = 1,     /* plain AP: no CarPlay/AA identity, 2.4 GHz allowed */
+    AP_PURPOSE_CARPLAY = 2, /* CarPlay: app_info=1, IE + iAP2 + mDNS + VBT */
+    AP_PURPOSE_AA = 3       /* Android Auto: app_info=0, no CarPlay services, 5 GHz only */
+} ap_purpose_t;
+
 
 static config_t g_cfg;
+
+/* The single source of truth for the AP role.  Legacy configs carry only the
+ * aa_ap flag, so normalisation lives here instead of at ~12 call sites. */
+static ap_purpose_t ap_role(void)
+{
+    if (g_cfg.ap_purpose == AP_PURPOSE_AA) return AP_PURPOSE_AA;
+    if (g_cfg.ap_purpose == AP_PURPOSE_SSH) return AP_PURPOSE_SSH;
+    if (g_cfg.ap_purpose == AP_PURPOSE_CARPLAY) return AP_PURPOSE_CARPLAY;
+    return g_cfg.aa_ap ? AP_PURPOSE_AA : AP_PURPOSE_CARPLAY;
+}
+
+static const char *ap_role_name(ap_purpose_t role)
+{
+    switch (role) {
+    case AP_PURPOSE_AA: return "aa";
+    case AP_PURPOSE_SSH: return "plain";
+    default: return "carplay";
+    }
+}
+
+/* One sentence the UI can show verbatim, so "what does this AP actually do" has
+ * exactly one author: the daemon. */
+static const char *ap_role_note(ap_purpose_t role)
+{
+    switch (role) {
+    case AP_PURPOSE_AA:
+        return "Android Auto AP: app_info=0, no CarPlay IE/iAP2/mDNS, 5 GHz only, no band fallback";
+    case AP_PURPOSE_CARPLAY:
+        return "CarPlay AP: app_info=1, CarPlay IE + iAP2 + mDNS + VBT, may fall back to 2.4 GHz ch6";
+    case AP_PURPOSE_SSH:
+        return "Plain AP: app_info=0, no CarPlay or AA services, 2.4 GHz allowed";
+    default:
+        return "";
+    }
+}
+
 static volatile sig_atomic_t g_stop;
+static bool g_daemon_restart_requested; /* exit cleanly; systemd Restart=always brings us back */
 static bool g_log_stderr = true;   /* one-shot CLI mode; daemon redirects stderr into the same log file */
 static bool g_pure_query;
 static int g_apply_gen;            /* increments per apply; stale children cannot publish */
@@ -208,11 +265,15 @@ static int g_ap_unready_gen = -1;
  * permission denied).  See tether_rejected_active(). */
 static bool g_tether_rejected;
 static int64_t g_tether_rejected_ms;
+static bool credential_line(const char *s);
 static void ensure_wpa_conf(void);
 
 /* The static AP owns WPA_CONF while it runs: ensure_wpa_conf() must not
  * overwrite the mode=2 config with the client network list. */
 static bool g_ap_conf_active;
+/* Client mode uses nl80211's normal scan path (ap_scan=1).  The old automatic
+ * ap_scan=2 fallback is explicitly unsupported by this nl80211 build; it caused
+ * repeated association failures after an AP attempt (2026-11-29 car trace). */
 #define TETHER_REJECT_COOLDOWN_MS 600000
 
 typedef enum { AP_UNKNOWN, AP_ABSENT, AP_INTERFACE_UP, AP_READY } ap_state_t;
@@ -239,6 +300,10 @@ static observation_t g_observed;
 static int64_t g_observed_ms;
 
 static bool dhcp_acquire(void);
+static bool iw_link_any_configured(void);
+static bool fw_open_dhcp(void);
+static bool iface_type(char *out, size_t n);
+static bool iface_type_is_ap(char *out, size_t n);
 /* Set when the D-Bus attempt failed: the vendor supplicant manager owns
  * fi.w1.wpa_supplicant1, so -u makes wpa_supplicant die at startup with
  * "dbus: Could not request service name: already registered / Failed to
@@ -440,7 +505,8 @@ static int run_command(char *out, size_t outsz, const char *cmd, int timeout_ms)
     size_t used = 0;
     bool eof = false, reaped = false;
     int st = 0;
-    int64_t until = now_ms() + timeout_ms;
+    int64_t started = now_ms();
+    int64_t until = started + timeout_ms;
     while (!eof || !reaped) {
         char buf[1024];
         ssize_t nr;
@@ -455,9 +521,13 @@ static int run_command(char *out, size_t outsz, const char *cmd, int timeout_ms)
         if (!reaped && waitpid(pid, &st, WNOHANG) == pid) reaped = true;
         if (eof && reaped) break;
         if (g_stop || now_ms() >= until) {
+            bool cancelled = g_stop;
+            int64_t elapsed_ms = now_ms() - started;
             close(fds[0]);
             if (g_in_child && getpgrp() == getpid()) {
-                log_msg("worker command deadline/cancellation reached");
+                log_msg("worker command %s after %lld ms (budget %d ms)",
+                        cancelled ? "cancelled" : "timed out",
+                        (long long)elapsed_ms, timeout_ms);
                 kill(-getpgrp(), SIGKILL);
                 _exit(124);
             }
@@ -483,6 +553,21 @@ static int sh(const char *fmt, ...)
     return run_command(NULL, 0, cmd, g_probe_child ? 1500 : 8000);
 }
 
+/* Some steps are legitimately slow: a DHCP exchange needs 30-40 s on a quiet radio,
+ * and run_command's deadline kills the whole worker group, so the 8 s default ended
+ * a client apply with "worker command deadline/cancellation reached" right after
+ * "dhcp: clients rc=0" (2026-11-26 11:35-11:38, three applies in a row).  Anything
+ * slower than the default gets an explicit budget instead of a dead worker. */
+static int sh_to(int timeout_ms, const char *fmt, ...)
+{
+    char cmd[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(cmd, sizeof(cmd), fmt, ap);
+    va_end(ap);
+    return run_command(NULL, 0, cmd, g_probe_child ? 1500 : timeout_ms);
+}
+
 static int sh_out(char *out, size_t outsz, const char *fmt, ...)
 {
     char cmd[2048];
@@ -491,6 +576,18 @@ static int sh_out(char *out, size_t outsz, const char *fmt, ...)
     vsnprintf(cmd, sizeof(cmd), fmt, ap);
     va_end(ap);
     return run_command(out, outsz, cmd, g_probe_child ? 1500 : 8000);
+}
+
+/* Output-capturing counterpart to sh_to(): a command with bounded internal
+ * waits may need more than the ordinary 8-second shell-command budget. */
+static int sh_out_to(int timeout_ms, char *out, size_t outsz, const char *fmt, ...)
+{
+    char cmd[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(cmd, sizeof(cmd), fmt, ap);
+    va_end(ap);
+    return run_command(out, outsz, cmd, g_probe_child ? 1500 : timeout_ms);
 }
 
 /* Single-quote a value for /bin/sh. */
@@ -1034,7 +1131,7 @@ static void config_defaults(void)
     g_cfg.cp_hidden = false;
     g_cfg.cp_max_sta = 2;
     g_cfg.ap_method = AP_METHOD_STATIC;
-    g_cfg.ap_purpose = AP_PURPOSE_SSH;
+    g_cfg.ap_purpose = AP_PURPOSE_UNSET;   /* resolves to CarPlay until chosen */
     str_copy(g_cfg.cp_manufacturer, sizeof(g_cfg.cp_manufacturer), "Hyundai");
     str_copy(g_cfg.cp_model, sizeof(g_cfg.cp_model), "Ioniq 5");
     str_copy(g_cfg.cp_name, sizeof(g_cfg.cp_name), "Ioniq 5");
@@ -1117,7 +1214,21 @@ static void config_load(void)
         } else if (!strcmp(k, "ap_method")) {
             g_cfg.ap_method = !strcmp(v, "tether") ? AP_METHOD_TETHER : AP_METHOD_STATIC;
         } else if (!strcmp(k, "ap_purpose")) {
-            g_cfg.ap_purpose = !strcmp(v, "aa") ? AP_PURPOSE_AA : AP_PURPOSE_SSH;
+            if (!strcmp(v, "aa"))
+                g_cfg.ap_purpose = AP_PURPOSE_AA;
+            else if (!strcmp(v, "carplay"))
+                g_cfg.ap_purpose = AP_PURPOSE_CARPLAY;
+            else if (!strcmp(v, "plain"))
+                g_cfg.ap_purpose = AP_PURPOSE_SSH;
+            else if (!strcmp(v, "ssh")) {
+                /* Builds before the explicit role split wrote "ssh" for the
+                 * CarPlay behaviour (app_info=1, IE + iAP2 + mDNS).  Keep that
+                 * behaviour instead of silently dropping CarPlay from a car. */
+                g_cfg.ap_purpose = AP_PURPOSE_CARPLAY;
+                log_msg("config migration: ap_purpose=ssh meant CarPlay before the role split; using carplay");
+            } else {
+                g_cfg.ap_purpose = AP_PURPOSE_UNSET;
+            }
         } else if (!strcmp(k, "ssh")) {
             g_cfg.ssh_enabled = atoi(v) != 0;
         } else if (!strcmp(k, "ssh_port")) {
@@ -1206,10 +1317,10 @@ static bool config_save(void)
              g_cfg.cp_manufacturer, g_cfg.cp_model, g_cfg.cp_name,
              g_cfg.cp_id, g_cfg.cp_btaddr,
              g_cfg.ssh_enabled ? 1 : 0, g_cfg.ssh_port,
-             g_cfg.aa_ap ? 1 : 0,
+             ap_role() == AP_PURPOSE_AA ? 1 : 0,
              g_cfg.imported ? 1 : 0, g_cfg.imported_from,
              g_cfg.ap_method == AP_METHOD_TETHER ? "tether" : "static",
-             g_cfg.ap_purpose == AP_PURPOSE_AA ? "aa" : "ssh");
+             ap_role_name(ap_role()));
 
     mkdir(APP_DIR, 0755);
     return write_file_atomic(CONFIG_PATH, buf, 0600) == 0;
@@ -1409,6 +1520,17 @@ static bool parse_wifi_txt(const char *path)
                 static_gw_v[0] ? " gw " : "", static_gw_v[0] ? static_gw_v : "");
     }
     if (static_gw_v[0]) write_file_atomic(APP_DIR "/static_gw", static_gw_v, 0600);
+    else unlink(APP_DIR "/static_gw");
+    /* A stale fixed address is worse than none: it wins over DHCP (see dhcp_acquire),
+     * so a unit carrying a fixed address from an older wifi.txt stays invisible on
+     * the hotspot it now joins - dropbear is up, nothing can reach it
+     * (2026-11-26).  Importing a list without static_ip now clears it. */
+    if (!static_ip_v[0]) {
+        if (file_exists(APP_DIR "/static_ip")) {
+            unlink(APP_DIR "/static_ip");
+            log_msg("import: static address cleared (the file carries no static_ip)");
+        }
+    }
     if (dhcp_probe_v == 1) write_file_atomic(APP_DIR "/dhcp_probe", "1\n", 0600);
     else if (dhcp_probe_v == 0) unlink(APP_DIR "/dhcp_probe");
 
@@ -1578,6 +1700,10 @@ static bool proc_alive(int pid)
     char *end = strrchr(state, ')');
     return end && end[1] == ' ' && end[2] != 'Z' && end[2] != 'X';
 }
+static bool supplicant_start_ready(int pid, bool child_alive, bool control_pong)
+{
+    return pid > 1 && child_alive && control_pong;
+}
 
 static void close_child_fds(int keep)
 {
@@ -1616,6 +1742,7 @@ static void stop_wpa_supplicant(void)
         int p = owned_wpa_pid();
         if (p > 0) pid = p;
     }
+
     if (pid > 0) {
         if (pid_has_argument(pid, "-c" WPA_CONF)) kill(pid, SIGTERM);
         for (int i = 0; i < 20 && proc_alive(pid); i++)
@@ -1676,18 +1803,22 @@ static void ensure_wpa_conf(void)
             esc[e++] = *p;
         }
         esc[e] = 0;
+        /* Explicit scan_ssid allows a hidden configured network to be discovered
+         * by the normal ap_scan=1 scan path.  This is not the unsupported ap_scan=2
+         * fixed-BSSID join mode. */
+        const char *ssidopt = "\tscan_ssid=1\n";
         if (!psk[0])
             n = snprintf(want + at, sizeof(want) - at,
-                         "network={\n\tssid=\"%s\"\n\tkey_mgmt=NONE\n\tpriority=%d\n}\n",
-                         esc, 10 - i);
+                         "network={\n\tssid=\"%s\"\n%s\tkey_mgmt=NONE\n\tpriority=%d\n}\n",
+                         esc, ssidopt, 10 - i);
         else if (hex)
             n = snprintf(want + at, sizeof(want) - at,
-                         "network={\n\tssid=\"%s\"\n\tpsk=%s\n\tkey_mgmt=WPA-PSK\n\tpriority=%d\n}\n",
-                         esc, psk, 10 - i);
+                         "network={\n\tssid=\"%s\"\n%s\tpsk=%s\n\tkey_mgmt=WPA-PSK\n\tpriority=%d\n}\n",
+                         esc, ssidopt, psk, 10 - i);
         else
             n = snprintf(want + at, sizeof(want) - at,
-                         "network={\n\tssid=\"%s\"\n\tpsk=\"%s\"\n\tkey_mgmt=WPA-PSK\n\tpriority=%d\n}\n",
-                         esc, psk, 10 - i);
+                         "network={\n\tssid=\"%s\"\n%s\tpsk=\"%s\"\n\tkey_mgmt=WPA-PSK\n\tpriority=%d\n}\n",
+                         esc, ssidopt, psk, 10 - i);
         if (n < 0) break;
         at += (size_t)n;
     }
@@ -1699,6 +1830,15 @@ static void ensure_wpa_conf(void)
 
 static bool supplicant_try(const char *driver)
 {
+    /* One supplicant owns wlan0.  A role change must replace the client's
+     * instance before asking nl80211 for another mode; otherwise the second
+     * process loses the switch with "Could not configure driver mode" (2026-11-29
+     * car log).  Station-to-station retries keep a healthy instance. */
+    if (wpa_process_alive() && g_ap_conf_active) {
+        log_msg("supplicant handoff: stopping the existing %s instance before launch",
+                g_ap_conf_active ? "static-ap" : "client");
+        stop_wpa_supplicant();
+    }
     /* The static AP writes a mode=2 config; the client list must not replace it. */
     if (!g_ap_conf_active) ensure_wpa_conf();
     sh("mkdir -p /var/run/wpa_supplicant /run/wpa_supplicant 2>/dev/null");
@@ -1717,6 +1857,13 @@ static bool supplicant_try(const char *driver)
      * every new interface, so the control socket survives the transition
      * instead of disappearing with the removed interface. */
     if (g_stop) return false;
+    int prior_pid = owned_wpa_pid();
+    bool prior_alive = prior_pid > 1 && proc_alive(prior_pid);
+    bool prior_control = wpa_ping();
+    log_msg("supplicant launch: role=%s driver=%s prior_pid=%d prior_alive=%d prior_control=%s",
+            g_ap_conf_active ? "static-ap" : "client",
+            driver && *driver ? driver : "default", prior_pid,
+            prior_alive ? 1 : 0, prior_control ? "PONG" : "none");
     /* setsid, unlike nohup, removes the persistent radio service from the
      * disposable apply group. Its exact config argument is our ownership
      * marker even if cancellation happens before its PID file is written. */
@@ -1739,7 +1886,19 @@ static bool supplicant_try(const char *driver)
          * lease (there is no udhcpc/dhcpcd/dhclient on it at all).  In AP mode we
          * keep the D-Bus handle out: ConnMan would otherwise grab the AP
          * interface and disconnect it. */
-        const char *dbusarg = (g_cfg.mode == MODE_CLIENT && !g_supp_no_dbus) ? "-u" : NULL;
+        /* No -u, not even in client mode.  The old rule ("ConnMan drives the
+         * association in client mode") assumed a ConnMan wifi technology that this
+         * unit does not have: supplicantmanager is masked, so ConnMan can add
+         * nothing - but with -u it does own the handle, and the 2026-11-26 11:06
+         * log shows exactly what it does with it:
+         *   GROUP_HANDSHAKE -> COMPLETED
+         *   CTRL-EVENT-CONNECTED - Connection to 98:af:65:7a:34:8d completed
+         *   [ Disconnect ] wpas_dbus_handler_disconnect
+         *   CTRL-EVENT-DISCONNECTED reason=3 locally_generated=1
+         * The link was up and ConnMan tore it down a moment later, over and over, so
+         * no lease could ever be taken.  Without -u nobody else can disconnect us and
+         * our own dhcp_client/statically configured address takes the lease. */
+        const char *dbusarg = NULL;
         if (driver && *driver) {
             if (dbusarg)
                 execl("/usr/sbin/wpa_supplicant", "wpa_supplicant", dbusarg, drv,
@@ -1761,14 +1920,30 @@ static bool supplicant_try(const char *driver)
     if (pid <= 0) return false;
     if (pid > 1)
         write_file_atomic(WPA_PIDFILE, pidbuf, 0644);
-    log_msg("started wpa_supplicant pid=%d driver=%s -O%s",
-            pid, driver ? driver : "default", WPA_CTRL_DIR);
+    log_msg("started wpa_supplicant pid=%d role=%s driver=%s -O%s",
+            pid, g_ap_conf_active ? "static-ap" : "client",
+            driver ? driver : "default", WPA_CTRL_DIR);
 
     for (int i = 0; i < 32; i++) {
-        if (wpa_ping()) return true;
-        if (pid > 1 && !proc_alive(pid)) break;   /* exited already */
+        bool child_alive = pid > 1 && proc_alive((int)pid);
+        bool control_pong = wpa_ping();
+        if (supplicant_start_ready((int)pid, child_alive, control_pong)) {
+            log_msg("supplicant launch: role=%s requested_pid=%d child_alive=1 control=PONG",
+                    g_ap_conf_active ? "static-ap" : "client", (int)pid);
+            return true;
+        }
+        if (!child_alive) {
+            if (control_pong)
+                log_msg("supplicant launch: child pid=%d exited; ignoring stale control PONG", (int)pid);
+            else
+                log_msg("supplicant launch: child pid=%d exited before control became ready", (int)pid);
+            break;
+        }
         usleep(250000);
     }
+    log_msg("supplicant launch: role=%s requested_pid=%d child_alive=%d control=none",
+            g_ap_conf_active ? "static-ap" : "client", (int)pid,
+            pid > 1 && proc_alive((int)pid) ? 1 : 0);
     return false;
 }
 
@@ -1801,6 +1976,10 @@ static bool start_wpa_supplicant_args(const char *driver)
 
 static bool ensure_wpa_supplicant(void)
 {
+    /* A mode=2 AP process may be alive while its old station socket is gone.
+     * The AP readiness probe owns that interface; do not let the generic socket
+     * grace loop turn an AP attempt back into a station restart. */
+    if (g_ap_conf_active && wpa_process_alive()) return true;
     if (wpa_process_alive() && wpa_ping()) return true;
     if (!iface_present()) return false;
     if (!wpa_process_alive() && pid_by_executable("wpa_supplicant") > 0) {
@@ -1905,6 +2084,17 @@ static bool ensure_station_ready(void)
         stop_oem_wifi();
         iface_up();
         log_msg("client: vendor supplicantmanager masked; our supplicant owns wlan0");
+        /* ... but "owns" needs an owner: masking the vendor pair leaves NOBODY
+         * associated unless our own instance runs.  It was never started here, so
+         * from the 2026-11-26 payload on the client had no supplicant at all:
+         * /usr/sbin/wpa_supplicant present, pid -1, /var/run/wpa_supplicant empty,
+         * wpa_cli blind, every apply ending in "none of the configured network
+         * visible" (10:59 run: the diagnostic said exactly that).  Same rule as the
+         * AP path: without a control socket there is no client. */
+        if (!ensure_wpa_supplicant()) {
+            log_msg("client: our supplicant could not be started; the radio stays unowned");
+            return false;
+        }
         return true;
     }
     stop_oem_wifi();
@@ -1941,16 +2131,24 @@ static bool ensure_wifi_ready(void)
     if (!ensure_connman())
         log_msg("connman not active; continuing");
     iface_up();
-    if (!ensure_wpa_supplicant())
+    /* The static AP launcher starts its own mode=2 supplicant after the vendor
+     * channel prime.  Starting a station supplicant here makes two owners compete
+     * for wlan0's role switch; the 2026-11-29 car trace ended with "Could not
+     * configure driver mode".  Client/scan callers still get the check below. */
+    if (g_cfg.mode != MODE_CARPLAY && !ensure_wpa_supplicant())
         return false;
     /* ConnMan has no wifi technology on this unit (the OEM supplicantmanager is
      * masked, so `connmanctl technologies` lists cellular only): waiting for
      * Powered=True could only ever time out, which is the "WiFi technology did
-     * not power on" loop the UI showed.  The radio being up and our supplicant
-     * answering is what this function has to guarantee. */
+     * not power on" loop the UI showed.  The radio being up is the requirement
+     * here; client/scan paths additionally need their own live supplicant. */
     sh("connmanctl enable wifi 2>/dev/null");
     int st = wifi_power_state();
     if (st == 1) {
+        if (g_cfg.mode == MODE_CARPLAY) {
+            char type[64] = "";
+            return iface_type(type, sizeof(type)) && !strcmp(type, "managed");
+      }
         sh("wpa_cli -p " WPA_CTRL_DIR " -i wlan0 reconfigure >/dev/null 2>&1");
         return wpa_ping();
     }
@@ -1961,10 +2159,16 @@ static bool ensure_wifi_ready(void)
     }
     /* st == -1: there is no wifi technology at all on this unit (the OEM
      * supplicantmanager is masked and ConnMan never creates one).  Waiting for
-     * Powered=True here could only time out - that was the "WiFi technology did
-     * not power on" loop.  The radio being up and our supplicant answering is
-     * what this function can require. */
-    log_msg("connman reports no wifi technology; continuing on the supplicant alone");
+     * Powered=True here could only time out.  Client/scan paths need a live
+     * supplicant; the AP launcher needs only the radio before channel priming. */
+    log_msg("connman reports no wifi technology; continuing without it");
+    if (g_cfg.mode == MODE_CARPLAY) {
+        char type[64] = "";
+        if (iface_type(type, sizeof(type)) && !strcmp(type, "managed"))
+            return true;
+        set_msg("Static AP requires a managed interface before channel priming");
+        return false;
+    }
     return wpa_ping();
 }
 
@@ -2371,6 +2575,63 @@ static void conf_quote(char *dst, size_t n, const char *src)
     dst[j] = 0;
 }
 
+/* The AP's BSSID is the wlan0 MAC: a host access point has no upstream BSSID to
+ * report, and the phone checks the two against each other in the WPP info
+ * response.  Canonical form is uppercase, colon separated. */
+static bool wlan_mac_text(char *out, size_t n)
+{
+    if (out && n) out[0] = 0;
+    char raw[64] = "";
+    if (read_file("/sys/class/net/wlan0/address", raw, sizeof(raw)) <= 0) return false;
+    size_t at = 0;
+    for (const char *p = trim(raw); *p && at + 1 < n; p++) {
+        char c = *p;
+        if (c == '\n' || c == '\r' || c == ' ') break;
+        if (c >= 'a' && c <= 'f') c = (char)(c - 'a' + 'A');
+        out[at++] = c;
+    }
+    out[at] = 0;
+    /* Sanity: 6 groups of 2 hex digits.  A malformed read is not evidence. */
+    if (at != 17) { out[0] = 0; return false; }
+    for (int i = 0; i < 17; i++) {
+        char c = out[i];
+        if (i % 3 == 2) { if (c != ':') { out[0] = 0; return false; } continue; }
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'))) { out[0] = 0; return false; }
+    }
+    return true;
+}
+
+/* Write the endpoint the AA bootstrap announces.  AA role only: a CarPlay or
+ * plain AP has no consumer for it, and the file holds the key. */
+static bool write_aa_endpoint(void)
+{
+    if (ap_role() != AP_PURPOSE_AA) {
+        unlink(AA_ENDPOINT);
+        return false;
+    }
+    char bssid[32] = "";
+    if (!wlan_mac_text(bssid, sizeof(bssid))) {
+        log_msg("aa endpoint: wlan0 MAC unavailable; the bootstrap will refuse to start");
+        unlink(AA_ENDPOINT);
+        return false;
+    }
+    if (!g_cfg.cp_ssid[0] || !g_cfg.cp_psk[0]) return false;
+    char buf[1024];
+    int len = snprintf(buf, sizeof(buf),
+                       "ssid=%s\nkey=%s\nbssid=%s\naddress=%s\nport=%u\n",
+                       g_cfg.cp_ssid, g_cfg.cp_psk, bssid, AP_DHCP_IP,
+                       (unsigned)AA_AP_PORT_DEFAULT);
+    if (len <= 0 || (size_t)len >= sizeof(buf)) return false;
+    if (write_file_atomic(AA_ENDPOINT, buf, 0600) != 0) {
+        memset(buf, 0, sizeof(buf));
+        log_msg("aa endpoint: cannot write %s", AA_ENDPOINT);
+        return false;
+    }
+    memset(buf, 0, sizeof(buf));
+    log_msg("aa endpoint: written for %s bssid=%s", g_cfg.cp_ssid, bssid);
+    return true;
+}
+
 static bool write_ap_conf(void)
 {
     char ssid[512], psk[512], name[512];
@@ -2378,6 +2639,16 @@ static bool write_ap_conf(void)
     conf_quote(psk, sizeof(psk), g_cfg.cp_psk);
     conf_quote(name, sizeof(name), g_cfg.cp_name[0] ? g_cfg.cp_name : g_cfg.cp_ssid);
     int freq = channel_to_freq();
+    /* The AP mode is shared, but the vendor app_info flag is NOT: 1 advertises a
+     * CarPlay AP. The Android Auto button used this same config with app_info=1,
+     * making the phone/car enter CarPlay even though carplay_ie_off() ran. */
+    ap_purpose_t role = ap_role();
+    /* app_info=1 marks the AP as CarPlay to the vendor supplicant.  Only the
+     * CarPlay role may claim that identity. */
+    int app_info = role == AP_PURPOSE_CARPLAY ? 1 : 0;
+    log_msg("static AP: config role=%s app_info=%d ssid=%s channel=%d frequency=%d hidden=%d max_sta=%d",
+            ap_role_name(role), app_info, g_cfg.cp_ssid,
+            g_cfg.cp_channel, freq, g_cfg.cp_hidden ? 1 : 0, g_cfg.cp_max_sta);
     /* An EMPTY value is a parse error for the vendor parser, and it takes the whole
      * config with it: "Line 10: failed to parse 'carplay_id='." then "Failed to read
      * or parse configuration" then "Failed to add interface wlan0" - so the static AP
@@ -2395,7 +2666,7 @@ static bool write_ap_conf(void)
              "ap_scan=2\n"
              "beacon_int=100\n"
              "max_num_sta=%d\n"
-             "app_info=1\n"
+             "app_info=%d\n"
              "carplay_name=\"%s\"\n"
              "%s"
              "manufacturer=\"%s\"\n"
@@ -2414,7 +2685,7 @@ static bool write_ap_conf(void)
              "    auth_alg=OPEN\n"
              "    ignore_broadcast_ssid=%d\n"
              "}\n",
-             g_cfg.cp_max_sta, name, id_line, g_cfg.cp_manufacturer,
+             g_cfg.cp_max_sta, app_info, name, id_line, g_cfg.cp_manufacturer,
              g_cfg.cp_model, name, ssid, freq, psk, g_cfg.cp_hidden ? 1 : 0);
     mkdir(APP_DIR, 0755);
     if (write_file_atomic(WPA_CONF, buf, 0600) != 0) {
@@ -2456,7 +2727,7 @@ static bool ap_dhcpd_ensure(void)
  * AP.  Used to log every step of the prime: the 2026-11-25 run showed the chanspec
  * being accepted ("Chanspec set to 0xd095") and the interface still managed right
  * afterwards, so the next bundle has to show WHICH step loses the AP role. */
-static bool iface_type_is_ap(char *out, size_t n)
+static bool iface_type(char *out, size_t n)
 {
     if (out && n) out[0] = 0;
     char t[256] = "";
@@ -2467,7 +2738,15 @@ static bool iface_type_is_ap(char *out, size_t n)
     size_t i = 0;
     while (*p && *p != '\n' && *p != ' ' && *p != '\t' && n && i + 1 < n) out[i++] = *p++;
     if (out && n) out[i] = 0;
-    return out && !strcmp(out, "AP");
+    return out && out[0] != 0;
+}
+
+static bool iface_type_is_ap(char *out, size_t n)
+{
+    char type[64] = "";
+    if (!iface_type(type, sizeof(type))) return false;
+    if (out && n) str_copy(out, n, type);
+    return !strcmp(type, "AP");
 }
 
 static void prime_step_log(const char *step)
@@ -2525,7 +2804,8 @@ static bool ap_start_static(void)
         set_msg("Static AP requires a 1-32 byte SSID and an 8-63 character key");
         return false;
     }
-    bool aa = g_cfg.aa_ap || g_cfg.ap_purpose == AP_PURPOSE_AA;
+    ap_purpose_t role = ap_role();
+    bool aa = role == AP_PURPOSE_AA;
     ap_probe_t p;
     ap_probe(&p);
     if (p.state == AP_READY && ssid_same(p.ssid, g_cfg.cp_ssid) && wpa_process_alive()) {
@@ -2568,6 +2848,28 @@ static bool ap_start_static(void)
                 log_msg("static AP: vendor country now '%s'", trim(now));
         }
     }
+    /* Answer the hint we just made.  On 4.1 cfg80211 hands a regulatory request to
+     * CRDA - a userspace daemon this image does not have - so "iw reg set" alone
+     * leaves the radio on country 00 and the 5 GHz AP cannot beacon.  The bundle
+     * installs the stand-in at /rw_data/wifi/regd (same NL80211_CMD_SET_REG CRDA
+     * sent) and its service runs after the daemon, but the AP path never called it:
+     * the only verdict on record was the install-time one ("set-reg-rejected"), taken
+     * before the driver was even loaded.  Call it here, with the wiphy up, and log
+     * what cfg80211 answers. */
+    if (access(APP_DIR "/regd", X_OK) == 0) {
+        char rg[512] = "";
+        /* iw reg set above already queued a hint. The default regd --once
+         * trigger queues it again, then waits for a uevent that its newly
+         * opened listener can miss; that 4 s wait plus netlink readback
+         * exceeded sh_out's 8 s command budget on-car. Send the CRDA-shaped
+         * SET_REG directly, with bounded netlink waits and room to finish. */
+        int rc = sh_out_to(12000, rg, sizeof(rg),
+                           APP_DIR "/regd --once --no-trigger --country " WIFI_COUNTRY " --timeout 2000 2>&1");
+        log_msg("static AP: regd --once rc=%d %s", rc,
+                rc == 0 ? "applied (a CRDA answer, from our own database)" : trim(rg));
+    } else {
+        log_msg("static AP: no %s/regd on the unit - the CRDA hint stays unanswered, so 5 GHz cannot beacon unless the driver sets its own country", APP_DIR);
+    }
     /* Verify it, do not assume it: a FullMAC driver may keep its firmware/NVRAM
      * country and ignore the request.  With "country 00" every 5 GHz range is
      * PASSIVE-SCAN (measured: 5745/5765 MHz at 0.0 dBm), so an AP there cannot
@@ -2590,13 +2892,21 @@ static bool ap_start_static(void)
     }
     apd_dhcpd_stop();
     apd_iface_flush(&g_apd_ops);
+    /* Release the station owner before taking the AP role.  The 2026-11-29
+     * trace started the AP supplicant while the station instance still held
+     * wlan0; stop here as well as in supplicant_try so the mode prime itself is
+     * exclusive and a later fork failure cannot leave the two owners alive. */
+    if (wpa_process_alive()) {
+        log_msg("static AP: stopping station supplicant before channel prime");
+        stop_wpa_supplicant();
+    }
 
     for (int attempt = 0; attempt < (aa ? 1 : 2) && !g_stop; attempt++) {
         if (attempt) {
             g_cfg.cp_band = 1;
             g_cfg.cp_channel = 6;
             config_save();
-            log_msg("static AP: retrying on 2.4 GHz channel 6 (SSH purpose)");
+            log_msg("static AP: retrying on 2.4 GHz channel 6 (%s role)", ap_role_name(role));
         }
         /* The vendor chanspec must be in place IMMEDIATELY before the supplicant
          * starts: set earlier in the sequence it was lost again (measured
@@ -2649,15 +2959,43 @@ static bool ap_start_static(void)
                 log_msg("static AP: type before exec: %s", t);
             }
         }
+          /* The fixture bypasses the real fork/exec and controls the launcher
+           * outcome. Production always goes through the one-owner handoff. */
+          bool started = false;
 #ifdef WIFI_TEST
-        bool started = test_supplicant_ok ? true : supplicant_try(is5 ? "nl80211" : "nl80211,wext");
-#else
-        bool started = supplicant_try(is5 ? "nl80211" : "nl80211,wext");
+          started = test_supplicant_ok;
 #endif
+          if (!started)
+              started = supplicant_try(is5 ? "nl80211" : "nl80211,wext");
         if (!started) {
+            char tail[384] = "";
+            /* Last event line, not a key-bearing final line.  copy_event_log's
+             * credential filter is deliberately separate; use it here too. */
+            log_tail(WPA_LOG, tail, sizeof(tail));
+            if (credential_line(tail)) {
+                FILE *in = fopen(WPA_LOG, "r");
+                char line[1024]; tail[0] = 0;
+                if (in) {
+                    while (fgets(line, sizeof(line), in)) {
+                        if (credential_line(line)) continue;
+                        if (strstr(line, "nl80211:") || strstr(line, "Failed") ||
+                            strstr(line, "CTRL-EVENT-") || strstr(line, "AP-")) {
+                            char *nl = strchr(line, '\n');
+                            if (nl) *nl = 0;
+                            str_copy(tail, sizeof(tail), line);
+                        }
+                    }
+                    fclose(in);
+                }
+            }
+            char role[64] = "";
+            iface_type(role, sizeof(role));
+              log_msg("static AP: supplicant start failed; type=%s wpa_log=%s",
+                    role[0] ? role : "unknown", tail[0] ? tail : "(empty)");
             g_ap_conf_active = false;
             stop_wpa_supplicant();
-            set_msg("Static AP: wpa_supplicant failed to start");
+            set_msg("Static AP: wpa_supplicant failed to start%s%s",
+                    tail[0] ? " - " : "", tail[0] ? tail : "");
             return false;
         }
         /* The address was already assigned before the supplicant start (see above);
@@ -2695,11 +3033,12 @@ static bool ap_start_static(void)
         apd_iface_flush(&g_apd_ops);
         g_ap_conf_active = false;
     }
-    if (aa)
+    if (role == AP_PURPOSE_AA)
         set_msg("Android Auto AP needs 5 GHz and did not come up (SSID=%s); "
                 "no silent band change - the phone only joins a 5 GHz AP", g_cfg.cp_ssid);
     else
-        set_msg("AP failed to start (static, SSID=%s)", g_cfg.cp_ssid);
+        set_msg("%s AP failed to start (static, SSID=%s)",
+                role == AP_PURPOSE_CARPLAY ? "CarPlay" : "Plain", g_cfg.cp_ssid);
     return false;
 }
 
@@ -2786,7 +3125,8 @@ static bool ap_start(void)
      *            --appinfo 1
      * Positional "<hidden> <frequency> <maxsta>" yields
      * "unknown option [?][no]" and "unknown option [?][5180]" - the exact
-     * errors in the on-car log.  --appinfo 1 marks the AP as CarPlay. */
+     * errors in the on-car log.  --appinfo 1 marks the AP as CarPlay; AA uses 0
+     * and the UI explicitly selects the static neutral AP path instead. */
     for (int attempt = 0; attempt < 2 && !g_stop; attempt++) {
         ap_probe(&p);
         if (p.role == 1) {
@@ -2799,11 +3139,14 @@ static bool ap_start(void)
             return false;
         }
         char out[4096] = "";
+        int app_info = ap_role() == AP_PURPOSE_CARPLAY ? 1 : 0;
         int rc = sh_out(out, sizeof(out),
                     "connmanctl tether wifi on %s %s --hidden %s "
-                    "--frequency %d --maxsta %d --appinfo 1 2>&1",
+                    "--frequency %d --maxsta %d --appinfo %d 2>&1",
                     ssid_q, psk_q, g_cfg.cp_hidden ? "yes" : "no", freq,
-                    g_cfg.cp_max_sta);
+                    g_cfg.cp_max_sta, app_info);
+        log_msg("AP tether profile: purpose=%s appinfo=%d",
+                app_info ? "carplay" : "android-auto-ap", app_info);
         bool denied = strstr(out, "Permission denied") != NULL;
         bool rejected = rc != 0 || denied || strstr(out, "Error ") != NULL;
         log_msg("AP tether request frequency=%d rc=%d rejected=%d permission_denied=%d", freq, rc, rejected, denied);
@@ -2846,7 +3189,7 @@ static bool ap_start(void)
          * would only repeat the refusal.  Neither is an Android Auto bootstrap:
          * the phone only joins a 5 GHz AP, so a silent band change would look
          * like success and connect nothing. */
-        bool aa_target = g_cfg.aa_ap || g_cfg.ap_purpose == AP_PURPOSE_AA;
+        bool aa_target = ap_role() == AP_PURPOSE_AA;
         if (result != AP_WAIT_NEVER || attempt || freq < 5000 || rejected || aa_target) {
             set_msg("CarPlay AP %s%s (rc=%d)",
                     result == AP_WAIT_LOST ? "enabled_then_lost" :
@@ -2882,6 +3225,8 @@ static void carplay_fw_close(void);
 static bool ap_stop(void)
 {
     g_carplay_ie = false;
+    /* No AP, no bootstrap endpoint: the key must not outlive the AP. */
+    unlink(AA_ENDPOINT);
     carplay_fw_close();
     sh("connmanctl tether_carplay_ie wifi off 2>/dev/null");
     /* Static AP teardown: our DHCP server and the address we put on wlan0.  Both
@@ -3648,15 +3993,12 @@ static bool g_pair_stop_attempted;   /* one pairing decision per apply */
 
 static void bt_pair_stop(void)
 {
-    /* Idempotent: one apply asks for the stop from its mode branch and again from
-     * an explicit stop request, and every call re-ran the VBT work and logged the
-     * same "Pairing stop not confirmed" (2026-11-25 bundle: two identical lines per
-     * apply, for nothing).  A failed stop leaves the flag clear, so the next apply
-     * still retries it. */
+    /* One apply can request stop from both its mode branch and an explicit request.
+     * Attempt once: bt_set_pairing() publishes the result itself, and failed stops
+     * are retried on the next apply. */
     if (g_pair_stop_confirmed || g_pair_stop_attempted) return;
     g_pair_stop_attempted = true;
     bt_set_pairing(false);
-    set_msg("%s", g_pair_msg);
 }
 
 static bool client_disconnect(void)
@@ -3774,8 +4116,17 @@ static bool static_ip_apply(const char *cidr, const char *gw, char *ip, size_t n
 
 static bool dhcp_acquire(void)
 {
+    /* Before asking anyone for a lease: the reply has to be able to come back. */
+    fw_open_dhcp();
     char ip[64];
-    if (wlan_ip(ip, sizeof(ip))) return true;
+    if (wlan_ip(ip, sizeof(ip))) {
+        /* An address without a link is exactly what makes the unit look reachable
+         * ("ip" in status.json, dropbear up) while nothing can route to it: the
+         * static fallback ran without an association (2026-11-26). */
+        if (!iw_link_any_configured())
+            log_msg("dhcp: wlan0 carries %s but has no station link - the address is dangling (static applied without an association)", ip);
+        return true;
+    }
     /* A configured static address WINS over DHCP: the owner told us what the unit's
      * address is, and this image has no DHCP client at all unless we ship ours.
      * The DHCP query stays available as a pure INFOrmational probe
@@ -3787,8 +4138,24 @@ static bool dhcp_acquire(void)
             if (file_exists(APP_DIR "/dhcp_probe") && file_exists(DHCP_CLIENT_BIN)) {
                 char probe[512] = "";
                 if (sh_out(probe, sizeof(probe),
-                           DHCP_CLIENT_BIN " -i wlan0 -t 2 --no-config --quiet 2>&1") == 0)
+                           DHCP_CLIENT_BIN " -i wlan0 -t 2 --no-config --quiet 2>&1") == 0) {
                     log_msg("dhcp: probe (informational only, static %s kept): %s", cidr, trim(probe));
+                    /* Say it out loud when the fixed address is on another subnet than
+                     * the lease: that unit is reachable from nowhere except its own
+                     * /24, and nothing else in the log would explain it. */
+                    char lease[32] = "";
+                    if (sscanf(probe, "%31[0-9.]", lease) == 1 && strchr(cidr, '.')) {
+                        char a[32], b[32];
+                        str_copy(a, sizeof(a), cidr);
+                        char *d1 = strrchr(a, '.');
+                        if (d1) *d1 = 0;
+                        str_copy(b, sizeof(b), lease);
+                        char *d2 = strrchr(b, '.');
+                        if (d2) *d2 = 0;
+                        if (a[0] && b[0] && strcmp(a, b) != 0)
+                            log_msg("dhcp: WARNING the fixed address %s is not in the lease subnet (%s.x) - this unit will be unreachable on this network; clear static_ip or match the router", cidr, b);
+                    }
+                }
                 else
                     log_msg("dhcp: probe found no lease (static %s kept)", cidr);
             }
@@ -3812,8 +4179,10 @@ static bool dhcp_acquire(void)
      * 2026-11-26: no udhcpc/dhcpcd/dhclient, and the busybox has no udhcpc applet),
      * so the chain below is only ever the fallback for a future image.
      * Exit codes: 0 lease applied, 2 no answer, 3 apply error. */
-    static const char *tools[] = {
-        DHCP_CLIENT_BIN " -i wlan0 -t 4",
+    char own_dhcp_cmd[256];
+    snprintf(own_dhcp_cmd, sizeof(own_dhcp_cmd), "%s -i wlan0 -t 4", DHCP_CLIENT_BIN);
+    const char *tools[] = {
+        own_dhcp_cmd,
         "udhcpc -i wlan0 -s /tmp/scourge-udhcpc.sh -q -n -t 5 -T 3",
         "busybox udhcpc -i wlan0 -s /tmp/scourge-udhcpc.sh -q -n -t 5 -T 3",
         "dhcpcd -4 -t 10 -1 wlan0",
@@ -3827,7 +4196,9 @@ static bool dhcp_acquire(void)
         log_msg("dhcp: clients rc=%d %s", rc0, have);
     }
     for (size_t i = 0; i < sizeof(tools) / sizeof(tools[0]); i++) {
-        int rc = sh("%s >/tmp/dhcp.log 2>&1", tools[i]);
+        /* 45 s: our client's own -t 4 plus the DISCOVER/OFFER/REQUEST/ACK exchange,
+         * or the busybox fallback's -t 5 -T 3, all fit; the 8 s default did not. */
+        int rc = sh_to(45000, "%s >/tmp/dhcp.log 2>&1", tools[i]);
         if (wlan_ip(ip, sizeof(ip))) {
             /* AA/AP mode keeps cellular as the internet path, so a default route
              * through wlan0 must never replace the modem's.  SIOCADDRT (what our
@@ -4051,6 +4422,27 @@ static bool client_connman_agent(const char *service)
     return !g_stop && state.connected && !state.failed;
 }
 
+/* Match a scan_results row against a configured SSID.  wpa_cli prints the SSID
+ * as the final tab-separated column; a plain substring could match a suffix. */
+static bool scan_contains_ssid(const char *scan, const char *ssid)
+{
+    if (!scan || !ssid || !ssid[0]) return false;
+    size_t want = strlen(ssid);
+    for (const char *line = scan; *line;) {
+        const char *end = strchr(line, '\n');
+        size_t len = end ? (size_t)(end - line) : strlen(line);
+        const char *field = line + len;
+        while (field > line && (field[-1] == '\t' || field[-1] == ' ')) field--;
+        const char *start = field;
+        while (start > line && start[-1] != '\t') start--;
+        while (start < field && (*start == ' ' || *start == '\t')) start++;
+        if ((size_t)(field - start) == want && !memcmp(start, ssid, want)) return true;
+        if (!end) break;
+        line = end + 1;
+    }
+    return false;
+}
+
 static bool client_connect(void)
 {
     if (net_total() == 0) {
@@ -4107,6 +4499,22 @@ static bool client_connect(void)
         set_msg("client: AP teardown did not yield a managed station interface");
         return false;
     }
+    /* Without a control socket the daemon is blind: wpa_cli answers "Failed to
+     * connect to non-global ctrl_ifname", client_associated() stays false and every
+     * apply ends with "none of the configured network visible" - which reads like a
+     * missing hotspot but is really a missing supplicant socket (2026-11-26 10:47
+     * run: the directory existed and was EMPTY).  Say it plainly, with the two facts
+     * that tell the two causes apart. */
+    if (!wpa_ping()) {
+        char who[320];
+        snprintf(who, sizeof(who),
+                 "no supplicant control socket in " WPA_CTRL_DIR
+                 " (supplicant pid=%d, /usr/sbin/wpa_supplicant=%s)",
+                 pid_by_executable("wpa_supplicant"),
+                 file_exists("/usr/sbin/wpa_supplicant") ? "present" : "MISSING");
+        log_msg("client: %s - wpa_cli cannot see or steer the radio", who);
+        set_msg("client: %s", who);
+    }
     sh("connmanctl scan wifi 2>/dev/null");
 
     char service[256];
@@ -4140,12 +4548,24 @@ static bool client_connect(void)
                 log_msg("client: no iw link and no supplicant completion; configured '%s'",
                         net_ssid(0));
         }
-        if (iw_link_any_configured())
-            set_msg("client: associated to '%s' but no address (no DHCP client on this unit; set static_ip)",
+        log_msg("client: this join used the supported ap_scan=1 scan path");
+        char scan_results[2048] = "";
+          bool have_scan = sh_out(scan_results, sizeof(scan_results),
+                                 "wpa_cli -p " WPA_CTRL_DIR " -i wlan0 scan_results 2>/dev/null") == 0;
+        int visible = 0;
+          if (have_scan) {
+              for (int i = 0; i < WIFI_NETS_MAX; i++)
+                  if (scan_contains_ssid(scan_results, net_ssid(i))) visible++;
+              log_msg("client: scan readback configured_visible=%d of %d", visible, net_total());
+          }
+          if (iw_link_any_configured())
+              set_msg("client: associated to '%s' but no address (DHCP/static address unavailable)",
                     net_ssid(g_client_net));
-        else
-            set_msg("client: none of the %d configured network%s visible; hidden-network provisioning is not supported",
-                    net_total(), net_total() == 1 ? "" : "s");
+          else if (have_scan)
+              set_msg("client: no association after scan (%d of %d configured networks visible); check hotspot/key and daemon log",
+                    visible, net_total());
+          else
+              set_msg("client: no association and scan readback unavailable; check hotspot/key and daemon log");
         return false;
     }
     if (client_associated() && client_wait_ip(service, 2)) return true;
@@ -4275,6 +4695,34 @@ static bool fw_chain_ensure(const char *tool, const char *chain)
     return true;
 }
 
+/* Client mode asked the radio for a lease and got none - on every DHCP client, with
+ * the same "DISCOVER sent" and no OFFER (2026-11-26 11:58 run: our client, the
+ * busybox fallback and the vendor's own DHCP helper all repeated it).  The unit's
+ * firewall explains it: INPUT policy is DROP, HARDEN only accepts
+ * RELATED,ESTABLISHED (DHCP has no connection state, so a broadcast reply is NEW)
+ * and the only udp/67 accept lives in CARPLAY_IN, which is reached from ncm0, not
+ * from wlan0.  The OFFER to udp/68 was therefore dropped before any client could
+ * see it.  Open exactly that hole, in our own chain, and only for wlan0. */
+static bool fw_open_dhcp(void)
+{
+    char tool[256];
+    fw_tool(tool, sizeof(tool));
+    if (!fw_chain_ensure(tool, "WIFI_APP_DHCP")) return false;
+    if (sh("%s -C WIFI_APP_DHCP -i wlan0 -p udp --dport 68 -j ACCEPT 2>/dev/null", tool) != 0 &&
+        sh("%s -A WIFI_APP_DHCP -i wlan0 -p udp --dport 68 -j ACCEPT 2>/dev/null", tool) != 0) {
+        log_msg("dhcp: cannot open udp/68 for wlan0 in WIFI_APP_DHCP");
+        return false;
+    }
+    /* The DHCP server's answer comes from udp/67; keep that direction explicit so a
+     * stricter INPUT policy later cannot silently kill the lease again. */
+    if (sh("%s -C WIFI_APP_DHCP -i wlan0 -p udp --sport 67 -j ACCEPT 2>/dev/null", tool) != 0 &&
+        sh("%s -A WIFI_APP_DHCP -i wlan0 -p udp --sport 67 -j ACCEPT 2>/dev/null", tool) != 0) {
+        log_msg("dhcp: cannot open udp/67 for wlan0 in WIFI_APP_DHCP");
+        return false;
+    }
+    return true;
+}
+
 static void fw_chain_close(const char *tool, const char *chain)
 {
     for (int i = 0; i < 4 && sh("%s -C INPUT -i wlan0 -j %s 2>/dev/null", tool, chain) == 0; i++)
@@ -4285,10 +4733,26 @@ static void fw_chain_close(const char *tool, const char *chain)
     sh("%s -X %s 2>/dev/null", tool, chain);
 }
 
+/* 260820 adds a persistent "offline firewall" mode.  Its only writer is
+ * iptables-manager.sh (the factory/MP test apps can call it), the flag lives on
+ * /rw_data so it survives every update, and mode=1 flushes ALL chains - including
+ * the WIFI_APP_CP/WIFI_APP_SSH hooks this daemon relies on - then loads a whitelist
+ * limited to rmnet_usb0 (DNS, 5200/5201, ICMP).  Result: no DHCP to AP clients, no
+ * SSH on 2222, no mDNS, and no other symptom.  We cannot clear someone else's
+ * firewall policy, but we must not report a healthy AP over it. */
+static int firewall_offline(void)
+{
+    char buf[16] = "";
+    if (read_file("/rw_data/firewall/firewall_mode", buf, sizeof(buf)) <= 0) return 0;
+    return atoi(buf) == 1;
+}
+
 static bool fw_open(int port)
 {
     char tool[256];
     fw_tool(tool, sizeof(tool));
+    if (firewall_offline())
+        log_msg("firewall: offline mode is set (/rw_data/firewall/firewall_mode=1) - its flush removes the WIFI_APP_SSH hook and the rmnet_usb0-only whitelist blocks SSH/DHCP/mDNS; clear it with 'iptables-manager.sh offline 0'");
     if (!fw_chain_ensure(tool, "WIFI_APP_SSH")) return false;
     return sh("%s -C WIFI_APP_SSH -p tcp --dport %d -j ACCEPT 2>/dev/null", tool, port) == 0 ||
            sh("%s -I WIFI_APP_SSH -p tcp --dport %d -j ACCEPT 2>/dev/null", tool, port) == 0;
@@ -4865,8 +5329,20 @@ static bool apply_mode_work(bool pair)
                 apd_iface_flush(&g_apd_ops);
             }
         }
-        if (!ensure_wifi_ready()) { ssh_stop(); return false; }
-        /* Only tear the AP down when one is actually up.  Calling ap_stop() on
+        /* Stop an AP-owned supplicant before starting the station owner.  A
+           * failed static AP leaves g_ap_conf_active cleared in the worker, so
+           * role=AP (not that flag) is the durable signal across daemon restarts. */
+          {
+              char owner_type[64] = "";
+              if (wpa_process_alive() &&
+                  (g_ap_conf_active || iface_type_is_ap(owner_type, sizeof(owner_type)) ||
+                 !wpa_ping())) {
+                log_msg("client: stopping AP/stale supplicant before station startup");
+                stop_wpa_supplicant();
+            }
+          }
+          if (!ensure_wifi_ready()) { ssh_stop(); return false; }
+          /* Only tear the AP down when one is actually up.  Calling ap_stop() on
          * every retry killed the supplicant that also serves the client link, so
          * each cycle started from zero: "watchdog: supplicant process gone;
          * re-applying" then a fresh association that never finished (2026-11-24). */
@@ -4937,7 +5413,8 @@ static bool apply_mode_work(bool pair)
         bt_pair_start();
     else if (g_pairing_stop_requested)
         bt_pair_stop();
-    log_msg("apply: phase=ap_start aa_ap=%d freq=%d channel=%d", g_cfg.aa_ap, channel_to_freq(), g_cfg.cp_channel);
+    log_msg("apply: phase=ap_start role=%s freq=%d channel=%d",
+            ap_role_name(ap_role()), channel_to_freq(), g_cfg.cp_channel);
     if (!ap_start()) {
         /* ap_start() already recorded the stage-specific failure; do not
          * replace it with a generic message. */
@@ -4966,23 +5443,27 @@ static bool apply_mode_work(bool pair)
                 cok ? " - running as a station" : " - station fallback also failed");
         return false;
     }
-    log_msg("apply: phase=ap_services aa_ap=%d", g_cfg.aa_ap);
+    ap_purpose_t role = ap_role();
+    log_msg("apply: phase=ap_services role=%s", ap_role_name(role));
+    /* The firewall bundle is the AP's own DHCP/SSH rule set; it is needed for
+     * every role, not only CarPlay. */
     bool fw_ok = carplay_fw_open();
     bool ie_ok = false;
     bool services_ok = true;
     bool vbt_ok = true;
-    if (g_cfg.aa_ap) {
-        /* Android Auto access point: same radio role, but no CarPlay
-         * advertisement.  Otherwise the car announced CarPlay (IE + iAP2 +
-         * mDNS + VBT) while the user pressed Android Auto (2026-11-24). */
-        carplay_ie_off();
-    } else {
+    if (role == AP_PURPOSE_CARPLAY) {
         ie_ok = carplay_ie_on();
         g_carplay_ie = ie_ok;
         ensure_carplay_services();
         bool vbt_changed = false;
         vbt_ok = vbt_set_wireless_carplay(true, &vbt_changed);
         vbt_flag_needs_reboot(vbt_changed);
+    } else {
+        /* AA and plain AP own the same radio role but must not advertise
+         * CarPlay: otherwise the car announced CarPlay (IE + iAP2 + mDNS + VBT)
+         * while the user pressed Android Auto (2026-11-24), or a plain SSH AP
+         * started an unused CarPlay transport. */
+        carplay_ie_off();
     }
 
     log_msg("apply: phase=ssh_service ssh=%d", g_cfg.ssh_enabled);
@@ -5001,22 +5482,30 @@ static bool apply_mode_work(bool pair)
                 cok ? " - running as a station" : "");
         return false;
     }
-    if (g_cfg.aa_ap) {
-        set_msg("Android Auto AP running (SSID=%s, %d MHz)", p.ssid, channel_to_freq());
-    } else {
+    if (role == AP_PURPOSE_CARPLAY) {
         set_msg("CarPlay AP running (SSID=%s, %d MHz)%s",
-                p.ssid, channel_to_freq(),
-                ie_ok ? "" : " - CarPlay IE not set");
+                p.ssid, channel_to_freq(), ie_ok ? "" : " - CarPlay IE not set");
         services_ok = sh("systemctl is-active --quiet carplay_iAP2.service 2>/dev/null") == 0 &&
-                       sh("systemctl is-active --quiet carplay_mdnsd.service 2>/dev/null") == 0;
+                      sh("systemctl is-active --quiet carplay_mdnsd.service 2>/dev/null") == 0;
+        if (!services_ok) set_msg("CarPlay AP up, but transport services are not ready");
+        if (!vbt_ok) set_msg("CarPlay AP up, but wireless CarPlay configuration could not be confirmed");
+        if (!fw_ok) set_msg("CarPlay AP up, but owned firewall rules could not be installed");
+        return ie_ok && services_ok && vbt_ok && fw_ok;
     }
-    if (!services_ok) set_msg("CarPlay AP up, but transport services are not ready");
-    if (!vbt_ok) set_msg("CarPlay AP up, but wireless CarPlay configuration could not be confirmed");
-    if (!fw_ok) set_msg("CarPlay AP up, but owned firewall rules could not be installed");
-    /* In AA mode the CarPlay half is deliberately off, so ie_ok/vbt_ok stay at
-     * their neutral values and only the AP itself has to be healthy. */
-    if (g_cfg.aa_ap) return services_ok && fw_ok;
-    return ie_ok && services_ok && vbt_ok && fw_ok;
+    /* AA and plain AP: the CarPlay half is deliberately off, so only the AP
+     * itself and its own firewall rules have to be healthy here. */
+    if (role == AP_PURPOSE_AA) {
+        /* The bootstrap needs the endpoint (SSID, key, BSSID, address, port) and
+         * the BSSID is the wlan0 MAC, readable only once the AP is up. */
+        if (!write_aa_endpoint())
+            log_msg("aa endpoint: not written; the Bluetooth bootstrap will refuse to start");
+        set_msg("Android Auto AP running (SSID=%s, %d MHz, 5 GHz only)", p.ssid, channel_to_freq());
+    } else {
+        unlink(AA_ENDPOINT);
+        set_msg("Plain AP running (SSID=%s, %d MHz, SSH only)", p.ssid, channel_to_freq());
+    }
+    if (!fw_ok) set_msg("AP up, but owned firewall rules could not be installed");
+    return fw_ok;
 }
 
 /* Cancel an in-flight apply: the newest user intent wins.  The child runs in
@@ -5073,7 +5562,9 @@ static bool accept_apply_result(char *buf)
     }
     g_apply_failed = !ok;
     if (g_work_kind == WORK_MODE) g_network_failed = !ok;
-    set_msg("%s", msg);
+    /* The worker already logged its final set_msg(); re-log only if the parent
+     * also calls set_msg(), which duplicates every accepted worker result. */
+    str_copy(g_last_msg, sizeof(g_last_msg), msg);
     if (!config_save()) {
         g_apply_failed = true;
         set_msg("State applied, but preferences could not be saved; they may revert at reboot");
@@ -5357,10 +5848,19 @@ static void watchdog(void)
 
     /* A refused tether request is not a transient AP outage: re-applying it
      * every 60 s only starved the SSH start (2026-11-24 on-car loop).  The
-     * cooldown in tether_rejected_active() owns the retry timing instead. */
+     * cooldown in tether_rejected_active() owns the retry timing instead.
+     *
+     * AA and CarPlay share the radio role, not the service contract.  An AA AP
+     * deliberately has no CarPlay IE/iAP2/mDNS; requiring those here tore down a
+     * healthy 5745 MHz SCOURGE-AA AP every 10-20 s (2026-11-30 car dump). */
+    /* Only the CarPlay role owes the IE/iAP2/mDNS contract; AA and plain AP
+     * own the radio without those services. */
+    bool ap_contract_ok = g_observed.ap_on &&
+                          (ap_role() != AP_PURPOSE_CARPLAY ||
+                           (g_carplay_ie && g_observed.carplay_svc && g_observed.mdns_svc));
     if (g_apply_pid == 0 &&
         g_cfg.mode == MODE_CARPLAY && !tether_rejected_active() &&
-        (!g_observed.ap_on || !g_carplay_ie || !g_observed.carplay_svc || !g_observed.mdns_svc)) {
+        !ap_contract_ok) {
         if (now - g_last_mode_ms > retry_ms) {
             log_msg("watchdog: CarPlay AP down; re-applying (backoff=%ds)",
                     g_apply_failed ? 60 : 15);
@@ -5520,6 +6020,8 @@ static void build_status(char *out, size_t n)
     char ssid_e[256], ip_e[128], ap_e[256], msg_e[512];
     char imp_e[512], cps_e[256], cpsk_e[256], bt_e[128], id_e[128];
     char client_e[256], pair_e[512], nets_e[640];
+    char role_e[320];
+    char ap_bssid_e[32] = "";
     char nets_raw[512];
     char radio_owner[32];
     if (!radio_record_name(radio_owner, sizeof(radio_owner))) radio_owner[0] = 0;
@@ -5548,6 +6050,14 @@ static void build_status(char *out, size_t n)
         nets_raw[at] = 0;
     }
     json_escape(nets_e, sizeof(nets_e), nets_raw);
+    json_escape(role_e, sizeof(role_e), ap_role_note(ap_role()));
+    {
+        /* The BSSID the AP announces is the wlan0 MAC, and the phone compares it
+         * with what the WPP info response carries, so the UI shows the same one. */
+        char bssid_raw[32] = "";
+        if (wlan_mac_text(bssid_raw, sizeof(bssid_raw)))
+            json_escape(ap_bssid_e, sizeof(ap_bssid_e), bssid_raw);
+    }
 
     snprintf(out, n,
              "{\"ok\":true,"
@@ -5580,6 +6090,11 @@ static void build_status(char *out, size_t n)
               * never claim an AP that the chosen method cannot create. */
              "\"ap_method\":\"%s\","
              "\"ap_purpose\":\"%s\","
+             /* The role is the daemon own statement of what this AP is for,
+              * so the page never has to infer it from side effects. */
+             "\"ap_role\":\"%s\","
+             "\"ap_role_note\":\"%s\","
+             "\"ap_bssid\":\"%s\","
              "\"ap_dhcp_pool\":\"%s .%d-.%d\","
              "\"ap_dhcp_leases\":%d,"
              "\"ap_dhcp_running\":%s,"
@@ -5622,11 +6137,11 @@ static void build_status(char *out, size_t n)
              o->driver ? "true" : "false",
              radio_owner[0] ? radio_owner : "",
              ip_e, ssid_e, o->signal, o->connman_service ? "true" : "false",
-             g_cfg.aa_ap ? "true" : "false",
+             ap_role() == AP_PURPOSE_AA ? "true" : "false",
              o->ap_on ? "true" : "false", o->ap.role == 1 ? "true" : "false",
              o->ap.state, fresh ? o->ap.tether : -1, ap_e, o->clients,
              g_cfg.ap_method == AP_METHOD_TETHER ? "tether" : "static",
-             (g_cfg.aa_ap || g_cfg.ap_purpose == AP_PURPOSE_AA) ? "aa" : "ssh",
+             ap_role_name(ap_role()), ap_role_name(ap_role()), role_e, ap_bssid_e,
              AP_DHCP_IP, AP_DHCP_POOL_FIRST, AP_DHCP_POOL_LAST,
              apd_leases_count(),
              apd_dhcpd_running() ? "true" : "false",
@@ -5931,6 +6446,8 @@ static void copy_event_log(const char *dst_dir, const char *src)
     FILE *out = fopen(path, "w");
     if (!out) { fclose(in); return; }
     fputs("Sanitized event-only export; raw transcripts and key material omitted.\n", out);
+    unsigned scan_failure_count = 0;
+    char first_scan_failure[512] = "", last_scan_failure[512] = "";
     char line[4096];
     while (fgets(line, sizeof(line), in)) {
         bool whole = strchr(line, '\n') != NULL;
@@ -5944,7 +6461,20 @@ static void copy_event_log(const char *dst_dir, const char *src)
                       strstr(line, " AP startup: unexpected station") ||
                       strstr(line, "[ Disconnect ] wpas_dbus_handler_disconnect") ||
                       strstr(line, "nl80211 driver interface is not designed to be used with ap_scan=2") ||
+                      strstr(line, "supplicant launch:") ||
+                      strstr(line, "nl80211: Failed") || strstr(line, "nl80211: Could not") ||
+                      strstr(line, "nl80211: Set freq") || strstr(line, "nl80211: Set beacon") ||
+                      strstr(line, "Failed to initialize wpa_supplicant") ||
+                      strstr(line, "Failed to add interface") || strstr(line, "Failed to read or parse configuration") ||
+                      strstr(line, "failed to parse") || strstr(line, "ctrl_iface exists") ||
+                      strstr(line, "Could not configure driver mode") ||
                      strstr(line, " wifi_daemon started:") ||
+                     /* Import diagnostics contain only verdicts and lengths (never
+                      * the PSK): expose whether wifi.txt made it into config.conf
+                      * AND the actual supplicant -c file. The old dump filtered these
+                      * lines, so WRONG_KEY could not be separated from stale source
+                      * data even though the daemon already checked both. */
+                     strstr(line, " import:") ||
                      strstr(line, " watchdog:") || strstr(line, " apply ") ||
                      strstr(line, " worker ") || strstr(line, " started wpa_supplicant") ||
                      strstr(line, " control socket ") || strstr(line, " msg:") ||
@@ -5958,11 +6488,32 @@ static void copy_event_log(const char *dst_dir, const char *src)
                       * the regdomain it got and what the DHCP server did.  Without
                       * these the 2026-11-25 bundle showed "AP stage=static-start-
                       * attempt" and nothing that explained it. */
-                     strstr(line, "static AP:") || strstr(line, "dhcpd:");
+                     strstr(line, "static AP:") || strstr(line, "dhcpd:") ||
+                     /* Our own DHCP client's verdict ("dhcp: lease 10.45.236.x via …",
+                      * "dhcp: no lease on wlan0 …", "dhcp: clients rc=…").  Without
+                      * these the 2026-11-26 11:15 dump showed an associated link
+                      * (ssid + signal) and an empty ip, and nothing in between. */
+                     strstr(line, "dhcp:") || strstr(line, "connmanctl technologies");
         if (!event) continue;
-        redact_secret(line, g_cfg.cp_psk); redact_secret(line, g_cfg.psk);
+redact_secret(line, g_cfg.cp_psk); redact_secret(line, g_cfg.psk);
+if (strstr(line, "CTRL-EVENT-SCAN-FAILED")) {
+    char sample[512];
+    str_copy(sample, sizeof(sample), line);
+    char *clean = trim(sample);
+    if (clean != sample) memmove(sample, clean, strlen(clean) + 1);
+    if (scan_failure_count == 0) {
+        str_copy(first_scan_failure, sizeof(first_scan_failure), sample);
         fputs(line, out);
     }
+    scan_failure_count++;
+    str_copy(last_scan_failure, sizeof(last_scan_failure), sample);
+    continue;
+}
+fputs(line, out);
+    }
+    if (scan_failure_count > 1)
+        fprintf(out, "scan-failure summary: count=%u first=%s last=%s\n",
+                scan_failure_count, first_scan_failure, last_scan_failure);
     fclose(in); fclose(out);
 }
 
@@ -6204,6 +6755,11 @@ static bool dump_logs_to_usb(bool verbose)
          * CONFIG_MAC80211 unset), so the unit itself has to answer this. */
         snap_cmd(f, "iw list 2>&1 | sed -n '1,140p'");
         snap_cmd(f, "iw reg get");
+        /* Why the regulatory domain did or did not stick: the CRDA stand-in's own
+         * verdict, the module parameter it tried, and cfg80211's own words. */
+        snap_cmd(f, "cat /rw_data/wifi/regd.json 2>&1; tail -n 20 /rw_data/wifi/regd.log 2>&1");
+        snap_cmd(f, "cat /sys/module/cfg80211/parameters/ieee80211_regdom 2>&1");
+        snap_cmd(f, "dmesg 2>/dev/null | grep -iE 'cfg80211|regulatory|regdomain|country' | tail -n 40");
         snap_cmd(f, "grep -i dhd /proc/modules");
         snap_cmd(f, "iw dev wlan0 link");
         snap_cmd(f, "ifconfig wlan0");
@@ -6211,6 +6767,16 @@ static bool dump_logs_to_usb(bool verbose)
          * unanswered; ss may be absent on this image, so fall back to the
          * kernel table (2222 = 0x08AE). */
         snap_cmd(f, "ss -ltn 2>&1 || netstat -ltn 2>&1");
+        /* Which supplicant exists at all, and where its socket is: the 10:47 run had
+         * an empty /var/run/wpa_supplicant with no explanation in the dump. */
+        snap_cmd(f, "ls -la /usr/sbin/wpa_supplicant /sbin/wpa_supplicant 2>&1");
+        snap_cmd(f, "pidof wpa_supplicant; ps w 2>/dev/null | grep -E 'wpa_supplicant|supplicantmanager' | grep -v grep");
+        snap_cmd(f, "ls -la /var/run/wpa_supplicant /run/wpa_supplicant /etc/wifi/sockets /data/misc/wifi/sockets 2>&1");
+        snap_cmd(f, "cat /rw_data/wifi/wpa_supplicant.conf 2>&1 | head -n 40");
+        /* The lease side of the same question: who holds an address, what the route
+         * table says, and whether our DHCP client is even there. */
+        snap_cmd(f, "ip -4 addr show wlan0 2>&1; ip route 2>&1; cat /proc/net/arp 2>&1");
+        snap_cmd(f, "ls -la /rw_data/wifi/bin/dhcp_client 2>&1; /rw_data/wifi/bin/dhcp_client -h 2>&1 | head -n 5");
         snap_cmd(f, "grep -i ':08AE' /proc/net/tcp /proc/net/tcp6");
         snap_cmd(f, "iptables -S");
         snap_cmd(f, "dmesg | tail -n 200");
@@ -6412,7 +6978,13 @@ static void http_handle(int fd)
         }
         else {
             if (!strcmp(v, "client")) g_cfg.mode = MODE_CLIENT;
-            else if (!strcmp(v, "carplay")) g_cfg.mode = MODE_CARPLAY;
+            else if (!strcmp(v, "carplay")) {
+                /* The mode alone no longer says which AP identity is wanted;
+                 * the CarPlay entry point picks it explicitly. */
+                g_cfg.mode = MODE_CARPLAY;
+                g_cfg.aa_ap = false;
+                g_cfg.ap_purpose = AP_PURPOSE_CARPLAY;
+            }
             else g_cfg.mode = MODE_OFF;
             g_cfg.wlan_on = g_cfg.mode != MODE_OFF;
             apply_mode(false);
@@ -6439,7 +7011,13 @@ static void http_handle(int fd)
         int tether = tethering_state(ap_ssid, sizeof(ap_ssid));
         bool bluezd = sh("command -v bluetoothd >/dev/null 2>&1") == 0;
         bool vbtd = sh("pidof vbtd >/dev/null 2>&1") == 0;
-        bool ap_ready = ap.state == AP_READY && tether == 1;
+        /* Readiness must not require the ConnMan tether property: the product AP
+         * is our own static wpa_supplicant + DHCP, where the vendor tether field
+         * stays -1.  Demanding tether==1 made /aa/check answer "5 GHz AP not up"
+         * for a perfectly beaconing static AP (2026-11-30 car dump: ap_state=3,
+         * ap_tether_field=-1). */
+        bool ap_ready = ap.state == AP_READY &&
+                        (g_cfg.ap_method == AP_METHOD_STATIC || tether == 1);
         /* BlueZ is not the gate: the vendor vbtd exports the SDP/RFCOMM entry
          * points AA needs (docs/18 §5c).  The AA package measures that once at
          * install time with a real ELF .dynsym walk (exported vs imported) and
@@ -6567,23 +7145,29 @@ static void http_handle(int fd)
             g_cfg.cp_channel = atoi(ch);
             g_cfg.cp_band = g_cfg.cp_channel >= 32 ? 2 : 1;
         }
-        /* aa=1: this access point serves Android Auto, so the CarPlay
-         * advertisement stays off.  Without the flag the AA button lit CarPlay
-         * (same radio role) and phones joined as CarPlay (2026-11-24). */
-        {
-            char aa[8] = "";
-            g_cfg.aa_ap = query_get(query, "aa", aa, sizeof(aa)) && atoi(aa) != 0;
+        /* aa=1 is the legacy way of asking for Android Auto; the explicit
+         * purpose below supersedes it. */
+          {
+              char aa[8] = "";
+            if (query_get(query, "aa", aa, sizeof(aa))) {
+                g_cfg.aa_ap = atoi(aa) != 0;
+                if (g_cfg.aa_ap) g_cfg.ap_purpose = AP_PURPOSE_AA;
+            }
         }
-        /* method=static|tether, purpose=ssh|aa.  The purpose fixes the band
-         * policy: an AA bootstrap must be 5 GHz. */
+        /* method=static|tether, purpose=carplay|aa|plain|ssh.  The purpose is
+         * the whole AP contract: identity, band policy, services and what the
+         * watchdog must see.  "ssh" is accepted as the legacy CarPlay alias. */
         {
-            char method_buf[16] = "", purpose[8] = "";
+            char method_buf[16] = "", purpose[16] = "";
             if (query_get(query, "method", method_buf, sizeof(method_buf)))
                 g_cfg.ap_method = !strcmp(method_buf, "tether") ? AP_METHOD_TETHER : AP_METHOD_STATIC;
-            if (query_get(query, "purpose", purpose, sizeof(purpose)))
-                g_cfg.ap_purpose = !strcmp(purpose, "aa") ? AP_PURPOSE_AA : AP_PURPOSE_SSH;
-            else if (g_cfg.aa_ap)
-                g_cfg.ap_purpose = AP_PURPOSE_AA;
+            if (query_get(query, "purpose", purpose, sizeof(purpose))) {
+                if (!strcmp(purpose, "aa"))            g_cfg.ap_purpose = AP_PURPOSE_AA;
+                else if (!strcmp(purpose, "carplay"))  g_cfg.ap_purpose = AP_PURPOSE_CARPLAY;
+                else if (!strcmp(purpose, "plain"))    g_cfg.ap_purpose = AP_PURPOSE_SSH;
+                else if (!strcmp(purpose, "ssh"))      g_cfg.ap_purpose = AP_PURPOSE_CARPLAY;
+                g_cfg.aa_ap = g_cfg.ap_purpose == AP_PURPOSE_AA;
+            }
         }
         if (!config_save()) {
             code = 500;
@@ -6601,12 +7185,12 @@ static void http_handle(int fd)
                      "\"method\":\"%s\",\"purpose\":\"%s\"}\n",
                      ssid_e, g_cfg.cp_band, g_cfg.cp_channel, g_cfg.cp_psk[0] ? "true" : "false",
                      g_cfg.ap_method == AP_METHOD_TETHER ? "tether" : "static",
-                     g_cfg.ap_purpose == AP_PURPOSE_AA ? "aa" : "ssh");
+                     ap_role_name(ap_role()));
         }
         log_msg("access point requested: ssid=%s band=%d channel=%d method=%s purpose=%s",
                 g_cfg.cp_ssid, g_cfg.cp_band, g_cfg.cp_channel,
                 g_cfg.ap_method == AP_METHOD_TETHER ? "tether" : "static",
-                g_cfg.ap_purpose == AP_PURPOSE_AA ? "aa" : "ssh");
+                ap_role_name(ap_role()));
       ap_start_done2: ;
     } else if (!strcmp(method, "POST") && !strcmp(path, "/restart")) {
         /* One-button "reconnect now".  The WLAN switch reaches the same state in two
@@ -6624,6 +7208,13 @@ static void http_handle(int fd)
         iface_up();
         apply_mode(false);
         snprintf(body, sizeof(body), "{\"ok\":true,\"mode\":\"%s\"}\n", mode_name());
+    } else if (!strcmp(method, "POST") && !strcmp(path, "/daemon/restart")) {
+        /* The UI needs a process-level recovery distinct from /restart, which only
+         * rebuilds wlan0. Reply first; the main loop exits after http_handle returns,
+         * and wifi-daemon.service has Restart=always. */
+        g_daemon_restart_requested = true;
+        log_msg("daemon restart requested over HTTP; exiting for systemd Restart=always");
+        snprintf(body, sizeof(body), "{\"ok\":true,\"queued\":true}\n");
     } else if (!strcmp(method, "POST") && !strcmp(path, "/client/connect")) {
         g_cfg.mode = MODE_CLIENT;
         g_cfg.wlan_on = true;
@@ -6647,8 +7238,11 @@ static void http_handle(int fd)
         apply_mode(false);
         snprintf(body, sizeof(body), "{\"ok\":true,\"mode\":\"%s\"}\n", mode_name());
     } else if (!strcmp(method, "POST") && !strcmp(path, "/carplay/start")) {
+        /* Starting "CarPlay" is an explicit role choice, not just a mode: a
+         * previous plain or AA role must not survive the button press. */
         g_cfg.mode = MODE_CARPLAY;
         g_cfg.aa_ap = false;
+        g_cfg.ap_purpose = AP_PURPOSE_CARPLAY;
         g_cfg.wlan_on = true;
         apply_mode(false);
         snprintf(body, sizeof(body), "{\"ok\":true}\n");
@@ -6659,6 +7253,7 @@ static void http_handle(int fd)
         snprintf(body, sizeof(body), "{\"ok\":true}\n");
     } else if (!strcmp(method, "POST") && !strcmp(path, "/carplay/restart")) {
         g_cfg.mode = MODE_CARPLAY;
+        g_cfg.ap_purpose = AP_PURPOSE_CARPLAY;
         g_cfg.wlan_on = true;
         g_ap_restart_requested = true;
         apply_mode(false);
@@ -6860,6 +7455,17 @@ int main(int argc, char **argv)
             return chosen ? 0 : 1;
         }
         if (!strcmp(one_shot, "dump-logs")) {
+            /* A dump taken in the middle of an apply answers nothing: the 2026-11-26
+             * 11:24 bundle showed an associated link (ssid + signal) and an empty ip,
+             * because the DHCP step had not run yet, so the one question the bundle
+             * was collected for stayed open.  Wait for the live daemon's apply to
+             * finish (its own status file says so), bounded, then collect. */
+            for (int i = 0; i < 120; i++) {          /* up to 60 s */
+                char st[8192];
+                if (read_file(g_status_path, st, sizeof(st)) <= 0) break;
+                if (!strstr(st, "\"applying\":true")) break;
+                usleep(500000);
+            }
             bool ok = dump_logs_to_usb(true);
             printf("{\"ok\":%s,\"message\":\"%s\"}\n",
                    ok ? "true" : "false", g_last_msg);
@@ -6920,6 +7526,8 @@ int main(int argc, char **argv)
     home_state_write();
     log_msg("wifi_daemon started: mode=%s wlan_on=%d http=127.0.0.1:%d",
             mode_name(), g_cfg.wlan_on ? 1 : 0, port);
+    if (firewall_offline())
+        log_msg("firewall: offline mode is set - AP clients get no DHCP and SSH 2222 is unreachable until 'iptables-manager.sh offline 0' (flag: /rw_data/firewall/firewall_mode)");
 
     /* Bring up the configured mode at service start. */
     if (g_cfg.wlan_on && g_cfg.mode != MODE_OFF) {
@@ -6937,6 +7545,10 @@ int main(int argc, char **argv)
                 setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
                 setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
                 http_handle(c);
+                  if (g_daemon_restart_requested) {
+                      g_stop = 1;
+                      break;
+                }
             }
         }
         apply_reap();

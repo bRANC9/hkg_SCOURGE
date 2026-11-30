@@ -86,6 +86,9 @@ Item {
     property string captureState: "idle"
     property int captureEvents: 0
     property int captureLight: 0
+      property bool captureExportBusy: false
+      property bool captureExported: false
+      property string captureExportMessage: ""
     function captureText() {
         if (captureState === "running") return "capture: running - toggle a light now"
         if (captureState === "done")
@@ -107,6 +110,7 @@ Item {
     property int audioGain: 110
     property bool audioEnabled: false
     property string audioSource: "none"
+      property string audioError: ""
     property real audioLevel: 0
     property real audioBass: 0
     property real audioMid: 0
@@ -116,7 +120,9 @@ Item {
     property string target: ""
     property string lastError: ""
     property string daemonVersion: ""
+    property string daemonLog: ""
     property var presetNames: []
+      ListModel { id: daemonLogModel }
 
 
     function applyStatus(d) {
@@ -157,6 +163,7 @@ Item {
         if (a) {
             audioEnabled = a.enabled === true
             audioSource = a.source || "none"
+              audioError = a.error || ""
             audioLevel = typeof a.level === "number" ? a.level : 0
             audioBass = typeof a.bass === "number" ? a.bass : 0
             audioMid = typeof a.mid === "number" ? a.mid : 0
@@ -165,7 +172,28 @@ Item {
         }
     }
 
-    function refreshFromFile() {
+    function refreshLog() {
+        if (!root.visible || root.width < 1600) return
+        var xhr = new XMLHttpRequest()
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState !== XMLHttpRequest.DONE || xhr.status !== 200) return
+            try {
+                var d = JSON.parse(xhr.responseText)
+                var text = d.log || ""
+                if (text.length > 100000) text = text.substring(text.length - 100000)
+                root.daemonLog = text
+                var lines = text.split(String.fromCharCode(10))
+                var start = Math.max(0, lines.length - 80)
+                daemonLogModel.clear()
+                for (var i = start; i < lines.length; i++)
+                    if (lines[i].length) daemonLogModel.append({ line: lines[i] })
+            } catch (e) {}
+        }
+        xhr.open("GET", "http://127.0.0.1:8094/logs")
+        xhr.send()
+    }
+
+            function refreshFromFile() {
         var xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function() {
             if (xhr.readyState !== XMLHttpRequest.DONE) return
@@ -211,14 +239,34 @@ Item {
                     try {
                         var r = JSON.parse(xhr.responseText)
                         root.lastError = r.error || ("http " + xhr.status)
-                    } catch (e) {
-                        root.lastError = "http " + xhr.status
-                    }
+                    } catch (e) { root.lastError = "http " + xhr.status }
                 }
                 refresh()
             }
         }
         xhr.open("POST", "http://127.0.0.1:8094" + path)
+        xhr.send()
+    }
+
+    function exportCaptureToUsb() {
+        if (!root.serviceOk || root.captureState !== "done" || root.captureExportBusy) return
+        root.captureExportBusy = true
+        root.captureExported = false
+        root.captureExportMessage = "Writing to USB..."
+        var xhr = new XMLHttpRequest()
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState !== XMLHttpRequest.DONE) return
+            root.captureExportBusy = false
+            try {
+                var d = JSON.parse(xhr.responseText || "{}")
+                if (xhr.status === 200 && d.ok) {
+                    root.captureExported = true
+                    root.captureExportMessage = "Saved: " + (d.file || "ambient_capture_ui.txt")
+                } else root.captureExportMessage = d.error || ("USB export HTTP " + xhr.status)
+            } catch (e) { root.captureExportMessage = "USB export HTTP " + xhr.status }
+            root.refresh()
+        }
+        xhr.open("POST", "http://127.0.0.1:8094/capture/export")
         xhr.send()
     }
 
@@ -244,7 +292,15 @@ Item {
         onTriggered: root.refresh()
     }
 
-    // ---- full-screen input shield --------------------------------------
+    Timer {
+        interval: 2000
+        running: root.visible && root.width >= 1600
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: root.refreshLog()
+    }
+
+            // ---- full-screen input shield --------------------------------------
     Rectangle {
         anchors.fill: parent
         color: "#0E0E0E"
@@ -264,7 +320,7 @@ Item {
     Item {
         id: content
         z: 2
-        width: Math.min(parent.width - 40, 1180)
+        width: AppHomeModel.isWideScr ? parent.width - 80 : Math.min(parent.width - 40, 1180)
         height: 630
         x: (parent.width - width) / 2
 
@@ -419,11 +475,64 @@ Item {
                   onPositionChanged: if (!containsMouse) captureButton.pressActive = false
                   onReleased: {
                       if (captureButton.pressActive && root.serviceOk) {
+                          root.captureExportMessage = ""
+                          root.captureExported = false
                           root.post("/capture")
                           root.captureTimer.restart()
                           capturePollTimer.restart()
                       }
                       captureButton.pressActive = false
+                  }
+              }
+          }
+
+          Rectangle {
+              id: captureExportButton
+              property bool pressActive: false
+              visible: root.captureState === "done"
+              anchors.right: captureButton.left
+              anchors.rightMargin: 10
+              y: 8
+              width: 170
+              height: 50
+              radius: 25
+              color: exportMouse.pressed && pressActive ? ConstantModel.GENERAL_COLOR_FOCUS_GREY : ConstantModel.GENERAL_COLOR_BUTTON_GREY
+              border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+              border.width: 1
+              opacity: root.serviceOk && !root.captureExportBusy ? 1.0 : 0.55
+              QText {
+                  anchors.centerIn: parent
+                  width: parent.width - 12
+                  text: root.captureExportBusy ? "Saving..." : (root.captureExported ? "Saved to USB" : "Save to USB")
+                  font.pixelSize: ConstantModel.FONT_SIZE_17
+                  color: HomeThemeHelper.normalTextColor
+                  horizontalAlignment: Text.AlignHCenter
+                  elide: Text.ElideRight
+              }
+              QText {
+                  anchors.left: parent.left
+                  anchors.leftMargin: 4
+                  anchors.top: parent.bottom
+                  anchors.topMargin: 4
+                  width: parent.width - 8
+                  visible: root.captureExportMessage.length > 0
+                  text: root.captureExportMessage
+                  font.pixelSize: ConstantModel.FONT_SIZE_17
+                  color: root.captureExported ? ConstantModel.GENERAL_COLOR_PROGRESS_BLUE : HomeThemeHelper.disableTextColor
+                  elide: Text.ElideRight
+                  horizontalAlignment: Text.AlignHCenter
+              }
+              MouseArea {
+                  id: exportMouse
+                  anchors.fill: parent
+                  onPressed: captureExportButton.pressActive = true
+                  onPositionChanged: if (!containsMouse) captureExportButton.pressActive = false
+                  onReleased: {
+                      if (captureExportButton.pressActive && root.serviceOk && !root.captureExportBusy) {
+                          QML_Handler.qmlSendEvtKey(HMIEVENTS.EVT_HOME_SOUND_BEEP_PLAY)
+                          root.exportCaptureToUsb()
+                      }
+                      captureExportButton.pressActive = false
                   }
               }
           }
@@ -874,9 +983,9 @@ Item {
                 x: 230
                 y: 56
                 text: root.audioEnabled
-                      ? ("Audio: " + root.audioSource + "   \u00b7   beats "
-                         + root.beats)
-                      : "No audio source configured"
+                      ? ("Audio: " + root.audioSource + "   \u00b7   level "
+                         + root.audioLevel.toFixed(2) + "   \u00b7   beats " + root.beats)
+                      : (root.audioError || "No verified loopback/monitor source; see USB probe")
                 font.pixelSize: ConstantModel.FONT_SIZE_21
                 color: HomeThemeHelper.disableTextColor
                 elide: Text.ElideRight
@@ -974,5 +1083,71 @@ Item {
                 elide: Text.ElideRight
             }
         }
+        // ---- daemon live log (wide-screen only) --------------------------
+        Rectangle {
+            id: daemonLogPanel
+            objectName: "ambientDaemonLogPanel"
+            visible: root.width >= 1600
+            x: 1200
+            y: 92
+            width: Math.max(0, parent.width - 1220)
+            height: 538
+            radius: 14
+            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
+            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            border.width: 1
+
+            QText {
+                x: 20
+                y: 12
+                text: "Daemon live log"
+                font.pixelSize: ConstantModel.FONT_SIZE_27
+                color: HomeThemeHelper.normalTextColor
+            }
+            QText {
+                x: 22
+                y: 48
+                text: "Ambient service · auto-refresh 2 s"
+                font.pixelSize: ConstantModel.FONT_SIZE_17
+                color: HomeThemeHelper.disableTextColor
+            }
+            Rectangle {
+                x: 12
+                y: 78
+                width: parent.width - 24
+                height: parent.height - 90
+                radius: 8
+                color: "#0E0E0E"
+                border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                border.width: 1
+                clip: true
+                ListView {
+                    id: daemonLogView
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    clip: true
+                    model: daemonLogModel
+                    delegate: QText {
+                        width: daemonLogView.width
+                        text: line
+                        font.pixelSize: ConstantModel.FONT_SIZE_17
+                        color: HomeThemeHelper.normalTextColor
+                        wrapMode: Text.WrapAnywhere
+                    }
+                    onCountChanged: positionViewAtEnd()
+                    Component.onCompleted: positionViewAtEnd()
+                }
+                QText {
+                    anchors.centerIn: parent
+                    visible: daemonLogModel.count === 0
+                    text: "(no daemon log lines yet)"
+                    font.pixelSize: ConstantModel.FONT_SIZE_21
+                    color: HomeThemeHelper.disableTextColor
+                }
+            }
+        }
+
+
+
     }
 }

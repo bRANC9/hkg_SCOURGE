@@ -19,6 +19,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -49,7 +50,7 @@ def tone(freq: float, seconds: float, amplitude: float = 0.6) -> bytes:
 
 
 class Daemon:
-    def __init__(self, state_dir: Path, extra=()):
+    def __init__(self, state_dir: Path, extra=(), env=None):
         self.state_dir = state_dir
         self.port = free_port()
         self.frame_file = state_dir / "frames.jsonl"
@@ -63,8 +64,11 @@ class Daemon:
             "--quiet",
             *extra,
         ]
+        child_env = os.environ.copy()
+        if env:
+            child_env.update(env)
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL)
+                                     stderr=subprocess.DEVNULL, env=child_env)
         self._wait_ready()
 
     def _wait_ready(self) -> None:
@@ -410,6 +414,62 @@ class DaemonTests(unittest.TestCase):
         text = script.read_text()
         self.assertIn("com[.]lge[.]car[.]micom", text)
         self.assertNotIn("micom.can", text)   # the interface that never existed
+
+    def test_capture_export_requires_completed_capture_and_mounted_usb(self):
+        usb = self.dir / "usb"
+        usb.mkdir()
+        (self.dir / "usb_root.txt").write_text(str(usb) + "\n")
+        mounts = self.dir / "mounts"
+        mounts.write_text("")
+        self.daemon.close()
+        self.daemon = Daemon(self.dir, env={"AMBIENT_MOUNT_TABLE": str(mounts)})
+
+        code, body = self.daemon.post_error("/capture/export")
+        self.assertEqual(code, 409)
+        self.assertIn("not finished", body["error"])
+
+        started = self.daemon.post("/capture")
+        self.assertTrue(started["ok"])
+        capture = self.dir / "hw_capture.txt"
+        time.sleep(0.1)  # let the detached capture script open/truncate its output
+        capture.write_text("ambient capture fixture\n")
+        future = time.time() + 3
+        os.utime(capture, (future, future))
+
+        code, body = self.daemon.post_error("/capture/export")
+        self.assertEqual(code, 503)
+        self.assertIn("not mounted", body["error"])
+        self.assertFalse((usb / "ambient_capture_ui.txt").exists())
+
+        mounts.write_text(f"fake-device {usb} exfat rw 0 0\n")
+        exported = self.daemon.post("/capture/export")
+        self.assertTrue(exported["ok"])
+        self.assertEqual(exported["file"], "ambient_capture_ui.txt")
+        self.assertEqual((usb / "ambient_capture_ui.txt").read_text(), "ambient capture fixture\n")
+
+    def test_audio_source_config_persists_across_restart(self):
+        import urllib.parse
+        pcm = self.dir / "audio.raw"
+        pcm.write_bytes(tone(440, 0.2))
+        self.daemon.post("/config?audio_file=" + urllib.parse.quote(str(pcm), safe=""))
+        self.daemon.close()
+        self.daemon = Daemon(self.dir)
+        status = self.daemon.get("/status")
+        self.assertTrue(status["audio"]["enabled"], status["audio"])
+        self.assertEqual(status["audio"]["source"], "file:" + str(pcm))
+
+        self.daemon.post("/config?audio_cmd=" + urllib.parse.quote("printf 0123456789", safe=""))
+        self.daemon.close()
+        self.daemon = Daemon(self.dir)
+        deadline = time.time() + 2
+        status = self.daemon.get("/status")
+        while time.time() < deadline and not status["audio"]["enabled"]:
+            time.sleep(0.05)
+            status = self.daemon.get("/status")
+        self.assertEqual(status["audio"]["source"], "cmd:printf 0123456789")
+        self.assertTrue(status["audio"]["error"] == "" or status["audio"]["error"].startswith("no audio source"), status["audio"])
+        config = (self.dir / "config.conf").read_text()
+        self.assertIn("audio_cmd=printf 0123456789", config)
 
     def test_unknown_route(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:

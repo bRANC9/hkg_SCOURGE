@@ -39,6 +39,7 @@ with tempfile.TemporaryDirectory(prefix="combo-regression-", dir="/tmp/opencode"
     # aborted every compose run with "cannot stat common/boot_profile.sh".
     shutil.copyfile(PACKAGES / "common/boot_profile.sh", packages / "common/boot_profile.sh")
     shutil.copyfile(PACKAGES / "common/perf_snapshot.sh", packages / "common/perf_snapshot.sh")
+    shutil.copyfile(PACKAGES / "common/combo_master.sh.in", packages / "common/combo_master.sh.in")
     bin_dir = root / "bin"
     bin_dir.mkdir()
     for name in ("sleep", "chsmack", "chown", "sync"):
@@ -145,12 +146,12 @@ exit 0
                CLEANUP_PROC_ROOT=str(root / "proc"),
                md5sum=shutil.which("md5sum") or "md5sum")
     subprocess.run(["sh", str(packages / "compose.sh"), str(tree), "wifi1b,tweaks,wifi,battery"], env=env, check=True, capture_output=True)
-    assert 'STOPS_WIFI="1"' in (tree / "run_stuff.sh").read_text()
+    assert 'STOPS_WIFI_BAKED="1"' in (tree / "run_stuff.sh").read_text()
     # A battery,tweaks-only bundle must leave a working WiFi app alone.
     tree_bt = root / "tree-bt"
     tree_bt.mkdir()
     subprocess.run(["sh", str(packages / "compose.sh"), str(tree_bt), "battery,tweaks"], env=env, check=True, capture_output=True)
-    assert 'STOPS_WIFI="0"' in (tree_bt / "run_stuff.sh").read_text()
+    assert 'STOPS_WIFI_BAKED="0"' in (tree_bt / "run_stuff.sh").read_text()
     (tree / "wifi.txt").write_text("ssid=Fixture\npsk=fixture-key\n")
     stick = root / "stick"
     stick.mkdir()
@@ -193,6 +194,10 @@ exit 0
                                 capture_output=True, text=True)
         after = beep_lines()
         assert len(after) - before == 6, (len(after) - before, extra)
+        combo_log = (stick / "combo.log").read_text()
+        assert "beep: 1 tone(s)" in combo_log
+        assert "beep: final five-tone completion signal" in combo_log
+        assert "completion_beeps=5" in (stick / "run_stuff_result.txt").read_text()
         return result
 
     def order():
@@ -207,6 +212,7 @@ exit 0
     for name in ("battery", "wifi", "tweaks", "wifi1b"):
         assert f"STUB_{name}" in stage_status(name)
     assert (stick / "combo.log").exists()
+    assert (stick / "combo.log").read_text().count("stage battery exit=0") == 1
     assert "status=OK" in (stick / "wrapper_result.txt").read_text()
     assert 'status=OK' in (stick / 'battery_result.txt').read_text(), 'historical runtime result overwrote current result'
     assert not (stick / 'battery_restore.log').exists()
@@ -298,14 +304,18 @@ exit 0
     failed = run({"FAIL_STAGE": "wifi"})
     assert failed.returncode != 0
     assert "status=FAIL" in (stick / "wrapper_result.txt").read_text()
+    assert "ui_restart=" in (stick / "run_stuff_result.txt").read_text()
     assert (root / 'order').read_text().splitlines()[-1] == 'wifi:install', 'dependent stage ran after failure'
     # A shared preflight failure must not execute any stage, even a stub.
     shutil.rmtree(ledger, ignore_errors=True)
     before_order = (root / 'order').read_bytes()
     invalid_mounts = root / 'invalid-mounts'
     invalid_mounts.write_text('/dev/root /other ext4 rw 0 0\n')
+    before_blocked_beeps = len(beep_lines())
     blocked = subprocess.run(['sh', str(wrapper)], env=dict(env, INSTALL_IO_MOUNTS=str(invalid_mounts)), capture_output=True)
     assert blocked.returncode != 0 and (root / 'order').read_bytes() == before_order
+    assert len(beep_lines()) - before_blocked_beeps == 6
+    assert "completion_beeps=5" in (stick / "run_stuff_result.txt").read_text()
     assert 'preflight=status=FAIL error=root_mount_detection' in (stick / 'run_stuff_result.txt').read_text()
     # A stage that dies before writing a result must not leave the previous
     # run's per-stage result looking current on the stick.

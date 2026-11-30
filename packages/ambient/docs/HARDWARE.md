@@ -1,8 +1,6 @@
 # Ambience — hardware and output backends (WIP)
 
-Everything here is host-tested only. Nothing in this package has been
-validated on a car. Treat the section numbers as claims with evidence, not
-facts about every trim.
+Host tests pass. A car install smoke test reported OK, but the follow-up restore was PARTIAL and the daemon was later inactive. A read-only D-Bus capture found no ambient-light command. No physical lighting output or MICOM frame is validated. Treat the section numbers as claims with evidence, not facts about every trim.
 
 ## 1. What the head unit can actually reach
 
@@ -87,9 +85,32 @@ cat /proc/asound/pcm
   cannot be configured.
 
 Whichever you pick, verify it with `audio_level` in `GET /status` before
-turning `reactive` on: a silent capture shows `level: 0.000`.
+turning `reactive` on: a silent capture shows `level: 0.000`. The USB install now
+runs `audio_probe()` and writes `ambient_audio_probe.txt`. It selects an audio
+command automatically only when `arecord -L` exposes an explicit loopback/monitor
+PCM and a one-second S16LE capture opens successfully; it never selects the default
+PCM/cabin microphone. If no such source exists, Music reactive remains disabled and
+the probe report records the reason. The 2026-11-28 on-car probe found only microphone capture PCM devices and no explicit loopback/monitor; it deliberately opened neither a default PCM nor a cabin mic. The saved daemon state was audio-disabled with source `none`.
 
-## 4. Analysis
+## 4. Factory Settings / MICOM discovery (read-only)
+
+The Ambient installer writes `factory_ambient_settings.txt` with a bounded list of
+AppSetup ambient/mood-light model property and enum names; it omits setting values.
+The Ambient page’s **Capture frames** action does the live part: it introspects the
+`com.lge.car.micom` surface, listens to system/session signals and method calls,
+and saves a text result. Toggle the factory Settings ambient/mood-light option at
+the page’s beep, wait for capture completion, then use **Save to USB**. This is
+observation only: no factory command is sent.
+
+The local Settings QML routes the choice through `modelUsm` state; the actual
+MICOM operation is likely in the vendor model/library, so the recorded D-Bus trace
+is the evidence needed before any backend is proposed. Local sibling code is not a
+lighting template: Battery uses `SetCANMicomRecv` for M-CAN frames, while Tweaks
+uses `SetETCCPUWDTReset` for its reboot fallback. NEMESIS is an Android S5W_M
+package family and is not present/runnable on this S5W_L image; only its feature
+listing can be compared here, not its implementation or command set.
+
+## 5. Analysis
 
 16 kHz, 10 ms hop (160 samples). Per hop:
 
@@ -102,7 +123,7 @@ turning `reactive` on: a silent capture shows `level: 0.000`.
 `gain` scales `level` (0–400 %). Effects react through `level` (brightness),
 `high - mid` (hue shift) and the beat flash (comet/sparkle/pulse).
 
-## 5. Output rate and safety
+## 6. Output rate and safety
 
 | Limit | Default | Why |
 |---|---|---|

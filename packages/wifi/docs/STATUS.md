@@ -1,7 +1,10 @@
 # Status — WiFi app build
 
-**Date:** 2026-11-06
+**Historical build notes:** 2026-11-06/07
+**Current session update:** 2026-11-29
 **Target:** Ioniq 5 Gen5W, `NE_E.EUR.S5W_L.001.001.260128`
+
+> Current cross-subsystem status and resume checklist: [docs/28-session-knowledge-base.md](../../../docs/28-session-knowledge-base.md). The dated entries below are retained as history; do not read their pending lists as the current state.
 
 ## VM validation (2026-11-06/07)
 
@@ -143,29 +146,28 @@ Details in `docs/FINDINGS.md` §5.2f.
   status bar (`y: MENU_BAR_Y`, 630px layout), consumes clicks, and closes on
   the steering-wheel Home/Back key in Advanced, Wide, All Menus and Setup.
 
-## Not yet done (needs the car / iPhone)
+## Current outstanding validation (2026-11-29)
 
-- On-car confirmation that `wlan0` appears and ConnMan tether AP works with
-  the OEM stack evicted.
-- SSH password login using the static dropbear on the car.
-- Wireless CarPlay iPhone connection.
-- `SupportWirelessCP` persistence check if CarPlay does not advertise.
-- Vendor Qt 5.4 `qmllint` inside the 260128 VM.
-- On-car reboot test: `ssh car@<ip> -p 2222` after a full power cycle.
-- Final screenshots/UX adjustments.
-- On-car verification that the WiFi tile lands on page 2 next to Hello and
-  survives a page swipe/reboot.
-- On-car confirmation that Scan lists nearby SSIDs and Connect imported
-  obtains an IP.
-- On-car confirmation that Start CarPlay AP enables discoverability and
-  the AP comes up at 10.42.0.1.
-- **`regd` on the car** (2026-11-25): built, wired into the payload, the
-  installer stage and `regd.service`, and verified offline only — the rules
-  against the published wireless-regdb HU entry, the `NL80211_CMD_SET_REG`
-  frame attribute by attribute, and `regd --read` against a live kernel
-  (`tests/test_regd.py`).  What is still unproven is the 4.1 side: whether
-  `regd --once` moves `iw reg get` off `country 00` there, or whether the
-  vendor driver keeps a self-managed regdomain (`regd` exits 6 and says so).
+The historical pending list above was superseded by later car work: wlan0, SSH and client import were observed on the car. The current outstanding items are:
+
+- The single-supplicant-owner AP fix is now car-observed: on 2026-11-30 the integrated AA AP reached ch149 / 5745 MHz, `SCOURGE-AA`, `10.42.0.1`, and a DHCP lease. It was then torn down by the separate CarPlay-only watchdog condition; the purpose-aware watchdog fix still needs a car run.
+- Validate client recovery after AP teardown with the upstream SCOURGE-HUB powered on. The latest return to client mode completed, but the upstream network was not visible, so it did not test association.
+- Prove a real iPhone wireless CarPlay session; AP readiness alone is not a session proof.
+- Finish the wireless AA SDP/RFCOMM channel-8 bridge; see [docs/23-vbtd-aa-bootstrap.md](../../../docs/23-vbtd-aa-bootstrap.md).
+- Keep the requested 2.4 GHz AA trial research-only and separate until the 5 GHz baseline works.
+
+## AP roles (2026-11-30)
+
+CarPlay, Android Auto and a plain SSH access point are now three explicit products of one radio role. `ap_role()` decides identity (`app_info`), band policy, which CarPlay services run and what the watchdog requires; the WiFi page renders the daemon's `ap_role` + `ap_role_note` instead of inferring the product from a mode string. Legacy `ap_purpose=ssh` configs migrate to `carplay`, and the CarPlay entry points pin the role explicitly.
+
+## Latest prepared USB build
+
+- Latest WiFi build: `1b97e91b2dc47bb1c43a22688a4729bf340f27c9606e24c781b0a2673f5ad507` (explicit AP roles: carplay / aa / plain).
+- Previous build: `f54929f6af965be64fde8949d501629b3afd9d230185641a9ce077c71403846f` (purpose-aware AA watchdog).
+- Previous car-tested AP-start build: `d182c0dfe54b8ba523ec00f2d5cf23870c3ca8aa2ea3f495c906770936e4bb30`.
+- Root selection: `MODE=wifi`; only the WiFi stage runs on next insertion.
+- Package/preflight/master digests passed after remount; the stick was left unmounted.
+- Host regression, client-path, daemon, BT-tap and installer/rollback suites passed. These are not car validation.
 
 ## USB tree
 
