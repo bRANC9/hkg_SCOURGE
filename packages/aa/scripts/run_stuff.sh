@@ -4,9 +4,11 @@
 # AA_BOOTSTRAP_PAYLOAD_REV=1
 # Install the dormant Android Auto Bluetooth bootstrap.
 #
-# This stage does not restart vbtd and does not touch the WiFi service.  It only
-# puts the target-ABI LD_PRELOAD shim under /rw_data/aa/bt/ and writes the
-# activation note.  Activation is an explicit, parked-car step from docs/30.
+# Default: only the target-ABI shim is installed; vbtd is not restarted and the
+# shim is not armed.  If an `aa_arm` marker is present at the stick root, the
+# vendor /etc/setup_bt_patchram.sh is backed up and patched for a trial boot: a
+# wrapper arms the shim, and both the wrapper and a watchdog fall back to the
+# stock vbtd and restore the boot script if it does not stay alive.
 set -u
 PATH="${AA_PATH:-/bin:/sbin:/usr/bin:/usr/sbin}"
 USB_DIR="${USB_DIR:-/media/usb}"
@@ -14,10 +16,11 @@ STICK_ROOT="${SCOURGE_STICK_DIR:-}"
 if [ -z "$STICK_ROOT" ] && [ -f "$USB_DIR/run_stuff.sh" ]; then STICK_ROOT="$USB_DIR"; fi
 PAYLOAD="$USB_DIR/payload"
 RW_DIR="${AA_RW_DIR:-/rw_data/aa}"
+ETC_DIR="${AA_ETC_DIR:-/etc}"
 LOG="$RW_DIR/install.log"
 OUT="$USB_DIR/run_stuff_result.txt"
 
-mkdir -p "$RW_DIR/bt" 2>/dev/null
+mkdir -p "$RW_DIR/bt" "$RW_DIR/bin" "$RW_DIR/lib" "$RW_DIR/backup" 2>/dev/null
 : > "$LOG" 2>/dev/null
 
 log() { echo "$(date -u 2>/dev/null) $*" >> "$LOG" 2>/dev/null; }
@@ -31,6 +34,12 @@ result() {
 }
 fail() { log "FAIL: $*"; result "status=FAIL" "error=$*"; exit 1; }
 
+if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
+    # shellcheck disable=SC1090
+    . "$PAYLOAD/lib/install_io.sh"
+    trap 'io_restore_root' EXIT
+fi
+
 log "=== AA bootstrap install start ==="
 [ -f "$PAYLOAD/bin/libaa_bootstrap.so" ] || fail "payload missing bin/libaa_bootstrap.so"
 
@@ -42,25 +51,95 @@ md5_after=$(md5sum "$RW_DIR/bt/libaa_bootstrap.so" 2>/dev/null | cut -d' ' -f1)
 [ -n "$md5_after" ] || fail "installed shim is unreadable"
 
 [ -f "$PAYLOAD/docs/README.txt" ] && cp -f "$PAYLOAD/docs/README.txt" "$RW_DIR/README.txt" 2>/dev/null || true
-cat > "$RW_DIR/ACTIVATION.txt" <<'EOF'
+for helper in aa-vbtd-wrapper.sh aa-disarm.sh; do
+    [ -f "$PAYLOAD/bin/$helper" ] || fail "payload missing bin/$helper"
+    cp -f "$PAYLOAD/bin/$helper" "$RW_DIR/bin/$helper" || fail "cannot copy $helper"
+    chmod 755 "$RW_DIR/bin/$helper" 2>/dev/null || true
+done
+if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
+    cp -f "$PAYLOAD/lib/install_io.sh" "$RW_DIR/lib/install_io.sh" 2>/dev/null || true
+fi
+
+armed=no
+if [ -f "$STICK_ROOT/aa_arm" ] || [ -f "$USB_DIR/aa_arm" ] || [ -f "$RW_DIR/ARMED" ]; then
+    boot_script="$ETC_DIR/setup_bt_patchram.sh"
+    [ -f "$boot_script" ] || fail "aa_arm requested but $boot_script is missing"
+    if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
+        io_init || fail "cannot inspect the root mount"
+        io_settle_root || fail "root did not become writable"
+    fi
+    backup="$RW_DIR/backup/setup_bt_patchram.sh.orig"
+    if [ ! -f "$backup" ]; then
+        if grep -q 'SCOURGE AA bootstrap wrapper' "$boot_script" 2>/dev/null; then
+            fail "$boot_script is already patched but no backup exists; refusing to overwrite the backup"
+        fi
+        if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
+            io_copy "$boot_script" "$backup" || fail "cannot back up $boot_script"
+        else
+            cp -f "$boot_script" "$backup" || fail "cannot back up $boot_script"
+        fi
+    fi
+    if ! grep -q 'SCOURGE AA bootstrap wrapper' "$boot_script" 2>/dev/null; then
+        line=$(grep -n '^exit 0' "$boot_script" 2>/dev/null | tail -n 1 | cut -d: -f1)
+        [ -n "$line" ] || fail "cannot find exit 0 in $boot_script"
+        temporary="$RW_DIR/backup/setup_bt_patchram.sh.new"
+        head -n $((line - 1)) "$boot_script" > "$temporary" || fail "cannot read $boot_script"
+        cat >> "$temporary" <<'EOF'
+# SCOURGE AA bootstrap wrapper
+_aa_base="${AA_RW_DIR:-/rw_data/aa}"
+if [ -f "$_aa_base/ARMED" ]; then
+    "$_aa_base/bin/aa-vbtd-wrapper.sh" "${VBTD_FILE}" "${VBTD_FILE_LINK}" 2>/dev/null || true
+fi
+EOF
+        tail -n +$line "$boot_script" >> "$temporary" || fail "cannot read $boot_script"
+        if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
+            io_copy "$temporary" "$boot_script" || fail "cannot patch $boot_script"
+        else
+            cp -f "$temporary" "$boot_script" || fail "cannot patch $boot_script"
+        fi
+        chmod 755 "$boot_script" 2>/dev/null || true
+        rm -f "$temporary"
+        log "patched $boot_script for trial arm"
+    fi
+    was_armed=no
+    [ -f "$RW_DIR/ARMED" ] && was_armed=yes
+    : > "$RW_DIR/ARMED"
+    if [ "$was_armed" = no ]; then
+        echo 0 > "$RW_DIR/tries"
+    fi
+    armed=yes
+fi
+
+if [ "$armed" = yes ]; then
+    cat > "$RW_DIR/ACTIVATION.txt" <<'EOF'
+AA bootstrap is installed in TRIAL mode.
+
+An aa_arm marker was present, so /etc/setup_bt_patchram.sh now starts vbtd
+through the AA wrapper on the next boot.  The wrapper falls back to the stock
+vbtd and restores the original boot script if vbtd does not stay alive, and it
+disarms after two failed boots.
+
+The shim is not started by this install.  Reboot (or restart vbtd) to test.
+Restore with run_stuff_restore.sh; it removes the marker, the shim and the
+boot-script patch.
+EOF
+else
+    cat > "$RW_DIR/ACTIVATION.txt" <<'EOF'
 AA bootstrap is installed dormant.
 
 Nothing was armed and vbtd was not restarted.  The stock Bluetooth stack is
 still the only owner of SDP and RFCOMM.
 
-Activation is a separate, parked-car step:
-  docs/30-vbtd-aa-bootstrap.md
-
-Required environment for the manual start:
+If no trial is active (no `aa_arm` and no `ARMED`), the shim stays installed but
+dormant.  Enable it on a later stick run with an empty `aa_arm` file at the stick
+root.  Manual activation environment (parked car only):
   AA_BOOTSTRAP_RUN=1
   AA_BOOTSTRAP_ENDPOINT=/rw_data/wifi/aa_endpoint.conf
   AA_BOOTSTRAP_LOG=/rw_data/aa/aa_bootstrap.log
   LD_PRELOAD=/rw_data/aa/bt/libaa_bootstrap.so
-
-The endpoint file is written by the WiFi daemon only while its Android Auto AP
-role is up.  A failed start logs and leaves the vendor stack untouched.
 EOF
+fi
 
-log "installed: $RW_DIR/bt/libaa_bootstrap.so md5=$md5_after previous=${md5_before:-none}"
-result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=no"
+log "installed: $RW_DIR/bt/libaa_bootstrap.so md5=$md5_after previous=${md5_before:-none} armed=$armed"
+result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=$armed"
 log "=== AA bootstrap install done ==="

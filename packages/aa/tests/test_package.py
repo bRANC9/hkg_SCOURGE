@@ -64,11 +64,17 @@ class PackageTests(unittest.TestCase):
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             lib = usb / "payload" / "bin" / "libaa_bootstrap.so"
             self.assertTrue(lib.is_file())
+            self.assertTrue((usb / "payload" / "bin" / "aa-vbtd-wrapper.sh").is_file())
+            self.assertTrue((usb / "payload" / "bin" / "aa-disarm.sh").is_file())
             subprocess.run(["md5sum", "-c", "manifest.md5"], cwd=usb,
                            check=True, stdout=subprocess.PIPE, text=True)
 
             rw = tempdir / "rw"
-            env = dict(os.environ, USB_DIR=str(usb), AA_RW_DIR=str(rw))
+            mounts = tempdir / "mounts"
+            mounts.write_text(f"tmpfs {tempdir} tmpfs rw 0 0\n")
+            env = dict(os.environ, USB_DIR=str(usb), AA_RW_DIR=str(rw),
+                       INSTALL_IO_ROOT=str(tempdir), INSTALL_IO_MOUNTS=str(mounts),
+                       AA_GUARD_SLEEP="1")
             subprocess.run(["sh", str(usb / "run_stuff.sh")], check=True, env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             installed = rw / "bt" / "libaa_bootstrap.so"
@@ -85,6 +91,95 @@ class PackageTests(unittest.TestCase):
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             self.assertFalse(installed.exists())
             self.assertIn("status=OK", (usb / "run_stuff_result.txt").read_text())
+
+    def test_aa_arm_patches_boot_and_restores(self) -> None:
+        rootfs = REPO / "work" / "rootfs"
+        if not (rootfs / "lib" / "libc-2.25.so").is_file():
+            self.skipTest("target rootfs is not available")
+        with tempfile.TemporaryDirectory(prefix="aa-arm-") as temp:
+            tempdir = Path(temp)
+            usb = tempdir / "usb"
+            subprocess.run(["sh", str(BUILD), str(usb)], check=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            (usb / "aa_arm").write_text("")
+            etc = tempdir / "etc"
+            bin_dir = tempdir / "bin"
+            link_dir = tempdir / "link"
+            etc.mkdir()
+            bin_dir.mkdir()
+            link_dir.mkdir()
+            (bin_dir / "vbtd").write_text("")
+            script = etc / "setup_bt_patchram.sh"
+            script.write_text(
+                "#!/bin/sh\n"
+                f"VBTD_FILE='{bin_dir / 'vbtd'}'\n"
+                f"VBTD_FILE_LINK='{link_dir / 'vbtd'}'\n"
+                "ln -s \"$VBTD_FILE\" \"$VBTD_FILE_LINK\"\n"
+                "exit 0\n"
+            )
+            original = script.read_bytes()
+            rw = tempdir / "rw"
+            mounts = tempdir / "mounts"
+            mounts.write_text(f"tmpfs {tempdir} tmpfs rw 0 0\n")
+            env = dict(os.environ, USB_DIR=str(usb), AA_RW_DIR=str(rw),
+                       AA_ETC_DIR=str(etc), SCOURGE_STICK_DIR=str(usb),
+                       INSTALL_IO_ROOT=str(tempdir), INSTALL_IO_MOUNTS=str(mounts),
+                       AA_VBTD_LINK=str(link_dir / "vbtd"), AA_GUARD_SLEEP="1")
+            subprocess.run(["sh", str(usb / "run_stuff.sh")], check=True, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.assertTrue((rw / "ARMED").is_file())
+            self.assertTrue((rw / "backup" / "setup_bt_patchram.sh.orig").is_file())
+            self.assertTrue((rw / "lib" / "install_io.sh").is_file())
+            patched = script.read_text()
+            self.assertIn("SCOURGE AA bootstrap wrapper", patched)
+            self.assertIn("aa-vbtd-wrapper.sh", patched)
+            subprocess.run(["sh", str(script)], check=True, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            link = link_dir / "vbtd"
+            self.assertTrue(link.is_symlink())
+            self.assertTrue(os.readlink(link).startswith("/tmp/vbtd.aa."))
+            generated = Path(os.readlink(link)).read_text()
+            self.assertIn("LD_PRELOAD", generated)
+            self.assertIn("aa_bootstrap", generated)
+
+            # A failing vbtd must fall back and disarm in the same boot, with
+            # the shim environment removed before the vendor restart.
+            child_env = tempdir / "child.env"
+            (bin_dir / "vbtd").write_text(
+                "#!/bin/sh\n"
+                "{ echo \"LD_PRELOAD=\\${LD_PRELOAD:-}\"; echo \"AA_BOOTSTRAP_RUN=\\${AA_BOOTSTRAP_RUN:-}\"; }"
+                f" > '{child_env}'\n"
+                "exit 1\n"
+            )
+            os.chmod(bin_dir / "vbtd", 0o755)
+            env["AA_BOOTSTRAP_DELAY_MS"] = "0"
+            subprocess.run(["sh", str(Path(os.readlink(link)))], check=False, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.assertFalse((rw / "ARMED").exists())
+            self.assertEqual(script.read_bytes(), original)
+            self.assertEqual(os.readlink(link), str(bin_dir / "vbtd"))
+            self.assertNotIn("libaa_bootstrap", child_env.read_text())
+            self.assertNotIn("AA_BOOTSTRAP_RUN=1", child_env.read_text())
+
+            # Re-arm, then simulate the third boot: the wrapper disarms before starting.
+            subprocess.run(["sh", str(usb / "run_stuff.sh")], check=True, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            (rw / "tries").write_text("2")
+            subprocess.run(["sh", str(usb / "run_stuff.sh")], check=True, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.assertEqual((rw / "tries").read_text().strip(), "2")
+            subprocess.run(["sh", str(rw / "bin" / "aa-vbtd-wrapper.sh"),
+                            str(bin_dir / "vbtd"), str(link)], check=True,
+                           env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.assertFalse((rw / "ARMED").exists())
+            self.assertEqual(script.read_bytes(), original)
+            self.assertEqual(os.readlink(link), str(bin_dir / "vbtd"))
+
+            # Restore also removes the helpers and the marker.
+            subprocess.run(["sh", str(usb / "run_stuff_restore.sh")], check=True, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.assertFalse((rw / "bt" / "libaa_bootstrap.so").exists())
+            self.assertFalse((rw / "bin" / "aa-disarm.sh").exists())
 
     def test_build_target_verifies_target_glibc(self) -> None:
         text = (REPO / "tools" / "aa" / "build_target.py").read_text()
