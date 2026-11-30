@@ -24,6 +24,9 @@ class PackageTests(unittest.TestCase):
         text = COMPOSE.read_text()
         self.assertIn("battery wifi aa tweaks", text)
         self.assertIn("aa      — dormant Android Auto Bluetooth bootstrap", text)
+        master = (ROOT.parent / "common" / "combo_master.sh.in").read_text()
+        self.assertIn("aa/reboot_requested", master)
+        self.assertIn("SCOURGE_REBOOT_DRY_RUN", master)
         self.assertIn("battery|wifi|aa|tweaks", text)
         self.assertIn('stage_pkg "$pkg"', text)
 
@@ -102,6 +105,7 @@ class PackageTests(unittest.TestCase):
             subprocess.run(["sh", str(BUILD), str(usb)], check=True,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             (usb / "aa_arm").write_text("")
+            (usb / "aa_reboot").write_text("")
             etc = tempdir / "etc"
             bin_dir = tempdir / "bin"
             link_dir = tempdir / "link"
@@ -130,6 +134,9 @@ class PackageTests(unittest.TestCase):
             self.assertTrue((rw / "ARMED").is_file())
             self.assertTrue((rw / "backup" / "setup_bt_patchram.sh.orig").is_file())
             self.assertTrue((rw / "lib" / "install_io.sh").is_file())
+            self.assertFalse((usb / "aa_reboot").exists())
+            self.assertTrue((usb / "aa_reboot.done").exists())
+            self.assertTrue((rw / "reboot_requested").is_file())
             patched = script.read_text()
             self.assertIn("SCOURGE AA bootstrap wrapper", patched)
             self.assertIn("aa-vbtd-wrapper.sh", patched)
@@ -180,6 +187,7 @@ class PackageTests(unittest.TestCase):
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             self.assertFalse((rw / "bt" / "libaa_bootstrap.so").exists())
             self.assertFalse((rw / "bin" / "aa-disarm.sh").exists())
+            self.assertFalse((rw / "reboot_requested").exists())
 
     def test_build_target_verifies_target_glibc(self) -> None:
         text = (REPO / "tools" / "aa" / "build_target.py").read_text()

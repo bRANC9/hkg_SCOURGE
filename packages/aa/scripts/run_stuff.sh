@@ -142,4 +142,24 @@ fi
 
 log "installed: $RW_DIR/bt/libaa_bootstrap.so md5=$md5_after previous=${md5_before:-none} armed=$armed"
 result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=$armed"
+
+reboot_requested=no
+if [ "$armed" = yes ]; then
+    for candidate in "$STICK_ROOT/aa_reboot" "$USB_DIR/aa_reboot"; do
+        [ -f "$candidate" ] || continue
+        mv "$candidate" "$candidate.done" 2>/dev/null || rm -f "$candidate" 2>/dev/null || true
+        if [ -f "$candidate" ]; then
+            log "aa_reboot could not be consumed; refusing to request a reboot"
+        else
+            reboot_requested=yes
+        fi
+        break
+    done
+fi
+if [ "$reboot_requested" = yes ]; then
+    : > "$RW_DIR/reboot_requested"
+    sync 2>/dev/null || true
+    result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=yes" "reboot=requested"
+    log "aa_reboot consumed; the combo master will reboot after all stages"
+fi
 log "=== AA bootstrap install done ==="

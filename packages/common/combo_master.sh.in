@@ -303,6 +303,24 @@ finalize_run(){
     # Publish and flush everything before the audible completion signal.
     beep_n 5 || true
     rm -rf "$RUN_LOCK" 2>/dev/null || true
+    # AA trial reboot request: only after every stage, diagnostic, export and
+    # completion tone.  The request file is one-shot and removed before reboot.
+    if [ "$_final_rc" -eq 0 ]; then
+        _aa_reboot="${RUNTIME_ROOT}/aa/reboot_requested"
+        if [ -f "$_aa_reboot" ]; then
+            rm -f "$_aa_reboot" 2>/dev/null || true
+            sync 2>/dev/null || true
+            if [ "${SCOURGE_REBOOT_DRY_RUN:-0}" = 1 ]; then
+                log "aa_reboot: dry-run, reboot skipped"
+            elif command -v systemctl >/dev/null 2>&1; then
+                log "aa_reboot: clean reboot requested after the combo run"
+                systemctl reboot --no-block >> "$LOG" 2>&1 || log "aa_reboot: systemctl reboot failed"
+            else
+                log "aa_reboot: reboot requested after the combo run"
+                reboot >> "$LOG" 2>&1 || log "aa_reboot: reboot failed"
+            fi
+        fi
+    fi
     trap - EXIT INT TERM HUP
     return 0
 }
