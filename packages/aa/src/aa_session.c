@@ -221,6 +221,33 @@ static aa_session_status handle_control(aa_session *session, const aa_wire_messa
 
 /* The sensor channel repeats the open handshake on its own channel, then asks
  * for individual sensors; everything it receives travels encrypted. */
+static aa_session_status handle_navigation(aa_session *session, const aa_wire_message *message)
+{
+    const uint8_t *payload = message->payload;
+    size_t payload_len = message->payload_len;
+
+    if (session->navigation_handler == NULL) {
+        session->ignored_channels++;
+        return AA_SESSION_OK;
+    }
+    if (message->encrypted) {
+        size_t plain_len = 0u;
+        const aa_tls_status tls_status =
+            aa_tls_decrypt(&session->tls, message->payload, message->payload_len, session->scratch,
+                           sizeof session->scratch, &plain_len);
+        if (tls_status != AA_TLS_OK)
+            return fail(session, AA_SESSION_ERR_TLS);
+        payload = session->scratch;
+        payload_len = plain_len;
+    }
+    if (payload_len < 2u)
+        return fail(session, AA_SESSION_ERR_PROTOCOL);
+
+    session->navigation_handler(session->navigation_context, read_u16_be(payload), payload + 2u,
+                                payload_len - 2u);
+    return AA_SESSION_OK;
+}
+
 static aa_session_status handle_sensor(aa_session *session, const aa_wire_message *message)
 {
     const uint8_t *payload = message->payload;
@@ -313,6 +340,15 @@ aa_session_status aa_session_start(aa_session *session, aa_session_out *out)
     return AA_SESSION_OK;
 }
 
+void aa_session_set_navigation_handler(aa_session *session,
+                                       aa_session_navigation_handler handler, void *context)
+{
+    if (session == NULL)
+        return;
+    session->navigation_handler = handler;
+    session->navigation_context = context;
+}
+
 aa_session_status aa_session_set_vehicle(aa_session *session, const aa_sensor_vehicle *vehicle)
 {
     if (session == NULL || vehicle == NULL)
@@ -384,6 +420,8 @@ aa_session_status aa_session_feed(aa_session *session, const uint8_t *data, size
             status = handle_control(session, &message, out);
         } else if (message.channel == (uint8_t)AA_CHANNEL_SENSOR) {
             status = handle_sensor(session, &message);
+        } else if (message.channel == (uint8_t)AA_CHANNEL_NAVIGATION) {
+            status = handle_navigation(session, &message);
         } else {
             /* Channels this checkpoint does not implement are counted, not
              * fatal: the phone may open video or audio at any time. */

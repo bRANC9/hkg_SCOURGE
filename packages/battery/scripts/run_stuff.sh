@@ -457,12 +457,26 @@ case "$variant" in
         ;;
 esac
 [ -f "$src" ] || fail "payload variant missing: $src"
+# The Advanced file is shared by every package, and this payload's variants carry
+# only the battery/hello/wifi tiles.  A subset run (MODE=battery) over a unit that
+# already has the battery tile must not replace it: the tweaks/ambient tiles would
+# go with it (2026-11-26).  "force_menu" on the stick, or MODE=all, replaces it.
+adv_keep=0
+if [ "${SCOURGE_SUBSET_RUN:-0}" = 1 ] && [ ! -f "${SCOURGE_STICK_DIR:-$USB_DIR}/force_menu" ] &&
+   grep -q -e BATTERY_PAYLOAD_260128 "$cur" 2>/dev/null; then
+    adv_keep=1
+    log "menus kept: subset run over a home screen that already carries the battery tile (drop force_menu on the stick, or run MODE=all, to replace it)"
+fi
+if [ "$adv_keep" = 1 ]; then
+    installed="$installed $ADV(kept: subset run)"
+else
 label=$(getfattr -n security.SMACK64 --only-values "$cur" 2>/dev/null || true)
 copy_qml_file "$src" "$cur" "$ADV" || fail "copy failed: $ADV (see $LOG)"
 chmod 644 "$cur" 2>/dev/null || true
 chown root:root "$cur" 2>/dev/null || true
 [ -n "$label" ] && setfattr -n security.SMACK64 -v "$label" "$cur" 2>/dev/null || true
 installed="$installed $ADV($variant)"
+fi
 
 for f in $NEW_FILES; do
     src="$PAYLOAD/qml/AppHomeScreen/qml_eco3.0/$f"

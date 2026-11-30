@@ -48,6 +48,181 @@ LOG="$RW_DIR/install.log"
 OUT="$USB_DIR/run_stuff_result.txt"
 SERVICE="${WIFI_SERVICE:-/etc/systemd/system/wifi-daemon.service}"
 
+# One-shot READ-ONLY vendor Wi-Fi extraction. Create an empty
+# "$STICK_ROOT/dump_wifi_vendor" marker on the USB root. This branch runs before
+# any /rw_data or system writes; it only reads the live modules/tools/firmware,
+# selected module configuration and read-only diagnostics, then writes the dump
+# plus a stable manifest back to the mounted stick. Leave the
+# marker in place until the stick is unplugged: the root failsafe may rerun this
+# script after the first dump changes the stick, and the marker keeps that rerun
+# in dump-only mode instead of falling through to the installer.
+dump_vendor_copy() {
+    _dv_src=$1
+    _dv_name=$2
+    _dv_dest="$_dv_dir/$_dv_name"
+    _dv_tmp="$_dv_dest.tmp"
+    if [ -z "$_dv_src" ] || [ ! -f "$_dv_src" ] || [ ! -r "$_dv_src" ]; then
+        printf 'file_%s=not-found\n' "$_dv_name" >> "$_dv_manifest"
+        return 0
+    fi
+    if ! cat "$_dv_src" > "$_dv_tmp"; then
+        rm -f "$_dv_tmp" 2>/dev/null || true
+        printf 'file_%s=copy-failed source=%s\n' "$_dv_name" "$_dv_src" >> "$_dv_manifest"
+        _dv_failed=1
+        return 0
+    fi
+    if [ -f "$_dv_dest" ] && command -v cmp >/dev/null 2>&1 && cmp -s "$_dv_tmp" "$_dv_dest"; then
+        rm -f "$_dv_tmp" 2>/dev/null || true
+    elif ! mv -f "$_dv_tmp" "$_dv_dest"; then
+        rm -f "$_dv_tmp" 2>/dev/null || true
+        printf 'file_%s=stick-write-failed source=%s\n' "$_dv_name" "$_dv_src" >> "$_dv_manifest"
+        _dv_failed=1
+        return 0
+    fi
+    _dv_bytes=$(wc -c < "$_dv_dest" 2>/dev/null | tr -d ' ')
+    _dv_hash=unavailable
+    if command -v sha256sum >/dev/null 2>&1; then
+        _dv_hash="sha256:$(sha256sum "$_dv_dest" 2>/dev/null | awk '{print $1}')"
+    elif command -v md5sum >/dev/null 2>&1; then
+        _dv_hash="md5:$(md5sum "$_dv_dest" 2>/dev/null | awk '{print $1}')"
+    fi
+    printf 'file_%s_source=%s\nfile_%s_bytes=%s\nfile_%s_hash=%s\n' \
+        "$_dv_name" "$_dv_src" "$_dv_name" "$_dv_bytes" "$_dv_name" "$_dv_hash" >> "$_dv_manifest"
+}
+
+dump_vendor_capture() {
+    _dv_name=$1
+    shift
+    _dv_dest="$_dv_dir/$_dv_name"
+    _dv_tmp="$_dv_dest.tmp"
+    if [ "$#" -gt 0 ] && command -v "$1" >/dev/null 2>&1; then
+        "$@" > "$_dv_tmp" 2>&1
+        _dv_rc=$?
+    else
+        printf 'command-not-found\n' > "$_dv_tmp"
+        _dv_rc=127
+    fi
+    if [ -f "$_dv_dest" ] && command -v cmp >/dev/null 2>&1 && cmp -s "$_dv_tmp" "$_dv_dest"; then
+        rm -f "$_dv_tmp" 2>/dev/null || true
+    elif ! mv -f "$_dv_tmp" "$_dv_dest"; then
+        rm -f "$_dv_tmp" 2>/dev/null || true
+        printf 'capture_%s=stick-write-failed\n' "$_dv_name" >> "$_dv_manifest"
+        _dv_failed=1
+        return 0
+    fi
+    _dv_bytes=$(wc -c < "$_dv_dest" 2>/dev/null | tr -d ' ')
+    _dv_hash=unavailable
+    if command -v sha256sum >/dev/null 2>&1; then
+        _dv_hash="sha256:$(sha256sum "$_dv_dest" 2>/dev/null | awk '{print $1}')"
+    elif command -v md5sum >/dev/null 2>&1; then
+        _dv_hash="md5:$(md5sum "$_dv_dest" 2>/dev/null | awk '{print $1}')"
+    fi
+    printf 'capture_%s_exit=%s\ncapture_%s_bytes=%s\ncapture_%s_hash=%s\n' \
+        "$_dv_name" "$_dv_rc" "$_dv_name" "$_dv_bytes" "$_dv_name" "$_dv_hash" >> "$_dv_manifest"
+}
+
+dump_vendor_find_module() {
+    _dv_mod_name=$1
+    _dv_mod_src=
+    if command -v modinfo >/dev/null 2>&1; then
+        _dv_mod_src=$(modinfo -n "$_dv_mod_name" 2>/dev/null | head -n 1 || true)
+        [ -f "$_dv_mod_src" ] || _dv_mod_src=
+    fi
+    if [ -z "$_dv_mod_src" ] && [ -n "$_dv_moddir" ] && [ -d "$_dv_moddir" ] && command -v find >/dev/null 2>&1; then
+        _dv_mod_src=$(find "$_dv_moddir" -type f -name "$_dv_mod_name.ko*" \
+            -print 2>/dev/null | head -n 1 || true)
+    fi
+    printf '%s' "$_dv_mod_src"
+}
+
+dump_vendor_modules_snapshot() {
+    while read -r _dvm_name _dvm_size _dvm_refs _dvm_users _dvm_state _dvm_address; do
+        [ -n "$_dvm_name" ] || continue
+        printf '%s size=%s refs=%s users=%s state=%s\n' \
+            "$_dvm_name" "$_dvm_size" "$_dvm_refs" "$_dvm_users" "$_dvm_state"
+    done < /proc/modules
+}
+
+dump_vendor_wifi_readonly() {
+    _dv_mount_ok=0
+    while IFS=' ' read -r _dv_dev _dv_mount _dv_type _dv_opts _dv_rest; do
+        [ "$_dv_mount" = "$STICK_ROOT" ] && _dv_mount_ok=1
+    done < /proc/mounts
+    if [ "$_dv_mount_ok" != 1 ]; then
+        printf 'READ-ONLY dump aborted: %s is not an exact mounted USB root; no output written.\n' "$STICK_ROOT" >&2
+        return 1
+    fi
+    _dv_dir="$STICK_ROOT/wifi_vendor_dump"
+    if ! mkdir -p "$_dv_dir" 2>/dev/null; then
+        printf 'READ-ONLY dump aborted: cannot create %s on the USB stick.\n' "$_dv_dir" >&2
+        return 1
+    fi
+    _dv_manifest="$_dv_dir/manifest.txt.tmp"
+    _dv_failed=0
+    {
+        printf 'format=scourge-wifi-vendor-dump-v2\n'
+        printf 'mode=read-only; iw phy/reg-get queries only; no wl commands or driver reload\n'
+        printf 'kernel_release=%s\n' "$(uname -r 2>/dev/null)"
+        if [ -d /sys/module/bcmdhd ]; then printf 'bcmdhd_loaded=yes\n'; else printf 'bcmdhd_loaded=no\n'; fi
+        printf 'warning=nvram.txt may contain board calibration or hardware identifiers; keep this dump private\n'
+    } > "$_dv_manifest" || return 1
+
+    _dv_krel=$(uname -r 2>/dev/null)
+    _dv_moddir="/lib/modules/$_dv_krel"
+    for _dv_mod in bcmdhd cfg80211; do
+        _dv_mod_src=$(dump_vendor_find_module "$_dv_mod")
+        _dv_mod_name="$_dv_mod.ko"
+        case "$_dv_mod_src" in *.xz) _dv_mod_name="$_dv_mod.ko.xz";; *.gz) _dv_mod_name="$_dv_mod.ko.gz";; *.zst) _dv_mod_name="$_dv_mod.ko.zst";; esac
+        dump_vendor_copy "$_dv_mod_src" "$_dv_mod_name"
+        dump_vendor_capture "modinfo_$_dv_mod.txt" modinfo "$_dv_mod"
+    done
+
+    for _dv_meta in modules.dep modules.dep.bin modules.alias modules.alias.bin modules.builtin modules.builtin.bin; do
+        dump_vendor_copy "$_dv_moddir/$_dv_meta" "$_dv_meta"
+    done
+    dump_vendor_copy /etc/modules modules
+    dump_vendor_copy /etc/modprobe.conf modprobe.conf
+    for _dv_cfg in /etc/modprobe.d/*bcmdhd* /etc/modprobe.d/*cfg80211* /etc/modprobe.d/*regdom* /etc/modprobe.d/*wifi*; do
+        [ -f "$_dv_cfg" ] || continue
+        dump_vendor_copy "$_dv_cfg" "modprobe_$(basename "$_dv_cfg")"
+    done
+    for _dv_cfg in /etc/modules-load.d/*bcmdhd* /etc/modules-load.d/*cfg80211* /etc/modules-load.d/*wifi*; do
+        [ -f "$_dv_cfg" ] || continue
+        dump_vendor_copy "$_dv_cfg" "modules_load_$(basename "$_dv_cfg")"
+    done
+
+    _dv_wl_src=$(command -v wl 2>/dev/null || true)
+    if [ ! -f "$_dv_wl_src" ]; then
+        _dv_wl_src=
+        for _dv_cand in /usr/sbin/wl /usr/bin/wl /sbin/wl /bin/wl /app/bin/wl; do
+            if [ -f "$_dv_cand" ]; then _dv_wl_src=$_dv_cand; break; fi
+        done
+    fi
+    dump_vendor_copy "$_dv_wl_src" wl
+    dump_vendor_copy /lib/firmware/bcmdhd/rtecdc.bin rtecdc.bin
+    dump_vendor_copy /lib/firmware/bcmdhd/nvram.txt nvram.txt
+    dump_vendor_capture runtime_modules.txt dump_vendor_modules_snapshot
+    dump_vendor_capture runtime_iw_phy.txt iw phy
+    dump_vendor_capture runtime_iw_reg_get.txt iw reg get
+    dump_vendor_capture runtime_dmesg_wifi.txt sh -c \
+        'dmesg 2>&1 | grep -iE "bcmdhd|cfg80211|brcm|wlan0|regulatory|chanspec" | sed -E "s/[[:xdigit:]]{2}(:[[:xdigit:]]{2}){5}/<mac>/g"'
+
+    if [ -f "$_dv_dir/manifest.txt" ] && command -v cmp >/dev/null 2>&1 && cmp -s "$_dv_manifest" "$_dv_dir/manifest.txt"; then
+        rm -f "$_dv_manifest"
+    elif ! mv -f "$_dv_manifest" "$_dv_dir/manifest.txt"; then
+        rm -f "$_dv_manifest" 2>/dev/null || true
+        printf 'READ-ONLY dump failed while writing the manifest.\n' >&2
+        return 1
+    fi
+    printf 'Read-only vendor Wi-Fi dump: %s\n' "$_dv_dir"
+    [ "$_dv_failed" = 0 ]
+}
+
+if [ -f "$STICK_ROOT/dump_wifi_vendor" ]; then
+    dump_vendor_wifi_readonly
+    exit $?
+fi
+
 # Hardware facts measured once: shipped next to the daemon, so the install-time
 # probe prints the file instead of re-running the expensive commands
 # (firmware strings, iw phy, dbus introspection).  Refresh with
@@ -64,12 +239,6 @@ fi
 if [ -f "$PAYLOAD/bin/vbtd_api.target" ]; then
     cp -f "$PAYLOAD/bin/vbtd_api.target" "$RW_DIR/bin/vbtd_api.target" 2>/dev/null || true
     chmod 755 "$RW_DIR/bin/vbtd_api.target" 2>/dev/null || true
-fi
-# AA protocol dumper (on-car measurement without a phone): nav/EV decoders plus the
-# discovery parser.  Static binary, argv only, no network and no python on the unit.
-if [ -f "$PAYLOAD/bin/aa_dump.target" ]; then
-    cp -f "$PAYLOAD/bin/aa_dump.target" "$RW_DIR/bin/aa_dump.target" 2>/dev/null || true
-    chmod 755 "$RW_DIR/bin/aa_dump.target" 2>/dev/null || true
 fi
 wifi_import=not-present
 
@@ -195,14 +364,24 @@ probe_aa() {   # read-only AA/projection facts for the Android Auto work
             echo "    fd table of pid ${_pid} ($(tr '\\0' ' ' < /proc/${_pid}/cmdline 2>/dev/null | cut -c1-50)):"
             ls -l /proc/${_pid}/fd 2>/dev/null | head -n 14
         done
+        # This sweep is BY FAR the most expensive thing in the stage: one grep per
+        # PID over its whole map list, and on this unit's eMMC it took ~2:53 of a
+        # 4:20 wifi stage (2026-11-26 11:34 run: "probe done" 11:36:26 ->
+        # "wifi payload done" 11:39:19).  It only answers "which process has libva
+        # loaded", which the projection work needs occasionally, so it is opt-in:
+        # drop a file named aa_probe_full on the stick root.
+        if [ -f "${SCOURGE_STICK_DIR:-$USB_DIR}/aa_probe_full" ]; then
         for _m in /proc/[0-9]*/maps; do
             [ -r "${_m}" ] || continue
             if grep -qiE "libva\.|igfxcmrt|i965_drv|ImageProvider" "${_m}" 2>/dev/null; then
                 _pid=${_m#/proc/}; _pid=${_pid%%/*}
-                printf "    pid %%s (%%s) maps: %%s\\n" "${_pid}" "$(tr '\\0' ' ' < /proc/${_pid}/cmdline 2>/dev/null | cut -c1-60)" \
-                    "$(grep -oiE "libva[a-z0-9_.-]*|igfxcmrt[0-9.]*|i965_drv_video|libImageProvider" "${_m}" 2>/dev/null | sort -u | tr '\\n' ' ')"
+                printf "    pid %%s (%%s) maps: %%s\n" "${_pid}" "$(tr '\\0' ' ' < /proc/${_pid}/cmdline 2>/dev/null | cut -c1-60)" \
+                    "$(grep -oiE "libva[a-z0-9_.-]*|igfxcmrt[0-9.]*|i965_drv_video|libImageProvider" "${_m}" 2>/dev/null | sort -u | tr '\n' ' ')"
             fi
         done | head -n 12
+        else
+            echo "    (maps sweep skipped - put a file named aa_probe_full on the stick to include it)"
+        fi
         echo "  --- GPU / DRI"
         ls /dev/dri 2>/dev/null | head -n 6
         for _c in /sys/class/drm/card*/device/driver; do [ -e "${_c}" ] && printf "    %%s -> %%s\\n" "${_c}" "$(basename "$(readlink -f "${_c}")")"; done | head -n 4
@@ -253,6 +432,42 @@ probe_aa() {   # read-only AA/projection facts for the Android Auto work
         echo "--- projection binaries"
         ls /app/bin 2>/dev/null | grep -i -E 'projection|auto|carplay' | head -n 12
         (sha256sum /app/bin/AppProjection 2>/dev/null || echo "no /app/bin/AppProjection")
+        # Projection ABI checkpoints compare RVAs/vtables to the exact module mappings.
+        # Keep this targeted and cheap even in the light aa_probe: only a few pids and
+        # three modules, but print EVERY mapping for each module (the vtable's mapping
+        # can be the second PT_LOAD, not the initial executable range). aa_probe_full
+        # remains the unrelated, expensive libva/IGFX process-map sweep.
+        echo "  --- ABI module mappings (all segments; offset-0 base)"
+        _apids=$(ps -o pid,comm 2>/dev/null | awk '$2 ~ /AppProjection|AppAutoKey|SmartphoneProjection/ {print $1}' | head -n 3)
+        [ -n "$_apids" ] || _apids=$(pidof AppProjection 2>/dev/null | tr ' ' '\n' | head -n 2)
+        if [ -z "$_apids" ]; then
+            echo "    AppProjection is not running; no module mappings this run"
+        else
+            for _p in $_apids; do
+                echo "    pid $_p exe=$(readlink -f /proc/$_p/exe 2>/dev/null) cmdline=$(tr '\0' ' ' < /proc/$_p/cmdline 2>/dev/null | cut -c1-70)"
+                for _m in AppProjection liblinux-head-unit.so libImageProvider; do
+                    case "$_m" in
+                        AppProjection) _mm=$(grep -F "/app/bin/AppProjection" /proc/$_p/maps 2>/dev/null) ;;
+                        *) _mm=$(grep -F "$_m" /proc/$_p/maps 2>/dev/null) ;;
+                    esac
+                    if [ -n "$_mm" ]; then
+                        # Do not use awk here: the unit's BusyBox awk crashes on the
+                        # match/index expression (observed on the 2026-11-26 probe).
+                        # Offset 00000000 is the ELF load base; keep all mappings so
+                        # consumers can verify each RVA/vtable against its PT_LOAD.
+                        _b=$(printf '%s\n' "$_mm" | grep -F ' 00000000 ' | head -n 1 | cut -d' ' -f1 | cut -d'-' -f1)
+                        if [ -n "$_b" ]; then
+                            echo "    module $_m base=0x$_b (offset 0)"
+                        else
+                            echo "    module $_m base=not-found (no offset-0 mapping)"
+                        fi
+                        printf '%s\n' "$_mm" | sed 's/^/      /'
+                    else
+                        echo "    module $_m not mapped in pid $_p"
+                    fi
+                done
+            done
+        fi
         echo "--- session bus AA names (3 s)"
         ( dbus-monitor --session 2>&1 & _dp=$!; sleep 3; kill -TERM "$_dp" 2>/dev/null ) | grep -m3 -i 'android_auto' || echo "no android_auto on the session bus"
         echo "--- platform"
@@ -533,6 +748,124 @@ ref_md5() {
     cat "$PAYLOAD/ref/$1.md5" 2>/dev/null | cut -d' ' -f1
 }
 
+nvram_country_trial() {
+    # Opt-in two-boot test. Back up the live board file, change only ccode
+    # GB -> HU, then keep or restore it after the driver has booted from it.
+    nvram_trial_status=not-armed
+    _nvram_file="${WIFI_NVRAM_FILE:-/lib/firmware/bcmdhd/nvram.txt}"
+    _nvram_backup="$RW_DIR/backup/nvram.txt.before-hu"
+    _nvram_stick_backup="$STICK_ROOT/nvram.txt.before-hu"
+    _nvram_state="$RW_DIR/nvram-hu-trial.state"
+    _nvram_arm="$STICK_ROOT/nvram_hu_trial"
+    _nvram_restore="$STICK_ROOT/nvram_hu_restore"
+    _nvram_boot="${WIFI_BOOT_ID:-}"
+    [ -n "$_nvram_boot" ] || _nvram_boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)
+
+    if [ -f "$_nvram_restore" ]; then
+        _backup_hash=$(md5 "$_nvram_backup")
+        if [ -n "$_backup_hash" ] && [ "$_backup_hash" = "$(md5 "$_nvram_stick_backup")" ] && \
+           io_copy "$_nvram_backup" "$_nvram_file" && [ "$(md5 "$_nvram_file")" = "$_backup_hash" ]; then
+            rm -f "$_nvram_state" "$_nvram_arm" "$_nvram_restore" 2>/dev/null || true
+            nvram_trial_status=restored-by-request
+        else
+            nvram_trial_status=restore-failed
+        fi
+        return 0
+    fi
+
+    if [ -s "$_nvram_state" ]; then
+        _old_boot=$(sed -n 's/^boot_id=//p' "$_nvram_state" 2>/dev/null | head -n 1)
+        if [ -z "$_nvram_boot" ] || [ "$_old_boot" = "$_nvram_boot" ]; then
+            nvram_trial_status=awaiting-reboot
+            return 0
+        fi
+        _old_hash=$(sed -n 's/^original_md5=//p' "$_nvram_state" 2>/dev/null | head -n 1)
+        _new_hash=$(sed -n 's/^candidate_md5=//p' "$_nvram_state" 2>/dev/null | head -n 1)
+        _explain_rc=1
+        if [ -s "$_nvram_backup" ] && [ "$(md5 "$_nvram_backup")" = "$_old_hash" ] && \
+           [ "$(md5 "$_nvram_stick_backup")" = "$_old_hash" ] && \
+           [ "$(md5 "$_nvram_file")" = "$_new_hash" ] && [ -x "${REGD_BIN:-$RW_DIR/regd}" ]; then
+            _explain_rc=0
+            "${REGD_BIN:-$RW_DIR/regd}" --explain > "$RW_DIR/nvram-hu-explain.txt" 2>&1 || _explain_rc=$?
+            cp -f "$RW_DIR/nvram-hu-explain.txt" "$STICK_ROOT/nvram_hu_explain.txt" 2>/dev/null || true
+        fi
+        if [ "$_explain_rc" -eq 0 ]; then
+            rm -f "$_nvram_state" "$_nvram_arm" 2>/dev/null || true
+            nvram_trial_status=passed
+        elif [ -s "$_nvram_backup" ] && [ "$(md5 "$_nvram_backup")" = "$_old_hash" ] && \
+             [ "$(md5 "$_nvram_stick_backup")" = "$_old_hash" ] && \
+             io_copy "$_nvram_backup" "$_nvram_file" && [ "$(md5 "$_nvram_file")" = "$_old_hash" ]; then
+            rm -f "$_nvram_state" "$_nvram_arm" 2>/dev/null || true
+            nvram_trial_status=restored-no-5ghz
+        else
+            nvram_trial_status=restore-failed
+        fi
+        return 0
+    fi
+
+    [ -f "$_nvram_arm" ] || return 0
+    _ccode_count=$(grep -c '^ccode=' "$_nvram_file" 2>/dev/null || true)
+    _regrev_count=$(grep -c '^regrev=' "$_nvram_file" 2>/dev/null || true)
+    _ccode=$(sed -n 's/^ccode=//p' "$_nvram_file" 2>/dev/null | head -n 1)
+    _regrev=$(sed -n 's/^regrev=//p' "$_nvram_file" 2>/dev/null | head -n 1)
+    if [ ! -f "$_nvram_file" ] || [ -e "$_nvram_backup" ] || [ -e "$_nvram_stick_backup" ] || \
+       [ "$_ccode_count" != 1 ] || [ "$_regrev_count" != 1 ] || [ "$_ccode" != GB ] || [ "$_regrev" != 0 ]; then
+        rm -f "$_nvram_arm" 2>/dev/null || true
+        nvram_trial_status=refused
+        return 0
+    fi
+    if ! io_copy "$_nvram_file" "$_nvram_backup" || \
+       [ "$(md5 "$_nvram_file")" != "$(md5 "$_nvram_backup")" ] || \
+       ! cp "$_nvram_file" "$_nvram_stick_backup" 2>>"$LOG" || \
+       [ "$(md5 "$_nvram_file")" != "$(md5 "$_nvram_stick_backup")" ]; then
+        rm -f "$_nvram_arm" 2>/dev/null || true
+        nvram_trial_status=backup-failed
+        return 0
+    fi
+    _nvram_candidate=$(mktemp "$RW_DIR/.nvram-hu.XXXXXX") || {
+        rm -f "$_nvram_arm" 2>/dev/null || true
+        nvram_trial_status=apply-failed
+        return 0
+    }
+    if ! sed 's/^ccode=GB$/ccode=HU/' "$_nvram_file" > "$_nvram_candidate" || \
+       [ "$(grep -c '^ccode=HU$' "$_nvram_candidate" 2>/dev/null || true)" != 1 ] || \
+       [ "$(grep -c '^regrev=0$' "$_nvram_candidate" 2>/dev/null || true)" != 1 ]; then
+        rm -f "$_nvram_candidate" "$_nvram_arm" 2>/dev/null || true
+        nvram_trial_status=apply-failed
+        return 0
+    fi
+    chmod "$(stat -c '%a' "$_nvram_file" 2>/dev/null || echo 644)" "$_nvram_candidate" 2>/dev/null || true
+    chown "$(stat -c '%u:%g' "$_nvram_file" 2>/dev/null || echo 0:0)" "$_nvram_candidate" 2>/dev/null || true
+    _old_hash=$(md5 "$_nvram_backup")
+    _new_hash=$(md5 "$_nvram_candidate")
+    if [ -z "$_new_hash" ] || ! io_copy "$_nvram_candidate" "$_nvram_file" || \
+       [ "$(md5 "$_nvram_file")" != "$_new_hash" ]; then
+        if io_copy "$_nvram_backup" "$_nvram_file" && [ "$(md5 "$_nvram_file")" = "$_old_hash" ]; then
+            nvram_trial_status=apply-failed
+        else
+            nvram_trial_status=restore-failed
+        fi
+        rm -f "$_nvram_candidate" "$_nvram_arm" 2>/dev/null || true
+        return 0
+    fi
+    rm -f "$_nvram_candidate" 2>/dev/null || true
+    {
+        printf 'boot_id=%s\n' "${_nvram_boot:-unknown}"
+        printf 'original_md5=%s\n' "$_old_hash"
+        printf 'candidate_md5=%s\n' "$_new_hash"
+    } > "$_nvram_state" || {
+        if io_copy "$_nvram_backup" "$_nvram_file" && [ "$(md5 "$_nvram_file")" = "$_old_hash" ]; then
+            nvram_trial_status=apply-failed
+        else
+            nvram_trial_status=restore-failed
+        fi
+        rm -f "$_nvram_arm" 2>/dev/null || true
+        return 0
+    }
+    chmod 600 "$_nvram_state" 2>/dev/null || true
+    nvram_trial_status=staged
+}
+
 adv_variant=wifi
 has_hello=0
 has_battery=0
@@ -735,7 +1068,7 @@ io_init && io_settle_root || fail "root filesystem is not stably writable"
 mkdir -p "$BACKUP_HU/transaction" "$RW_DIR/backup/accounts" || fail "cannot create transaction backup"
 transaction_index=0
 : > "$BACKUP_HU/transaction/files"
-for destination in "$RW_DIR/wifi_daemon" "$RW_DIR/bin/dropbearmulti" "$SERVICE" "$RW_DIR/status.json" \
+for destination in "$RW_DIR/wifi_daemon" "$RW_DIR/bin/dropbearmulti" "$RW_DIR/bin/aa_route_probe.sh" "$SERVICE" "$RW_DIR/status.json" \
     "$RW_DIR/config.conf" "$RW_DIR/wifi.txt" "$RW_DIR/ssh/authorized_keys" \
     "$RW_DIR/home/.ssh/authorized_keys" /etc/passwd /etc/passwd.legacy /etc/passwd.secure /etc/shadow /etc/shadow.Global \
     /etc/systemd/system/carplay_mdnsd.service.d/50-scourge-restart.conf; do
@@ -847,6 +1180,28 @@ set_exec_label() {
         fi
     fi
 }
+# Optional AA protocol dumper: stage it for an explicit read-only SSH smoke test;
+# never run it during installation. Use the verified copy and SMACK exec label.
+if [ -f "$PAYLOAD/bin/aa_dump.target" ]; then
+    if io_copy "$PAYLOAD/bin/aa_dump.target" "$RW_DIR/bin/aa_dump.target"; then
+        chmod 755 "$RW_DIR/bin/aa_dump.target" 2>/dev/null || true
+        chown 0:0 "$RW_DIR/bin/aa_dump.target" 2>/dev/null || true
+        set_exec_label "$RW_DIR/bin/aa_dump.target"
+        log "AA dump diagnostic staged (not executed)"
+    else
+        log "WARNING: optional AA dump diagnostic could not be staged"
+    fi
+fi
+if [ -f "$PAYLOAD/bin/aa_route_probe.sh" ]; then
+    if io_copy "$PAYLOAD/bin/aa_route_probe.sh" "$RW_DIR/bin/aa_route_probe.sh"; then
+        chmod 755 "$RW_DIR/bin/aa_route_probe.sh" 2>/dev/null || true
+        chown 0:0 "$RW_DIR/bin/aa_route_probe.sh" 2>/dev/null || true
+        set_exec_label "$RW_DIR/bin/aa_route_probe.sh"
+        log "AA route probe staged for SSH at $RW_DIR/bin/aa_route_probe.sh (not executed)"
+    else
+        log "WARNING: optional AA route probe could not be staged"
+    fi
+fi
 set_exec_label "$RW_DIR/wifi_daemon"
 
 if [ -f "$PAYLOAD/bin/dropbearmulti" ]; then
@@ -986,6 +1341,7 @@ if [ -f "$PAYLOAD/bin/regd" ]; then
         3) regd_status="country-unknown" ;;
         5) regd_status="set-reg-rejected" ;;
         6) regd_status="driver-managed" ;;
+        7) regd_status="no-5ghz-power" ;;
         *) regd_status="rc=$regd_rc" ;;
     esac
     if [ -f "$PAYLOAD/systemd/regd.service" ] && [ -d /etc/systemd/system ] &&
@@ -1362,11 +1718,29 @@ install_variant() {   # install_variant <src> <dst> <label>
     [ -f "$1" ] || return 0
     install_qml "$1" "$2" "$3"
 }
-install_variant "$Q/HomeScreen/QHMI_HomeScreenMain_Advanced.$adv_variant.qml" "$cur_adv" "$cur_adv"
-install_variant "$Q/HomeScreen/QHMI_HomeScreenMain_Wide.$wide_variant.qml" "$cur_wide" "$cur_wide"
-install_variant "$Q/HomeScreen/Screen_HomeScreen_AllMenus.$all_variant.qml" "$cur_all" "$cur_all"
-install_variant "$Q/HomeScreen/Screen_HomeScreen_Submenu_Setup.$setup_variant.qml" "$cur_setup" "$cur_setup"
-install_variant "$Q/component/QCustomizedMenuListAllowEmpty.$custom_variant.qml" "$cur_custom" "$cur_custom"
+# The five MENU files are shared by every package: each one carries the tile set of
+# the bundle that built it.  Installing them from a subset run (MODE=wifi) therefore
+# replaced the home screen with battery+wifi only and the tweaks/ambient/engine-sound
+# tiles "disappeared" (2026-11-26).  A subset run keeps the existing menus and only
+# refreshes its own pages/components; force it with a "force_menu" file on the stick,
+# or run MODE=all where every tile is in the bundle again.
+# A stock home screen has no SCOURGE tile, so installing the menus over it loses
+# nothing; one that already carries a tile of any package is kept.
+install_menus=1
+if [ "${SCOURGE_SUBSET_RUN:-0}" = 1 ] && [ ! -f "$STICK_ROOT/force_menu" ] &&
+   grep -q -e BATTERY_PAYLOAD_260128 -e HELLO_PAYLOAD_260128 -e TWEAKS_PAYLOAD_260128 \
+           -e AMBIENT_TILE_V2 -e WIFI_PAYLOAD_260128 "$cur_adv" 2>/dev/null; then
+    install_menus=0
+    log "menus kept: subset run (SCOURGE_SUBSET_RUN=1) - the other packages' tiles stay on screen (drop force_menu on the stick, or run MODE=all, to install this bundle's menus)"
+fi
+if [ "$install_menus" = 1 ]; then
+    install_variant "$Q/HomeScreen/QHMI_HomeScreenMain_Advanced.$adv_variant.qml" "$cur_adv" "$cur_adv"
+    install_variant "$Q/HomeScreen/QHMI_HomeScreenMain_Wide.$wide_variant.qml" "$cur_wide" "$cur_wide"
+    install_variant "$Q/HomeScreen/Screen_HomeScreen_AllMenus.$all_variant.qml" "$cur_all" "$cur_all"
+    install_variant "$Q/HomeScreen/Screen_HomeScreen_Submenu_Setup.$setup_variant.qml" "$cur_setup" "$cur_setup"
+    install_variant "$Q/component/QCustomizedMenuListAllowEmpty.$custom_variant.qml" "$cur_custom" "$cur_custom"
+fi
+menus_installed=$install_menus
 if ! grep -q 'indexOf("file://")' "$cur_theme" 2>/dev/null; then
     install_qml "$Q/component/common/Q_ThemeImage.qml" "$cur_theme" "$cur_theme"
 fi
@@ -1468,11 +1842,11 @@ log "daemon=$daemon_status"
 
 io_restore_root || fail "cannot restore root mount state"
 # ---- optional Bluetooth tap --------------------------------------------
-# Exporting the vendor BT stack for local analysis needs an LD_PRELOAD shim on
-# vbtd, and that stops Bluetooth while it runs (no HFP, no media, no wireless
-# CarPlay pairing).  So the stage only INSTALLS the shim and prints the exact
-# command; it starts nothing unless the stick also carries bt_tap_run.
-_bttap_src="$STICK_ROOT/combo/bt/libbttap.so"
+# This is an LD_PRELOAD UART tap, not passive HCI monitoring. Attaching it
+# restarts vbtd and temporarily interrupts Bluetooth; it stays dormant unless
+# the user places a one-shot bt_tap_run marker at the stick root.
+_bttap_src="$PAYLOAD/bin/libbttap.so"
+[ -f "$_bttap_src" ] || _bttap_src="$STICK_ROOT/combo/bt/libbttap.so"
 [ -f "$_bttap_src" ] || _bttap_src="$STICK_ROOT/libbttap.so"
 if [ -f "$_bttap_src" ]; then
     mkdir -p "$RW_DIR/bt" 2>/dev/null
@@ -1480,23 +1854,28 @@ if [ -f "$_bttap_src" ]; then
     chmod 755 "$RW_DIR/bt/libbttap.so" 2>/dev/null || true
     log "bt tap shim installed: $RW_DIR/bt/libbttap.so"
     if [ -f "$STICK_ROOT/bt_tap_run" ]; then
-        _btpid=$(pidof vbtd 2>/dev/null | awk '{print $1}')
-        if [ -n "$_btpid" ]; then
-            tr '\0' ' ' < "/proc/$_btpid/cmdline" > "$RW_DIR/bt/vbtd_cmdline.txt" 2>/dev/null || true
-            log "bt tap: vbtd cmdline saved; stopping vbtd for the tap (Bluetooth is off until it restarts)"
-            kill -TERM "$_btpid" 2>/dev/null || true
-            sleep 2
-            BT_TAP_OUT="$RW_DIR/bt/tap.bin" BT_TAP_DEV=/dev/ttyS0 \
-                LD_PRELOAD="$RW_DIR/bt/libbttap.so" \
-                /app/bin/vbtd -d /dev/ttyS0 -p /tmp/bt_patchram.hcd \
-                >> "$RW_DIR/bt/vbtd_tapped.log" 2>&1 &
-            sleep 1
-            log "bt tap: vbtd restarted under the shim ($(pidof vbtd 2>/dev/null))"
+        if rm -f "$STICK_ROOT/bt_tap_run" 2>/dev/null; then
+            log "bt tap: consumed one-shot bt_tap_run marker"
+            _btpid=$(pidof vbtd 2>/dev/null | awk '{print $1}')
+            if [ -n "$_btpid" ]; then
+                tr '\0' ' ' < "/proc/$_btpid/cmdline" > "$RW_DIR/bt/vbtd_cmdline.txt" 2>/dev/null || true
+                log "bt tap: vbtd cmdline saved; stopping vbtd for the tap (Bluetooth is off until restart)"
+                kill -TERM "$_btpid" 2>/dev/null || true
+                sleep 2
+                BT_TAP_OUT="$RW_DIR/bt/tap.bin" BT_TAP_DEV=/dev/ttyS0 \
+                    LD_PRELOAD="$RW_DIR/bt/libbttap.so" \
+                    /app/bin/vbtd -d /dev/ttyS0 -p /tmp/bt_patchram.hcd \
+                    >> "$RW_DIR/bt/vbtd_tapped.log" 2>&1 &
+                sleep 1
+                log "bt tap: vbtd restarted under the shim ($(pidof vbtd 2>/dev/null))"
+            else
+                log "bt tap: vbtd not running; shim installed but not attached"
+            fi
         else
-            log "bt tap: vbtd not running; shim installed but not attached"
+            log "bt tap: marker could not be consumed; skipping to prevent repeated BT restart"
         fi
     else
-        log "bt tap: shim only - add bt_tap_run to the stick to attach it (stops Bluetooth)"
+        log "bt tap: shim only; no bt_tap_run marker, Bluetooth was not restarted"
     fi
 fi
 # ---- address fallback ---------------------------------------------------
@@ -1507,7 +1886,12 @@ fi
 # enough to reach the unit.
 _dhcp_bins=$(command -v udhcpc dhcpcd dhclient 2>/dev/null | tr '\n' ' ')
 log "dhcp clients: ${_dhcp_bins:-none}busybox=$(command -v busybox 2>/dev/null)"
+# Two sources: config.conf (a static_ip *file* on the stick root, written by this
+# stage) and /rw_data/wifi/static_ip (written by the daemon's wifi.txt import, which
+# keeps it out of config.conf on purpose - config_save() would drop the key).  Only
+# reading config.conf meant a fixed address given in wifi.txt never applied here.
 _static_ip=$(sed -n 's/^static_ip=//p' "$RW_DIR/config.conf" 2>/dev/null | head -n 1)
+[ -n "$_static_ip" ] || _static_ip=$(tr -d ' \t\r\n' < "$RW_DIR/static_ip" 2>/dev/null | head -c 64)
 # Iteration speed matters more than patience: with no DHCP client and no static
 # address there is nothing to wait for, so the 90 s report wait below is skipped
 # too (it burned three minutes per run for an address that could not arrive).
@@ -1524,6 +1908,7 @@ else
     done
 fi
 _static_gw=$(sed -n 's/^static_gw=//p' "$RW_DIR/config.conf" 2>/dev/null | head -n 1)
+[ -n "$_static_gw" ] || _static_gw=$(tr -d ' \t\r\n' < "$RW_DIR/static_gw" 2>/dev/null | head -c 64)
 if ! ip -4 addr show wlan0 2>/dev/null | grep -q "inet " && [ -n "$_static_ip" ]; then
     case "$_static_ip" in */*) _cidr=$_static_ip ;; *) _cidr=$_static_ip/24 ;; esac
     ip addr flush dev wlan0 >> "$LOG" 2>&1 || true
@@ -1694,6 +2079,9 @@ fi
 if [ "$new_restore_point" = 1 ]; then ln -sfn "$BACKUP_HU" "$RW_DIR/backup/latest" || fail "cannot record restore point"; fi
 [ -n "${_cur_manifest:-}" ] && cp -f "$_cur_manifest" "$_prev_manifest" 2>/dev/null || true
 install_complete=1
+nvram_country_trial
+printf 'status=%s\n' "$nvram_trial_status" > "$STICK_ROOT/nvram_hu_trial_result.txt" 2>/dev/null || true
+log "NVRAM country trial result: $nvram_trial_status"
 final_status=OK
 case "$restart" in *verified=0*) final_status=REBOOT_REQUIRED;; esac
 # A daemon that did not verify does not undo the install: the files, the page and
@@ -1702,6 +2090,11 @@ case "$restart" in *verified=0*) final_status=REBOOT_REQUIRED;; esac
 case "$daemon_verify" in
     ok|"") : ;;
     *) final_status="DAEMON_UNVERIFIED"; daemon_status="$daemon_status+$daemon_verify" ;;
+esac
+case "${nvram_trial_status:-not-armed}" in
+    staged|awaiting-reboot|restored-no-5ghz|restored-by-request)
+        [ "$final_status" != OK ] || final_status=REBOOT_REQUIRED ;;
+    restore-failed) final_status=NVRAM_RESTORE_FAILED ;;
 esac
 
 wifi_net_report() {
@@ -1964,7 +2357,23 @@ log "step: end-of-install probe"
 # nobody reads them on a good run; the AA/diag paths still ask for the full one.
 probe_radio "end of install (daemon_verify=${daemon_verify:-unknown})" fast
 log "step: probe done"
-probe_aa
+# The AA probe is opt-in. Its root marker is a one-shot request: leaving it behind
+# caused the same multi-minute scan to repeat on every install. The full maps sweep
+# remains controlled by aa_probe_full inside probe_aa.
+_AA_STICK_ROOT="${SCOURGE_STICK_DIR:-$USB_DIR}"
+_aa_probe_marker=""
+if [ -f "$_AA_STICK_ROOT/aa_probe_full" ]; then
+    _aa_probe_marker="$_AA_STICK_ROOT/aa_probe_full"
+elif [ -f "$_AA_STICK_ROOT/aa_probe" ]; then
+    _aa_probe_marker="$_AA_STICK_ROOT/aa_probe"
+fi
+if [ -n "$_aa_probe_marker" ]; then
+    probe_aa || log "step: AA probe failed; preserving any prior report"
+    rm -f "$_aa_probe_marker" 2>/dev/null || true
+    log "step: consumed one-shot AA probe request"
+else
+    log "step: AA probe skipped (drop aa_probe or aa_probe_full to request one measurement)"
+fi
 
 # Publish the collected reports at the very end, in one go: anything written to
 # the stick earlier restarts the loader (md5 gate), and each restart beeps.
@@ -1991,8 +2400,8 @@ result "status=$final_status" "variant=$adv_variant/$wide_variant/$all_variant/$
     "tile_skipped=${variant_missing:+1}${variant_missing:-0}" "nets_trimmed=${wifi_nets_trimmed:-0}" \
        "backup=$BACKUP_HU" "daemon=$daemon_status" "daemon_verify=$daemon_verify" \
        "oem_mask=$oem_mask" "regd=$regd_status" \
-       "wifi_import=$wifi_import" "wifi_import_fix=${wifi_import_fix:-none}" "restart=$restart" "build_id=$BUILD_ID" \
-       \
-       "mdnsd_patch=$mdnsd_patch" "asset_warnings=$ASSET_WARNINGS" "log=$LOG"
+       "wifi_import=$wifi_import" "wifi_import_fix=${wifi_import_fix:-none}" "restart=$restart" \
+       "menus=${menus_installed:-1}" \
+       "mdnsd_patch=$mdnsd_patch" "asset_warnings=$ASSET_WARNINGS" "nvram_test=${nvram_trial_status:-not-armed}" "log=$LOG"
 log "=== wifi payload done ==="
 exit 0

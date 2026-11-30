@@ -24,6 +24,19 @@
  *   colon-separated uppercase MAC), security_mode = 4 (WPA2_PERSONAL = 8),
  *   access_point_type = 5 (DYNAMIC = 1).
  *
+ * Those numbers are the guide's.  The APK-derived protocol reference numbers the
+ * same messages one higher (ipAddress = 2, port = 3, messageStatus = 4, and
+ * ssid = 2 ... access_point_type = 6), and it also reads SUCCESS as 12 rather
+ * than 0.  Both sources agree on the field *order* and disagree on the numbers,
+ * and a phone that receives the wrong numbers does not complain: it ignores the
+ * message and the session dies as a timeout.  So the codec does not pick one:
+ *  - it reads the numbering out of the phone's first message (a varint at field
+ *    1 is the guide's status, a varint at field 4 or field 2 is the APK's) and
+ *    adopts it for everything it sends afterwards;
+ *  - aa_btboot_set_field_offset pins a numbering when a test has to force one.
+ * The default is the guide's, because that write-up came from a working Pi
+ * installation and the vectors in this tree were taken from it.
+ *
  * Two deliberately explicit choices, because the guide does not settle them:
  *   - whether the length field counts the message id as well as the body.  This
  *     codec defaults to "yes" (2 + body) and exposes one boolean (see
@@ -64,6 +77,14 @@ extern "C" {
 #define AA_BTBOOT_SECURITY_WPA2_PERSONAL 8u
 #define AA_BTBOOT_AP_STATIC 0u
 #define AA_BTBOOT_AP_DYNAMIC 1u
+
+/* Which protobuf field numbering the session uses (see above). */
+#define AA_BTBOOT_FIELDS_GUIDE 0u
+#define AA_BTBOOT_FIELDS_APK 1u
+
+/* The APK-derived reference calls SUCCESS 12 where the guide says 0. */
+#define AA_BTBOOT_STATUS_SUCCESS_GUIDE 0u
+#define AA_BTBOOT_STATUS_SUCCESS_APK 12u
 
 #define AA_BTBOOT_MAX_IP 15u
 #define AA_BTBOOT_MAX_SSID 32u
@@ -109,6 +130,8 @@ typedef struct {
     aa_btboot_info info;
     bool credentials_set;
     bool length_includes_message_id;
+    uint8_t field_offset;
+    bool field_offset_pinned;
     uint32_t ignored;
     uint32_t errors;
 } aa_btboot;
@@ -130,6 +153,13 @@ aa_btboot_status aa_btboot_unpack(const uint8_t *buf, size_t len, bool length_in
 /* Change the framing reading for this session (default: the length counts the
  * message id).  Set it before aa_btboot_begin. */
 void aa_btboot_set_framing(aa_btboot *boot, bool length_includes_message_id);
+
+/* Pin the field numbering instead of reading it from the phone.  Offset 0 is
+ * the guide's (fields from 1), offset 1 the APK's (from 2). */
+void aa_btboot_set_field_offset(aa_btboot *boot, uint8_t offset);
+
+/* The numbering this session is using, after any adoption from the phone. */
+uint8_t aa_btboot_field_offset(const aa_btboot *boot);
 
 /* Emit the start request (stage 1) and move to START_SENT. */
 aa_btboot_status aa_btboot_begin(aa_btboot *boot, const aa_btboot_start *start, uint8_t *packet,

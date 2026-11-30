@@ -91,6 +91,15 @@ cat > "$BIN/mount" <<'EOF'
 #!/bin/sh
 exit 0
 EOF
+cat > "$BIN/arecord" <<'EOF'
+#!/bin/sh
+case "$1" in
+    -l) echo "card 1: Loopback [Loopback], device 1: Loopback PCM"; exit 0 ;;
+    -L) echo "hw:CARD=Loopback,DEV=1"; exit 0 ;;
+esac
+case "$*" in *Loopback*) exit 0 ;; esac
+exit 1
+EOF
 chmod 755 "$BIN"/*
 
 STUB_LOG="$WORK/stubs.log"
@@ -130,6 +139,11 @@ grep -q 'status=OK' "$RESULT" || { cat "$RESULT"; fail "status not OK"; }
 grep -q 'inject=tile+page' "$RESULT" || { cat "$RESULT"; fail "tile not injected"; }
 if grep -q 'smack_check=mismatch' "$RESULT"; then cat "$RESULT"; fail "smack mismatch"; fi
 pass "installer result: status=OK inject=tile+page"
+[ -f "$RW/audio_probe.txt" ] || fail "audio probe did not run"
+grep -q "verified loopback/monitor" "$RW/audio_probe.txt" || fail "safe loopback source was not verified"
+grep -q "audio_cmd=arecord -q -D hw:CARD=Loopback,DEV=1" "$RW/config.conf" || fail "verified audio source was not persisted"
+[ -f "$STAGE/ambient_audio_probe.txt" ] || fail "audio probe report was not copied to stick"
+pass "audio probe selects only verified loopback and exports its report"
 
 for f in HomeScreen/AmbientPage.qml component/AmbientTile.qml component/AmbientSlider.qml; do
     [ -f "$QML/$f" ] || fail "missing installed file: $f"

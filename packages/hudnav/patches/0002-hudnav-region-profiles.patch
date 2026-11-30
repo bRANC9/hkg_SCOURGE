@@ -1,0 +1,666 @@
+diff --git a/bootguard/hudnav-bootguard.sh b/bootguard/hudnav-bootguard.sh
+index 1b098ca..296df88 100644
+--- a/bootguard/hudnav-bootguard.sh
++++ b/bootguard/hudnav-bootguard.sh
+@@ -16,12 +16,13 @@ AL="$R/app/bin/AppLauncher.sh"
+ CPU="$R/lib/systemd/system/carplay_iAP2.service"
+ PRE="$R/etc/ld.so.preload"
+ HN="$R/rw_data/hudnav"
++[ ! -f "$HN/target.env" ] || . "$HN/target.env"
+ BK="$HN/backup"
+ INFO="$R/log_data/backtrace/AppManager_info.txt"
+ DEREG="$R/log_data/backtrace/AppManager_deregister.txt"
+ IDX="$R/Data/mnt-wt/shared/public/resource-table-cfg.itz"
+-STOCK_AL="${HUDNAV_PIN_AL:-dc9487eb2f18218f20715881ea80011e597a29b778fc37ba754d90a8c4d4e39d}"
+-STOCK_CP="${HUDNAV_PIN_CP:-f7cf915509005a4aaa18d09e3a6ccd0abdd72ef2b2816641ea9a592a1e3f4495}"
++STOCK_AL="${HUDNAV_PIN_AL:-}"
++STOCK_CP="${HUDNAV_PIN_CP:-}"
+ 
+ shaof() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+ 
+@@ -65,6 +66,8 @@ readfails() {
+ 
+ # Same revert as recovery/run_stuff.sh. Never deletes anything, never reboots.
+ rollback() {
++  [ -n "$STOCK_AL" ] && [ -n "$STOCK_CP" ] || {
++    log "REFUSE: stock pins missing (target.env/HUDNAV_PIN_AL/HUDNAV_PIN_CP)"; return 1; }
+   RW=0
+   if [ -z "$R" ]; then
+     if mount -o remount,rw / 2>&1; then RW=1; log "remount rw: ok"; else log "remount rw: FAILED (continuing)"; fi
+@@ -149,7 +152,7 @@ early() {
+   if [ -f "$S/pending" ]; then f=$((f + 1)); fi
+   if [ "$f" -ge 2 ]; then
+     log "early: rollback (fails=$f, pending present)"
+-    rollback
++    rollback || { log "rollback failed; leaving guard armed"; exit 1; }
+     printf '%s two consecutive boots without home-screen confirmation (fails=%s); rollback performed\n' "$(date)" "$f" > "$S/rolled_back"
+     log "rolled_back written; guard disarmed"
+     rm -f "$S/armed" "$S/pending"
+diff --git a/persist/hudnav-premount.sh b/persist/hudnav-premount.sh
+index a68a93f..08d28a9 100644
+--- a/persist/hudnav-premount.sh
++++ b/persist/hudnav-premount.sh
+@@ -30,6 +30,9 @@ set -u
+ PATH="${HUDNAV_PATH_PREPEND:+$HUDNAV_PATH_PREPEND:}/bin:/sbin:/usr/bin:/usr/sbin"
+ R="${HUDNAV_ROOT:-}"
+ KIT="$R/rw_data/hudnav"
++[ ! -f "$KIT/target.env" ] || . "$KIT/target.env"
++[ "${HUDNAV_REFERENCE_BUILD:-0}" != 1 ] || [ "${HUDNAV_ALLOW_REFERENCE:-0}" = 1 ] || {
++  echo "REFUSE: reference profile requires HUDNAV_ALLOW_REFERENCE=1 for host tests" >&2; exit 0; }
+ BIN="$KIT/bin"
+ PRE="$R/etc/ld.so.preload"
+ MOUNTS="$R/proc/mounts"
+@@ -41,7 +44,7 @@ AP_COPY="$BIN/AppProjection.aa"
+ AP_SO="$BIN/aa_shim.so"
+ AP_SUMS="$BIN/SHA256SUMS"
+ AP_SWITCH="$KIT/aa-nav-enable"
+-AP_PIN="${HUDNAV_PIN_AP:-726c69ce627e9183771d11bdfac9acf9d92286a9b6c1a0d88bfbd6b5ac5a7d50}"
++AP_PIN="${HUDNAV_PIN_AP:-}"
+ 
+ CP="$R/app/bin/iAP2Service-2.0"
+ CP_COPY="$BIN/iAP2Service-2.0.cp"
+@@ -49,7 +52,7 @@ CP_SO="$BIN/cp_rg.so"
+ CP_SUMS="$BIN/SHA256SUMS.cp"
+ CP_SWITCH="$KIT/cp-enabled"
+ CP_GATE="$KIT/cp-rg-enable"
+-CP_PIN="${HUDNAV_PIN_CP:-e663d5129177a8bd241cb875e36ec5e507d39a2c8111216acafc272bdc3fa88b}"
++CP_PIN="${HUDNAV_PIN_CP:-}"
+ 
+ shaof() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+ 
+diff --git a/persist/install-persist.sh b/persist/install-persist.sh
+index dbc331e..8432fcd 100644
+--- a/persist/install-persist.sh
++++ b/persist/install-persist.sh
+@@ -38,6 +38,11 @@ for f in hudnav-aa-boot.sh hudnav-premount.sh hudnav-bootguard.sh hudnav-storegu
+     [ -f "$BIN/$f" ] || fail "missing $BIN/$f"
+ done
+ (cd "$BIN" && sha256sum -c SHA256SUMS >/dev/null 2>&1) || fail "kit does not match $BIN/SHA256SUMS"
++[ -f "$KIT/target.env" ] || fail "missing $KIT/target.env"
++. "$KIT/target.env"
++[ "${HUDNAV_REFERENCE_BUILD:-0}" != 1 ] || [ "${HUDNAV_ALLOW_REFERENCE:-0}" = 1 ] || \
++  fail "reference profile is host-test only; build with an explicit HUDNAV_TARGET_ID"
++[ -n "${HUDNAV_PIN_AP:-}" ] && [ -n "${HUDNAV_PIN_CP:-}" ] || fail "target.env has no AP/CP stock pins"
+ sh "$BIN/hudnav-storeguard.sh" status 2>/dev/null | grep -q 'live resource-table-cfg.itz: valid' || fail "settings index not healthy; not installing"
+ for u in $UNITS; do [ -e "$SD/$u" ] && fail "$SD/$u already exists (run uninstall-persist.sh first)"; done
+ echo "preflight OK: no preload, kit verified, settings store healthy, units not yet installed"
+diff --git a/recovery/run_stuff.sh b/recovery/run_stuff.sh
+index 9542dda..307287e 100644
+--- a/recovery/run_stuff.sh
++++ b/recovery/run_stuff.sh
+@@ -31,12 +31,13 @@ mkdir -p "$D" 2>/dev/null || { D=/tmp/hudnav_diag_v4; mkdir -p "$D"; }
+ echo "loader ran: $(date) mark=$MARK uid=$(id -u) USB_DIR=${USB_DIR:-unset}" > "$D/00_loader_ran.txt"
+ sync
+ 
+-STOCK_AL="${HUDNAV_PIN_AL:-dc9487eb2f18218f20715881ea80011e597a29b778fc37ba754d90a8c4d4e39d}"
+-STOCK_CP="${HUDNAV_PIN_CP:-f7cf915509005a4aaa18d09e3a6ccd0abdd72ef2b2816641ea9a592a1e3f4495}"
++STOCK_AL="${HUDNAV_PIN_AL:-}"
++STOCK_CP="${HUDNAV_PIN_CP:-}"
+ AL="$R/app/bin/AppLauncher.sh"
+ CPU="$R/lib/systemd/system/carplay_iAP2.service"
+ PRE="$R/etc/ld.so.preload"
+ HN="$R/rw_data/hudnav"
++[ ! -f "$HN/target.env" ] || . "$HN/target.env"
+ BK="$HN/backup"
+ DONE="$R/rw_data/hudnav_recover_v4.done"
+ 
+@@ -73,6 +74,11 @@ if [ -f "$DONE" ]; then
+   exit 0
+ fi
+ 
++[ -n "$STOCK_AL" ] && [ -n "$STOCK_CP" ] || {
++  echo "REFUSE: stock pins missing; supply target.env or HUDNAV_PIN_AL/HUDNAV_PIN_CP" >&2
++  exit 1
++}
++
+ LOGR="$D/05_revert.txt"
+ {
+   echo "== revert $(date) =="
+diff --git a/recovery/ssh_revert.sh b/recovery/ssh_revert.sh
+index 3397158..c97c311 100644
+--- a/recovery/ssh_revert.sh
++++ b/recovery/ssh_revert.sh
+@@ -10,12 +10,13 @@
+ # Never reboots; never deletes anything except /etc/ld.so.preload (and its own /tmp scratch file).
+ set -u
+ R="${HUDNAV_ROOT:-}"
+-STOCK_AL="${HUDNAV_PIN_AL:-dc9487eb2f18218f20715881ea80011e597a29b778fc37ba754d90a8c4d4e39d}"
+-STOCK_CP="${HUDNAV_PIN_CP:-f7cf915509005a4aaa18d09e3a6ccd0abdd72ef2b2816641ea9a592a1e3f4495}"
++STOCK_AL="${HUDNAV_PIN_AL:-}"
++STOCK_CP="${HUDNAV_PIN_CP:-}"
+ PRE="$R/etc/ld.so.preload"
+ AL="$R/app/bin/AppLauncher.sh"
+ CPU="$R/lib/systemd/system/carplay_iAP2.service"
+ HN="$R/rw_data/hudnav"
++[ ! -f "$HN/target.env" ] || . "$HN/target.env"
+ TMP="${TMPDIR:-/tmp}/hudnav_revert.$$"
+ 
+ APPLY=0
+@@ -87,6 +88,10 @@ if [ "$APPLY" = 0 ]; then
+ fi
+ 
+ # ---- APPLY MODE: the verified steps, in order, one line per step ----
++[ -n "$STOCK_AL" ] && [ -n "$STOCK_CP" ] || {
++  echo "REFUSE: stock pins missing; supply target.env or HUDNAV_PIN_AL/HUDNAV_PIN_CP" >&2
++  exit 1
++}
+ 
+ # 1. make / writable (skipped in test mode)
+ if [ -n "$R" ]; then
+diff --git a/scripts/aa-session.sh b/scripts/aa-session.sh
+index b0c4894..58350dd 100644
+--- a/scripts/aa-session.sh
++++ b/scripts/aa-session.sh
+@@ -23,12 +23,16 @@ PATH="${HUDNAV_PATH_PREPEND:+$HUDNAV_PATH_PREPEND:}/bin:/sbin:/usr/bin:/usr/sbin
+ R="${HUDNAV_ROOT:-}"
+ P="$R/app/bin/AppProjection"
+ BIN="$R/rw_data/hudnav/bin"
++[ ! -f "$BIN/target.env" ] || . "$BIN/target.env"
++[ ! -f "$BIN/../target.env" ] || . "$BIN/../target.env"
++[ "${HUDNAV_REFERENCE_BUILD:-0}" != 1 ] || [ "${HUDNAV_ALLOW_REFERENCE:-0}" = 1 ] || {
++  echo "REFUSED: reference profile requires HUDNAV_ALLOW_REFERENCE=1 for host tests" >&2; exit 1; }
+ COPY="$BIN/AppProjection.aa"
+ SHIM="$BIN/aa_shim.so"
+ SUMS="$BIN/SHA256SUMS"
+ PRE="$R/etc/ld.so.preload"
+ MOUNTS="$R/proc/mounts"
+-PIN="${HUDNAV_PIN_AP:-726c69ce627e9183771d11bdfac9acf9d92286a9b6c1a0d88bfbd6b5ac5a7d50}"
++PIN="${HUDNAV_PIN_AP:-}"
+ NAV_ENABLE="$R/rw_data/hudnav/aa-nav-enable"
+ NAV_TRACE="$R/rw_data/hudnav/aa-trace"
+ TRIES="${HUDNAV_RESTART_TRIES:-30}"
+diff --git a/scripts/build-aa-diagnostic.sh b/scripts/build-aa-diagnostic.sh
+index 0a4d548..baddce8 100644
+--- a/scripts/build-aa-diagnostic.sh
++++ b/scripts/build-aa-diagnostic.sh
+@@ -4,14 +4,26 @@
+ # TARGET: AU Linux Gen5W 260319, x86-64, glibc 2.25
+ set -eu
+ cd "$(dirname "$0")/.."
+-name=aa-diagnostic-260319
++TARGET_ID="${HUDNAV_TARGET_ID:-}"
++name=aa-diagnostic-${TARGET_ID##*.}
++[ -n "$TARGET_ID" ] || name=aa-diagnostic-reference
+ kit=out/$name
+ mkdir -p "$kit" build
+ CC=${CC:-gcc}
+ # aa_shim.c reads its mangled symbol names from the generated profile header.
+-PROFILE="${PROFILE:-profiles/NE_E.AUS.S5W_L.001.001.260319.json}"
++PROFILE="${PROFILE:-}"
++REFERENCE="${HUDNAV_REFERENCE_BUILD:-0}"
++if [ -z "$PROFILE" ]; then
++    [ "$REFERENCE" = 1 ] || { echo "ERROR: set PROFILE for a deployable build" >&2; exit 2; }
++    PROFILE=profiles/NE_E.AUS.S5W_L.001.001.260319.json
++fi
++set --
++[ -z "$TARGET_ID" ] || set -- --target-id "$TARGET_ID"
++[ "$REFERENCE" != 1 ] || set -- "$@" --reference
++python3 -I tools/profile_env.py --profile "$PROFILE" --output "$kit/target.env" \
++    --sha256-output "$kit/firmware.sha256" "$@"
+ python3 -I tools/profile_to_header.py --profile "$PROFILE" --output build/fw_profile.h
+-flags="-std=c99 -O2 -Wall -Wextra -Wno-unused-parameter -D_POSIX_C_SOURCE=200809L -Ibuild"
++flags="-std=c99 -O2 -march=x86-64 -Wall -Wextra -Wno-unused-parameter -D_POSIX_C_SOURCE=200809L -Ibuild"
+ 
+ # The diagnostic daemon is static and links only the log backend.
+ $CC $flags -static -DHUDNAV_DIAGNOSTIC -o "$kit/hudnavd" \
+@@ -19,13 +31,10 @@ $CC $flags -static -DHUDNAV_DIAGNOSTIC -o "$kit/hudnavd" \
+ $CC $flags -shared -fPIC -o "$kit/aa_shim.so" src/aa_shim.c src/convert.c -ldl
+ cp scripts/run-aa-diagnostic.sh "$kit/"
+ cp scripts/aa-diagnostic.README.md "$kit/README.md"
+-cat > "$kit/firmware.sha256" <<'PINS'
+-726c69ce627e9183771d11bdfac9acf9d92286a9b6c1a0d88bfbd6b5ac5a7d50  app/bin/AppProjection
+-59c31ae0359a8720e75afc3ee3037c3c18f15ffba71347fb46dd5d9691726865  app/lib/liblinux-head-unit.so
+-PINS
++
+ (
+     cd "$kit"
+-    sha256sum hudnavd aa_shim.so run-aa-diagnostic.sh firmware.sha256 README.md > package.sha256
++    sha256sum hudnavd aa_shim.so run-aa-diagnostic.sh target.env firmware.sha256 README.md > package.sha256
+ )
+ tar -czf "out/$name.tar.gz" -C out "$name"
+ printf '%s\n' "Built $kit and out/$name.tar.gz"
+diff --git a/scripts/build.sh b/scripts/build.sh
+index 5a34219..712a8cd 100644
+--- a/scripts/build.sh
++++ b/scripts/build.sh
+@@ -8,9 +8,19 @@ mkdir -p out build
+ CC="${CC:-gcc}"
+ # All firmware-specific literals used by cp_rg.c and aa_shim.c come from this
+ # profile at build time. Override with: PROFILE=profiles/<other>.json sh scripts/build.sh
+-PROFILE="${PROFILE:-profiles/NE_E.AUS.S5W_L.001.001.260319.json}"
++PROFILE="${PROFILE:-}"
++TARGET_ID="${HUDNAV_TARGET_ID:-}"
++REFERENCE="${HUDNAV_REFERENCE_BUILD:-0}"
++if [ -z "$PROFILE" ]; then
++    [ "$REFERENCE" = 1 ] || { echo "ERROR: set PROFILE for a deployable build" >&2; exit 2; }
++    PROFILE=profiles/NE_E.AUS.S5W_L.001.001.260319.json
++fi
++set --
++[ -z "$TARGET_ID" ] || set -- --target-id "$TARGET_ID"
++[ "$REFERENCE" != 1 ] || set -- "$@" --reference
++python3 -I tools/profile_env.py --profile "$PROFILE" --output build/target.env "$@"
+ python3 -I tools/profile_to_header.py --profile "$PROFILE" --output build/fw_profile.h
+-CFLAGS="-std=c99 -O2 -Wall -Wextra -Wno-unused-parameter -D_POSIX_C_SOURCE=200809L -Ibuild"
++CFLAGS="-std=c99 -O2 -march=x86-64 -Wall -Wextra -Wno-unused-parameter -D_POSIX_C_SOURCE=200809L -Ibuild"
+ $CC $CFLAGS -o out/hudnavd src/daemon.c src/convert.c src/motion.c src/output.c src/output_can.c src/settings.c
+ # Diagnostic daemon: log backend only, CAN TX is not compiled in (no output_can.c).
+ $CC $CFLAGS -DHUDNAV_DIAGNOSTIC -o out/hudnavd-diag src/daemon.c src/convert.c src/motion.c src/output.c src/settings.c
+diff --git a/scripts/cp-session.sh b/scripts/cp-session.sh
+index a16f34c..08b7757 100644
+--- a/scripts/cp-session.sh
++++ b/scripts/cp-session.sh
+@@ -23,6 +23,10 @@ PATH="${HUDNAV_PATH_PREPEND:+$HUDNAV_PATH_PREPEND:}/bin:/sbin:/usr/bin:/usr/sbin
+ R="${HUDNAV_ROOT:-}"
+ P="$R/app/bin/iAP2Service-2.0"
+ BIN="$R/rw_data/hudnav/bin"
++[ ! -f "$BIN/target.env" ] || . "$BIN/target.env"
++[ ! -f "$BIN/../target.env" ] || . "$BIN/../target.env"
++[ "${HUDNAV_REFERENCE_BUILD:-0}" != 1 ] || [ "${HUDNAV_ALLOW_REFERENCE:-0}" = 1 ] || {
++  echo "REFUSED: reference profile requires HUDNAV_ALLOW_REFERENCE=1 for host tests" >&2; exit 1; }
+ COPY="$BIN/iAP2Service-2.0.cp"
+ LIB="$BIN/cp_rg.so"
+ SUMS="$BIN/SHA256SUMS.cp"
+@@ -31,7 +35,7 @@ MOUNTS="$R/proc/mounts"
+ GATE="$R/rw_data/hudnav/cp-rg-enable"
+ TRACE="$R/rw_data/hudnav/cp-trace"
+ UNIT=carplay_iAP2.service
+-PIN="${HUDNAV_PIN_CP:-e663d5129177a8bd241cb875e36ec5e507d39a2c8111216acafc272bdc3fa88b}"
++PIN="${HUDNAV_PIN_CP:-}"
+ TRIES="${HUDNAV_RESTART_TRIES:-30}"
+ DELAY="${HUDNAV_RESTART_DELAY:-1}"
+ 
+diff --git a/scripts/install-on-hu.sh b/scripts/install-on-hu.sh
+index 382c1dd..8adb530 100644
+--- a/scripts/install-on-hu.sh
++++ b/scripts/install-on-hu.sh
+@@ -40,10 +40,13 @@ if [ "${1:-}" = "--check" ]; then
+     exit 0
+ fi
+ 
+-for f in hudnavd hudnavd-diag hudnav-run.sh aa_shim.so cp_hook.so; do
++for f in hudnavd hudnavd-diag hudnav-run.sh aa_shim.so cp_hook.so target.env; do
+     [ -f "$SRC/$f" ] || die "kit is incomplete: $SRC/$f missing"
+ done
+ [ -x /usr/bin/dbus-send ] || die "/usr/bin/dbus-send missing"
++. "$SRC/target.env"
++[ "${HUDNAV_REFERENCE_BUILD:-0}" != 1 ] || [ "${HUDNAV_ALLOW_REFERENCE:-0}" = 1 ] || \
++  die "reference profile is host-test only; build with an explicit HUDNAV_TARGET_ID"
+ 
+ mkdir -p "$BIN" "$DEST/backup"
+ : > "$LOG"
+@@ -57,11 +60,13 @@ cp "$SRC/hudnavd-diag" "$BIN/hudnavd-diag"
+ cp "$SRC/hudnav-run.sh" "$BIN/hudnav-run.sh"
+ cp "$SRC/aa_shim.so" "$BIN/aa_shim.so"
+ cp "$SRC/cp_hook.so" "$BIN/cp_hook.so"
++cp "$SRC/target.env" "$DEST/target.env"
++chmod 644 "$DEST/target.env"
+ [ -f "$SRC/noop.so" ] && cp "$SRC/noop.so" "$BIN/noop.so"
+ chmod 755 "$BIN/hudnavd" "$BIN/hudnavd-diag" "$BIN/hudnav-run.sh"
+ chmod 644 "$BIN/aa_shim.so" "$BIN/cp_hook.so"
+ [ -f "$BIN/noop.so" ] && chmod 644 "$BIN/noop.so"
+-log "copied hudnavd/hudnavd-diag/hudnav-run.sh/aa_shim.so/cp_hook.so"
++log "copied hudnavd/hudnavd-diag/hudnav-run.sh/aa_shim.so/cp_hook.so/target.env"
+ 
+ say "2. CANService helper (verbatim dbus-send, proven basename)"
+ rm -f "$BIN/CANService"
+diff --git a/scripts/make-aa-session-kit.sh b/scripts/make-aa-session-kit.sh
+index ec5c88b..d61011c 100644
+--- a/scripts/make-aa-session-kit.sh
++++ b/scripts/make-aa-session-kit.sh
+@@ -13,13 +13,27 @@ set -eu
+ cd "$(dirname "$0")/.."
+ 
+ R="${ROOTFS:-}"
+-PIN=726c69ce627e9183771d11bdfac9acf9d92286a9b6c1a0d88bfbd6b5ac5a7d50
+ NEEDED=/rw_data/hudnav/bin/aa_shim.so
+ OUT=${1:-out/aa-session}
+ CC="${CC:-gcc}"
++PROFILE="${PROFILE:-}"
++TARGET_ID="${HUDNAV_TARGET_ID:-}"
++REFERENCE="${HUDNAV_REFERENCE_BUILD:-0}"
++if [ -z "$PROFILE" ]; then
++    [ "$REFERENCE" = 1 ] || { echo "ERROR: set PROFILE for a deployable build" >&2; exit 2; }
++    PROFILE=profiles/NE_E.AUS.S5W_L.001.001.260319.json
++fi
++set --
++[ -z "$TARGET_ID" ] || set -- --target-id "$TARGET_ID"
++[ "$REFERENCE" != 1 ] || set -- "$@" --reference
+ 
+ die() { echo "ERROR: $*" >&2; exit 1; }
+ [ -n "$R" ] || die "set ROOTFS to your own decrypted stock rootfs directory"
++mkdir -p build "$OUT"
++python3 -I tools/profile_env.py --profile "$PROFILE" --output "$OUT/target.env" "$@"
++. "$OUT/target.env"
++PIN="${HUDNAV_PIN_AP:-}"
++[ -n "$PIN" ] || die "profile has no AppProjection pin"
+ 
+ # 1. Pin the stock binary BEFORE copying anything.
+ [ -f "$R/app/bin/AppProjection" ] || die "missing $R/app/bin/AppProjection"
+@@ -46,6 +60,8 @@ count=$(readelf -d "$OUT/AppProjection.aa" 2>/dev/null | grep -c '\[/rw_data/hud
+ 
+ # 4. The existing gated shim from the car kit (T11/T11b proven artefact).
+ [ -f out/car-kit/aa_shim.so ] || die "missing out/car-kit/aa_shim.so (build it with make-car-kit.sh)"
++  [ -f out/car-kit/target.env ] && cmp -s out/car-kit/target.env "$OUT/target.env" || \
++    die "car-kit target.env differs; rebuild aa_shim.so with the same profile"
+ cp out/car-kit/aa_shim.so "$OUT/aa_shim.so"
+ chmod 755 "$OUT/aa_shim.so"
+ 
+@@ -73,7 +89,7 @@ chmod 755 "$OUT/aa-session.sh"
+ 
+ # 7. Checksums are relative to the kit directory so `cd bin && sha256sum -c` works
+ #    when the folder is copied to /rw_data/hudnav/bin on the car.
+-( cd "$OUT" && sha256sum AppProjection.aa aa_shim.so $EXTRA > SHA256SUMS )
++( cd "$OUT" && sha256sum AppProjection.aa aa_shim.so target.env $EXTRA > SHA256SUMS )
+ echo "aa-session kit: $OUT"
+ cat "$OUT/SHA256SUMS"
+ echo "AA_SESSION_KIT_DONE"
+diff --git a/scripts/make-car-kit.sh b/scripts/make-car-kit.sh
+index 2f1ea67..55ec08d 100644
+--- a/scripts/make-car-kit.sh
++++ b/scripts/make-car-kit.sh
+@@ -15,13 +15,25 @@ OUT=${1:-out/car-kit}
+ CC="${CC:-gcc}"
+ # Generate the firmware-specific C header once, at build time. The car kit
+ # itself contains no JSON reader: all runtime gates in the .so files are intact.
+-PROFILE="${PROFILE:-profiles/NE_E.AUS.S5W_L.001.001.260319.json}"
++PROFILE="${PROFILE:-}"
++TARGET_ID="${HUDNAV_TARGET_ID:-}"
++REFERENCE="${HUDNAV_REFERENCE_BUILD:-0}"
++if [ -z "$PROFILE" ]; then
++    [ "$REFERENCE" = 1 ] || { echo "ERROR: set PROFILE for a deployable build" >&2; exit 2; }
++    PROFILE=profiles/NE_E.AUS.S5W_L.001.001.260319.json
++fi
++set --
++[ -z "$TARGET_ID" ] || set -- --target-id "$TARGET_ID"
++[ "$REFERENCE" != 1 ] || set -- "$@" --reference
+ mkdir -p build
++python3 -I tools/profile_env.py --profile "$PROFILE" --output build/target.env "$@"
+ python3 -I tools/profile_to_header.py --profile "$PROFILE" --output build/fw_profile.h
+-CFLAGS="-std=c99 -O2 -Wall -Wextra -Wno-unused-parameter -D_POSIX_C_SOURCE=200809L -Ibuild"
++CFLAGS="-std=c99 -O2 -march=x86-64 -Wall -Wextra -Wno-unused-parameter -D_POSIX_C_SOURCE=200809L -Ibuild"
+ 
+ rm -rf "$OUT"
+ mkdir -p "$OUT"
++python3 -I tools/profile_env.py --profile "$PROFILE" --output "$OUT/target.env" \
++    --sha256-output "$OUT/firmware.sha256" "$@"
+ 
+ # Static: no libc version dependency on the target.
+ $CC $CFLAGS -static -o "$OUT/hudnavd" \
+@@ -66,14 +78,6 @@ for s in install-on-hu.sh aa-preload.sh cp-preload.sh ld-preload.sh hudnav-run.s
+         exit 1
+     fi
+ done
+-# Stock 260319 pins for the Phase 0 check (cd / && sha256sum -c firmware.sha256).
+-cat > "$OUT/firmware.sha256" <<'PINS'
+-726c69ce627e9183771d11bdfac9acf9d92286a9b6c1a0d88bfbd6b5ac5a7d50  app/bin/AppProjection
+-59c31ae0359a8720e75afc3ee3037c3c18f15ffba71347fb46dd5d9691726865  app/lib/liblinux-head-unit.so
+-e663d5129177a8bd241cb875e36ec5e507d39a2c8111216acafc272bdc3fa88b  app/bin/iAP2Service-2.0
+-dc9487eb2f18218f20715881ea80011e597a29b778fc37ba754d90a8c4d4e39d  app/bin/AppLauncher.sh
+-f7cf915509005a4aaa18d09e3a6ccd0abdd72ef2b2816641ea9a592a1e3f4495  lib/systemd/system/carplay_iAP2.service
+-PINS
+ chmod 755 "$OUT/install-on-hu.sh" "$OUT/aa-preload.sh" "$OUT/cp-preload.sh" "$OUT/ld-preload.sh" \
+     "$OUT/hudnav-run.sh" "$OUT/hudnav-replay.sh" "$OUT/hudnavd" "$OUT/hudnavd-diag"
+ 
+@@ -126,7 +130,8 @@ Contents
+   install-on-hu.sh   installs into /rw_data/hudnav (root, no service start)
+   aa-preload.sh      enable/disable/status/verify the AppLauncher.sh preload
+   cp-preload.sh      enable/disable/status/verify the carplay_iAP2.service preload
+-  firmware.sha256    stock 260319 pins: cd / && sha256sum -c /tmp/car-kit/firmware.sha256
++  firmware.sha256    stock pins derived from the selected profile
++  target.env        firmware identity + runtime hash pins
+ 
+ Order on the car (parked, owner present); full detail in CAR_DAY_RUNBOOK.md:
+   0. id ; cd / && sha256sum -c /tmp/car-kit/firmware.sha256
+@@ -167,7 +172,7 @@ Safety
+     feeding stdin it silently goes mute. Use hudnav-run.sh.
+ EOF
+ 
+-KIT_FILES="hudnavd hudnavd-diag aa_shim.so cp_hook.so noop.so hudnav-run.sh hudnav-replay.sh"
++KIT_FILES="hudnavd hudnavd-diag aa_shim.so cp_hook.so noop.so hudnav-run.sh hudnav-replay.sh target.env"
+ # Include replay files in the manifest only when they were supplied by the porter.
+ for f in replay-roundabout.txt replay-left.txt replay-right.txt \
+          replay-dest.txt replay-full.txt replay-clear.txt; do
+diff --git a/scripts/make-cp-session-kit.sh b/scripts/make-cp-session-kit.sh
+index 07424fc..8299802 100644
+--- a/scripts/make-cp-session-kit.sh
++++ b/scripts/make-cp-session-kit.sh
+@@ -15,13 +15,27 @@ set -eu
+ cd "$(dirname "$0")/.."
+ 
+ R="${ROOTFS:-}"
+-PIN=e663d5129177a8bd241cb875e36ec5e507d39a2c8111216acafc272bdc3fa88b
+ NEEDED=/rw_data/hudnav/bin/cp_rg.so
+ OUT=${1:-out/cp-session}
+ LIBSRC=out/cp_rg.so
++PROFILE="${PROFILE:-}"
++TARGET_ID="${HUDNAV_TARGET_ID:-}"
++REFERENCE="${HUDNAV_REFERENCE_BUILD:-0}"
++if [ -z "$PROFILE" ]; then
++    [ "$REFERENCE" = 1 ] || { echo "ERROR: set PROFILE for a deployable build" >&2; exit 2; }
++    PROFILE=profiles/NE_E.AUS.S5W_L.001.001.260319.json
++fi
++set --
++[ -z "$TARGET_ID" ] || set -- --target-id "$TARGET_ID"
++[ "$REFERENCE" != 1 ] || set -- "$@" --reference
+ 
+ die() { echo "ERROR: $*" >&2; exit 1; }
+ [ -n "$R" ] || die "set ROOTFS to your own decrypted stock rootfs directory"
++mkdir -p build "$OUT"
++python3 -I tools/profile_env.py --profile "$PROFILE" --output "$OUT/target.env" "$@"
++. "$OUT/target.env"
++PIN="${HUDNAV_PIN_CP:-}"
++[ -n "$PIN" ] || die "profile has no iAP2Service pin"
+ 
+ # 1. Pin the stock binary BEFORE copying anything.
+ [ -f "$R/app/bin/iAP2Service-2.0" ] || die "missing $R/app/bin/iAP2Service-2.0"
+@@ -31,6 +45,8 @@ echo "stock iAP2Service-2.0 pin OK: $got"
+ 
+ # 2. The library must exist and stay loadable by iAP2Service (no libdl there).
+ [ -f "$LIBSRC" ] || die "missing $LIBSRC (build it with: sh scripts/build.sh)"
++  [ -f build/target.env ] && cmp -s build/target.env "$OUT/target.env" || \
++    die "build/target.env differs; rebuild cp_rg.so with the same profile"
+ if readelf --dyn-syms -W "$LIBSRC" 2>/dev/null | grep -q ' dlsym'; then
+   die "$LIBSRC references dlsym; iAP2Service has no libdl"
+ fi
+@@ -68,7 +84,7 @@ chmod 755 "$OUT/cp-session.sh"
+ # 7. Checksums are relative to the kit directory so `cd bin && sha256sum -c SHA256SUMS.cp`
+ #    works when the folder is copied to /rw_data/hudnav/bin on the car.
+ #    NEVER write SHA256SUMS: that file belongs to the AA kit on the car.
+-( cd "$OUT" && sha256sum iAP2Service-2.0.cp cp_rg.so > SHA256SUMS.cp )
++( cd "$OUT" && sha256sum iAP2Service-2.0.cp cp_rg.so target.env > SHA256SUMS.cp )
+ echo "cp-session kit: $OUT"
+ cat "$OUT/SHA256SUMS.cp"
+ echo "wrote SHA256SUMS.cp only (the car's SHA256SUMS is shared with the AA kit)"
+diff --git a/scripts/test.sh b/scripts/test.sh
+index 17ed106..920373c 100644
+--- a/scripts/test.sh
++++ b/scripts/test.sh
+@@ -2,6 +2,9 @@
+ # SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
+ # SPDX-License-Identifier: AGPL-3.0-only
+ set -eu
++# Host tests use the AU profile only as reference data; never as a deployable target.
++export HUDNAV_REFERENCE_BUILD=1
++export HUDNAV_ALLOW_REFERENCE=1
+ cd "$(dirname "$0")/.."
+ sh scripts/build.sh
+ ./out/test_core
+@@ -18,6 +21,7 @@ python3 tests/test_handoff.py
+ python3 tests/test_aa_gate.py
+ python3 tests/test_run_wrapper.py
+ python3 tests/test_profile_to_header.py
++python3 tests/test_profile_env.py
+ python3 tests/test_port_check.py
+ sh tests/test_replay.sh
+ sh tests/test_installer.sh
+diff --git a/tests/test_installer.sh b/tests/test_installer.sh
+index e9cc008..35bffcf 100644
+--- a/tests/test_installer.sh
++++ b/tests/test_installer.sh
+@@ -26,7 +26,7 @@ sh "$T/kit/install-test.sh" > "$T/out.txt" 2>&1 || { cat "$T/out.txt"; exit 1; }
+ sh "$T/kit/install-test.sh" --check > "$T/check.txt" 2>&1
+ ! grep -q '^missing:' "$T/check.txt" || { cat "$T/check.txt"; echo "installer left files missing"; exit 1; }
+ 
+-for f in hudnavd hudnavd-diag hudnav-run.sh micom-send micom-send-tp CANService; do
++for f in hudnavd hudnavd-diag hudnav-run.sh micom-send micom-send-tp CANService target.env; do
+     [ -x "$T/rw/bin/$f" ] || { echo "not executable: $f"; exit 1; }
+ done
+ # micom-send-tp: sends only 0x6E7 arrays, in order, via SetCANTPMicomRecv; refuses anything else
+@@ -48,6 +48,7 @@ grep -q 'hudnav-run.sh run diag' "$T/rw/hudnavd.service"
+ cmp "$T/kit/hudnavd" "$T/rw/bin/hudnavd"
+ cmp "$T/kit/hudnavd-diag" "$T/rw/bin/hudnavd-diag"
+ cmp "$T/kit/hudnav-run.sh" "$T/rw/bin/hudnav-run.sh"
++cmp "$T/kit/target.env" "$T/rw/target.env"
+ # hudnavd --help prints usage and exits (the installer's smoke check must not hang).
+ "$T/rw/bin/hudnavd" --help 2>&1 | grep -q '^usage: hudnavd'
+ echo "installer test passed"
+diff --git a/tests/test_persist.sh b/tests/test_persist.sh
+index 047e3c4..d521d9c 100644
+--- a/tests/test_persist.sh
++++ b/tests/test_persist.sh
+@@ -62,12 +62,14 @@ mkkit() {   # mkkit ROOT [aa_rc] : fake car with a verified kit whose scripts re
+   cp "$P/hudnav-aa-boot.sh" "$P/hudnav-premount.sh" "$P/install-persist.sh" "$P/uninstall-persist.sh" "$P"/*.service "$b/"
+   cp "$HERE/../bootguard/hudnav-bootguard.sh" "$HERE/../storeguard/hudnav-storeguard.sh" "$b/"
+   cp "$HERE/../bootguard/hudnav-bootguard.service" "$HERE/../bootguard/hudnav-bootok.service" "$HERE/../storeguard/hudnav-storeguard.service" "$b/"
+-  (cd "$b" && sha256sum aa-session.sh hudnav-run.sh hudnavd micom-send micom-send-tp CANService AppProjection.aa aa_shim.so > SHA256SUMS)
+-  (cd "$b" && sha256sum iAP2Service-2.0.cp cp_rg.so > SHA256SUMS.cp)
+   printf 'stock AppProjection\n' > "$r/app/bin/AppProjection"
+   printf 'stock iAP2Service\n' > "$r/app/bin/iAP2Service-2.0"
+   sha256sum "$r/app/bin/AppProjection" | cut -d' ' -f1 > "$r/pin_ap"
+   sha256sum "$r/app/bin/iAP2Service-2.0" | cut -d' ' -f1 > "$r/pin_cp"
++  printf "HUDNAV_FIRMWARE_ID='TEST'\nHUDNAV_REFERENCE_BUILD='0'\nHUDNAV_PIN_AP='%s'\nHUDNAV_PIN_CP='%s'\n" \
++      "$(cat "$r/pin_ap")" "$(cat "$r/pin_cp")" > "$r/rw_data/hudnav/target.env"
++  (cd "$b" && sha256sum aa-session.sh hudnav-run.sh hudnavd micom-send micom-send-tp CANService AppProjection.aa aa_shim.so > SHA256SUMS)
++  (cd "$b" && sha256sum iAP2Service-2.0.cp cp_rg.so > SHA256SUMS.cp)
+   printf 'rootfs / ext4 ro 0 0\n' > "$r/proc/mounts"
+   for n in resource-table-cfg.itz default-data.itz configurable-default-data.itz; do printf 'KdB%s' "$n" > "$r/Data/mnt-wt/shared/public/$n"; done
+   echo "unix:abstract=/tmp/dbus-x,guid=1" > "$r/tmp/session_appmgr"
+diff --git a/tests/test_profile_env.py b/tests/test_profile_env.py
+new file mode 100644
+index 0000000..8ba18d2
+--- /dev/null
++++ b/tests/test_profile_env.py
+@@ -0,0 +1,45 @@
++#!/usr/bin/env python3
++# SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
++# SPDX-License-Identifier: AGPL-3.0-only
++"""Target/profile gate tests for the fetched HUD Nav integration."""
++import json
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++ROOT = Path(__file__).resolve().parents[1]
++TOOL = ROOT / "tools" / "profile_env.py"
++PROFILE = ROOT / "profiles" / "NE_E.AUS.S5W_L.001.001.260319.json"
++
++def run(*args):
++    return subprocess.run([sys.executable, "-I", str(TOOL), *args], capture_output=True, text=True)
++
++def main():
++    with tempfile.TemporaryDirectory(prefix="hudnav-target-") as td:
++        td = Path(td)
++        out = td / "target.env"
++        sums = td / "firmware.sha256"
++        p = run("--profile", str(PROFILE), "--output", str(out))
++        assert p.returncode == 0, p.stderr
++        assert "HUDNAV_FIRMWARE_ID=" in out.read_text()
++        p = run("--profile", str(PROFILE), "--output", str(out),
++                "--target-id", "NE_E.EUR.S5W_L.001.001.260128")
++        assert p.returncode != 0 and "does not match" in p.stderr, p.stderr
++        p = run("--profile", str(PROFILE), "--output", str(out),
++                "--sha256-output", str(sums), "--reference")
++        assert p.returncode == 0, p.stderr
++        text = out.read_text()
++        assert "HUDNAV_REFERENCE_BUILD='1'" in text
++        assert "HUDNAV_PIN_AP='" in text and "HUDNAV_PIN_CP='" in text
++        assert len(sums.read_text().splitlines()) == 6
++        bad = json.loads(PROFILE.read_text())
++        bad["firmware"]["platform"] = "S5W_M"
++        badp = td / "bad.json"
++        badp.write_text(json.dumps(bad))
++        p = run("--profile", str(badp), "--output", str(out), "--reference")
++        assert p.returncode != 0 and "S5W_L" in p.stderr, p.stderr
++    print("profile target gates passed")
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/profile_env.py b/tools/profile_env.py
+new file mode 100644
+index 0000000..cd123ca
+--- /dev/null
++++ b/tools/profile_env.py
+@@ -0,0 +1,72 @@
++#!/usr/bin/env python3
++# SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
++# SPDX-License-Identifier: AGPL-3.0-only
++"""Emit runtime target pins and a firmware.sha256 from a HUD Nav profile."""
++import argparse
++import json
++import re
++import sys
++
++SCHEMA = "hudnav-firmware-profile/1"
++HASHES = {
++    "hash.AppProjection": ("HUDNAV_PIN_AP", "app/bin/AppProjection"),
++    "hash.iAP2Service-2.0": ("HUDNAV_PIN_CP", "app/bin/iAP2Service-2.0"),
++    "hash.liblinux-head-unit.so": ("HUDNAV_PIN_LIBHEAD", "app/lib/liblinux-head-unit.so"),
++    "hash.libreceiver-lib.so": ("HUDNAV_PIN_RECEIVER", "app/lib/libreceiver-lib.so"),
++    "hash.AppLauncher.sh": ("HUDNAV_PIN_AL", "app/bin/AppLauncher.sh"),
++    "hash.carplay_iAP2.service": ("HUDNAV_PIN_CP_SERVICE", "lib/systemd/system/carplay_iAP2.service"),
++}
++
++def die(msg):
++    print("profile_env: " + msg, file=sys.stderr)
++    return 2
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--profile", required=True)
++    ap.add_argument("--output", required=True)
++    ap.add_argument("--sha256-output")
++    ap.add_argument("--target-id", default="")
++    ap.add_argument("--reference", action="store_true")
++    args = ap.parse_args()
++    try:
++        with open(args.profile, encoding="utf-8") as fh:
++            profile = json.load(fh)
++    except (OSError, ValueError) as exc:
++        return die("cannot read profile: %s" % exc)
++    if not isinstance(profile, dict) or profile.get("schema") != SCHEMA:
++        return die("unsupported profile schema")
++    firmware = profile.get("firmware") or {}
++    fwid = firmware.get("id")
++    if not isinstance(fwid, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", fwid):
++        return die("firmware.id missing or unsafe")
++    if firmware.get("platform") != "S5W_L":
++        return die("profile is not for the S5W_L x86-64 platform")
++    if args.target_id and args.target_id != fwid:
++        return die("target %s does not match profile %s" % (args.target_id, fwid))
++    items = profile.get("items") or {}
++    lines = [
++        "# Generated from %s" % args.profile,
++        "HUDNAV_FIRMWARE_ID='%s'" % fwid,
++        "HUDNAV_REFERENCE_BUILD='%s'" % ("1" if args.reference else "0"),
++    ]
++    sums = []
++    for key, (var, path) in HASHES.items():
++        row = items.get(key) or {}
++        value = row.get("value")
++        if row.get("status") != "found" or not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
++            return die("%s is not a found sha256 row" % key)
++        lines.append("%s='%s'" % (var, value))
++        sums.append("%s  %s" % (value, path))
++    try:
++        with open(args.output, "w", encoding="utf-8", newline="\n") as fh:
++            fh.write("\n".join(lines) + "\n")
++        if args.sha256_output:
++            with open(args.sha256_output, "w", encoding="utf-8", newline="\n") as fh:
++                fh.write("\n".join(sums) + "\n")
++    except OSError as exc:
++        return die("cannot write output: %s" % exc)
++    return 0
++
++if __name__ == "__main__":
++    sys.exit(main())

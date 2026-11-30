@@ -103,9 +103,13 @@ class Fixture:
         for name in ("systemctl", "sleep", "mount", "sync", "chown", "date", "getfattr", "setfattr",
                      "chsmack", "cp", "pidof", "dbus-send", "iptables", "ip6tables"):
             (self.bin / name).symlink_to(command)
-        for directory in ("etc/systemd/system", "tmp", "proc", "home", "rw_data/wifi"):
+        for directory in ("etc/systemd/system", "tmp", "proc", "proc/sys/kernel/random",
+                         "home", "rw_data/wifi", "lib/firmware/bcmdhd"):
             (self.root / directory).mkdir(parents=True, exist_ok=True)
         (self.root / "proc/mounts").write_text(f"device {self.root} ext4 rw 0 0\n")
+        (self.root / "proc/sys/kernel/random/boot_id").write_text("fixture-boot-1\n")
+        self.nvram = self.root / "lib/firmware/bcmdhd/nvram.txt"
+        self.nvram.write_text("macaddr=02:00:00:00:00:01\nccode=GB\nregrev=0\nboardtype=0x1234\n")
         (self.root / "tmp/shells").write_text("")
         for name in ("passwd.legacy", "passwd.secure"):
             (self.root / "etc" / name).write_text("root:x:0:0:root:/root:/bin/sh\n")
@@ -144,7 +148,9 @@ class Fixture:
             text = (ROOT / "scripts" / script).read_text()
             for prefix, target in [("/root/.cache", self.root / "cache"), ("/rw_data", self.root / "rw_data"),
                                    ("/home/car", self.root / "home/car"), ("/app", self.root / "app"),
-                                   ("/etc", self.root / "etc"), ("/proc", self.root / "proc"), ("/tmp", self.root / "tmp")]:
+                                   ("/etc", self.root / "etc"), ("/proc", self.root / "proc"),
+                                   ("/lib/firmware", self.root / "lib/firmware"),
+                                   ("/lib/modules", self.root / "lib/modules"), ("/tmp", self.root / "tmp")]:
                 # A placeholder prevents replacement of '/tmp' inside our own
                 # already-expanded fixture directory path.
                 text = re.sub(re.escape(prefix) + r"(?=/|[^A-Za-z0-9_]|$)",
@@ -153,7 +159,7 @@ class Fixture:
             (self.path / script).write_text(text)
         self.env = dict(os.environ, FIXTURE=str(self.path), WIFI_PATH=str(self.bin) + ":/usr/bin:/bin",
                         INSTALL_IO_ROOT=str(self.root), INSTALL_IO_MOUNTS=str(self.root / "proc/mounts"),
-                        USB_DIR=str(self.usb), WIFI_RW_DIR=str(self.rw),
+                        USB_DIR=str(self.usb), WIFI_RW_DIR=str(self.rw), WIFI_NVRAM_FILE=str(self.nvram),
                         WIFI_QML_ROOT=str(self.qml.parent), WIFI_SERVICE=str(self.root / "etc/systemd/system/wifi-daemon.service"))
 
     def manifest(self):
@@ -166,12 +172,85 @@ class Fixture:
         if failure in ("label", "qml-label"):
             (self.root / "proc/mounts").write_text(f"device {self.root} ext4 rw 0 0\nsmackfs /sys/fs/smackfs smackfs rw 0 0\n")
         script = self.path / ("run_stuff_restore.sh" if restore else "run_stuff.sh")
-        result = subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True, timeout=25)
+        result = subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True, timeout=60)
         report = (self.usb / "run_stuff_result.txt").read_text()
         if success:
             assert result.returncode == 0 and "status=OK" in report, (report, result.stderr, (self.rw / "install.log").read_text())
+            aa_source = self.usb / "payload/bin/aa_dump.target"
+            if aa_source.is_file():
+                aa_installed = self.rw / "bin/aa_dump.target"
+                assert aa_installed.is_file() and aa_installed.read_bytes() == aa_source.read_bytes(), "AA diagnostic target was not staged"
         else:
             assert result.returncode != 0 and "status=FAIL" in report, (report, result.stderr)
+
+    def run_vendor_dump(self):
+        module = self.path / "bcmdhd.ko"
+        module.write_bytes(b"fixture kernel module\x00\x01")
+        cfg80211 = self.path / "cfg80211.ko"
+        cfg80211.write_bytes(b"fixture cfg80211 module\x00\x04")
+        modinfo = self.bin / "modinfo"
+        modinfo.write_text("#!/bin/sh\nif [ \"$1\" = -n ]; then\n  case \"$2\" in bcmdhd) printf '%s\\n' \"$FIXTURE/bcmdhd.ko\";; cfg80211) printf '%s\\n' \"$FIXTURE/cfg80211.ko\";; esac\nelse\n  printf 'module=%s version=fixture\\n' \"$1\"\nfi\n")
+        modinfo.chmod(0o755)
+        uname = self.bin / "uname"
+        uname.write_text("#!/bin/sh\n[ \"$1\" = -r ] && echo fixture-kernel || echo fixture\n")
+        uname.chmod(0o755)
+        iw = self.bin / "iw"
+        iw.write_text("#!/bin/sh\nprintf 'fixture iw %s\\n' \"$*\"\n")
+        iw.chmod(0o755)
+        dmesg = self.bin / "dmesg"
+        dmesg.write_text("#!/bin/sh\nprintf '[1.0] bcmdhd: ready aa:bb:cc:dd:ee:ff\\n[1.1] unrelated private line\\n'\n")
+        dmesg.chmod(0o755)
+        wl = self.bin / "wl"
+        wl.write_bytes(b"fixture wl tool\x00\x02")
+        wl.chmod(0o755)
+        firmware = self.root / "lib/firmware/bcmdhd/rtecdc.bin"
+        firmware.write_bytes(b"fixture firmware\x00\x03")
+        moddir = self.root / "lib/modules/fixture-kernel"
+        moddir.mkdir(parents=True)
+        (moddir / "modules.dep").write_text("bcmdhd.ko: cfg80211.ko\n")
+        (moddir / "modules.alias").write_text("alias platform:bcmdhd bcmdhd\n")
+        (self.root / "proc/modules").write_text("bcmdhd 123 0 - Live 0x1000\ncfg80211 456 1 bcmdhd, Live 0x2000\n")
+        modprobe = self.root / "etc/modprobe.d"
+        modprobe.mkdir(parents=True)
+        (modprobe / "90-scourge-regdom.conf").write_text("options cfg80211 ieee80211_regdom=HU\n")
+        (self.usb / "dump_wifi_vendor").touch()
+        with (self.root / "proc/mounts").open("a") as mounts:
+            mounts.write(f"usb-device {self.usb} vfat rw 0 0\n")
+        script = self.path / "run_stuff.sh"
+        before_state = (self.path / "system-state.json").read_bytes()
+        result = subprocess.run(["sh", str(script)], env=self.env,
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        dump = self.usb / "wifi_vendor_dump"
+        assert (dump / "bcmdhd.ko").read_bytes() == module.read_bytes()
+        assert (dump / "cfg80211.ko").read_bytes() == cfg80211.read_bytes()
+        assert (dump / "wl").read_bytes() == wl.read_bytes()
+        assert (dump / "rtecdc.bin").read_bytes() == firmware.read_bytes()
+        assert (dump / "nvram.txt").read_bytes() == self.nvram.read_bytes()
+        assert (dump / "modules.dep").read_text() == "bcmdhd.ko: cfg80211.ko\n"
+        assert (dump / "modules.alias").read_text() == "alias platform:bcmdhd bcmdhd\n"
+        assert (dump / "modprobe_90-scourge-regdom.conf").read_text().endswith("ieee80211_regdom=HU\n")
+        modules_report = (dump / "runtime_modules.txt").read_text()
+        assert "bcmdhd size=123 refs=0 users=- state=Live" in modules_report
+        assert "0x1000" not in modules_report and "0x2000" not in modules_report
+        assert (dump / "runtime_iw_phy.txt").read_text().strip() == "fixture iw phy"
+        assert (dump / "runtime_iw_reg_get.txt").read_text().strip() == "fixture iw reg get"
+        dmesg_report = (dump / "runtime_dmesg_wifi.txt").read_text()
+        assert "bcmdhd: ready <mac>" in dmesg_report and "unrelated private line" not in dmesg_report
+        report = (dump / "manifest.txt").read_text()
+        assert "mode=read-only" in report and "warning=nvram.txt" in report
+        assert "file_bcmdhd.ko_hash=sha256:" in report
+        assert "file_cfg80211.ko_hash=sha256:" in report
+        assert not (self.rw / "install.log").exists()
+        assert not (self.usb / "run_stuff_result.txt").exists()
+        assert (self.path / "system-state.json").read_bytes() == before_state
+        snapshot = {p.relative_to(dump).as_posix(): p.read_bytes()
+                    for p in dump.rglob("*") if p.is_file()}
+        result = subprocess.run(["sh", str(script)], env=self.env,
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        assert snapshot == {p.relative_to(dump).as_posix(): p.read_bytes()
+                           for p in dump.rglob("*") if p.is_file()}, "dump rerun changed stick contents"
 
     def assert_qml_original(self):
         for relative, contents in self.original_qml.items():
@@ -179,7 +258,58 @@ class Fixture:
 
 
 with tempfile.TemporaryDirectory(prefix="wifi-install-", dir="/tmp/opencode") as directory:
-    if KIND == "ownership":
+    if KIND == "vendor-dump":
+        fixture = Fixture(directory)
+        fixture.run_vendor_dump()
+        print("PASS: vendor dump copies only to the mounted stick and is stable on rerun")
+    elif KIND == "nvram":
+        def arm(fixture):
+            regd = fixture.usb / "payload/bin/regd"
+            regd.write_text('#!/bin/sh\n[ "$1" = "--explain" ] && [ -f "$FIXTURE/regd-pass" ] && exit 0\nexit 7\n')
+            regd.chmod(0o755)
+            fixture.manifest()
+            (fixture.usb / "nvram_hu_trial").write_text("HU\n")
+
+        def invoke(fixture, boot_id):
+            env = dict(fixture.env, WIFI_BOOT_ID=boot_id, FAIL_POINT="")
+            result = subprocess.run(["sh", str(fixture.path / "run_stuff.sh")], env=env,
+                                    capture_output=True, text=True, timeout=90)
+            report = (fixture.usb / "run_stuff_result.txt").read_text()
+            assert result.returncode == 0, (result.stderr, report)
+            return report
+
+        fixture = Fixture(directory)
+        arm(fixture)
+        original = fixture.nvram.read_bytes()
+        report = invoke(fixture, "boot-one")
+        assert "status=REBOOT_REQUIRED" in report and "nvram_test=staged" in report, report
+        assert "ccode=HU\n" in fixture.nvram.read_text()
+        assert "regrev=0\n" in fixture.nvram.read_text()
+        assert fixture.nvram.read_bytes() != original
+        assert (fixture.rw / "backup/nvram.txt.before-hu").read_bytes() == original
+        assert (fixture.usb / "nvram.txt.before-hu").read_bytes() == original
+        report = invoke(fixture, "boot-two")
+        assert "status=REBOOT_REQUIRED" in report and "nvram_test=restored-no-5ghz" in report, report
+        assert fixture.nvram.read_bytes() == original
+        assert not (fixture.usb / "nvram_hu_trial").exists()
+        print("PASS: NVRAM HU trial backs up, stages, then restores when 5 GHz power is absent")
+
+        with tempfile.TemporaryDirectory(prefix="wifi-nvram-pass-", dir="/tmp/opencode") as passed_dir:
+            passed = Fixture(passed_dir)
+            arm(passed)
+            original = passed.nvram.read_bytes()
+            assert "nvram_test=staged" in invoke(passed, "boot-one")
+            (passed.path / "regd-pass").touch()
+            report = invoke(passed, "boot-two")
+            assert "nvram_test=passed" in report, report
+            assert "ccode=HU\n" in passed.nvram.read_text()
+            assert not (passed.usb / "nvram_hu_trial").exists()
+            (passed.usb / "nvram_hu_restore").touch()
+            report = invoke(passed, "boot-three")
+            assert "status=REBOOT_REQUIRED" in report and "nvram_test=restored-by-request" in report, report
+            assert passed.nvram.read_bytes() == original
+            print("PASS: a successful NVRAM trial can still be manually rolled back")
+    elif KIND == "ownership":
         fixture = Fixture(directory, existing=True)
         original_keys = "fixture-owner-public-key\n"
         for relative in ("ssh/authorized_keys", "home/.ssh/authorized_keys"):

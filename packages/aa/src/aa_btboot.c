@@ -160,8 +160,8 @@ void aa_btboot_set_framing(aa_btboot *boot, bool length_includes_message_id)
     boot->length_includes_message_id = length_includes_message_id;
 }
 
-static aa_btboot_status encode_start_body(const aa_btboot_start *start, uint8_t *body,
-                                          size_t body_cap, size_t *body_len)
+static aa_btboot_status encode_start_body(const aa_btboot_start *start, uint8_t offset,
+                                          uint8_t *body, size_t body_cap, size_t *body_len)
 {
     if (start == NULL || body == NULL || body_len == NULL)
         return AA_BTBOOT_ERR_ARGUMENT;
@@ -172,15 +172,15 @@ static aa_btboot_status encode_start_body(const aa_btboot_start *start, uint8_t 
 
     aa_proto_writer writer;
     aa_proto_writer_init(&writer, body, body_cap);
-    if (aa_proto_put_string_field(&writer, 1u, start->ip) != AA_PROTO_OK)
+    if (aa_proto_put_string_field(&writer, 1u + offset, start->ip) != AA_PROTO_OK)
         return AA_BTBOOT_ERR_BUFFER;
-    if (aa_proto_put_varint_field(&writer, 2u, start->port) != AA_PROTO_OK)
+    if (aa_proto_put_varint_field(&writer, 2u + offset, start->port) != AA_PROTO_OK)
         return AA_BTBOOT_ERR_BUFFER;
     *body_len = aa_proto_writer_len(&writer);
     return AA_BTBOOT_OK;
 }
 
-static aa_btboot_status encode_info_body(const aa_btboot_info *info, uint8_t *body,
+static aa_btboot_status encode_info_body(const aa_btboot_info *info, uint8_t offset, uint8_t *body,
                                          size_t body_cap, size_t *body_len)
 {
     const aa_btboot_status valid = validate_info(info);
@@ -191,27 +191,41 @@ static aa_btboot_status encode_info_body(const aa_btboot_info *info, uint8_t *bo
 
     aa_proto_writer writer;
     aa_proto_writer_init(&writer, body, body_cap);
-    if (aa_proto_put_string_field(&writer, 1u, info->ssid) != AA_PROTO_OK)
+    if (aa_proto_put_string_field(&writer, 1u + offset, info->ssid) != AA_PROTO_OK)
         return AA_BTBOOT_ERR_BUFFER;
-    if (aa_proto_put_string_field(&writer, 2u, info->key) != AA_PROTO_OK)
+    if (aa_proto_put_string_field(&writer, 2u + offset, info->key) != AA_PROTO_OK)
         return AA_BTBOOT_ERR_BUFFER;
-    if (aa_proto_put_string_field(&writer, 3u, info->bssid) != AA_PROTO_OK)
+    if (aa_proto_put_string_field(&writer, 3u + offset, info->bssid) != AA_PROTO_OK)
         return AA_BTBOOT_ERR_BUFFER;
-    if (aa_proto_put_varint_field(&writer, 4u, info->security_mode) != AA_PROTO_OK)
+    if (aa_proto_put_varint_field(&writer, 4u + offset, info->security_mode) != AA_PROTO_OK)
         return AA_BTBOOT_ERR_BUFFER;
-    if (aa_proto_put_varint_field(&writer, 5u, info->ap_type) != AA_PROTO_OK)
+    if (aa_proto_put_varint_field(&writer, 5u + offset, info->ap_type) != AA_PROTO_OK)
         return AA_BTBOOT_ERR_BUFFER;
     *body_len = aa_proto_writer_len(&writer);
     return AA_BTBOOT_OK;
 }
 
-static aa_btboot_status decode_status(const uint8_t *body, size_t body_len, uint32_t *status)
+/* Read the status varint and work out which numbering the phone is using: a
+ * varint at field 1 is the guide's status, one at field 4 or field 2 is the
+ * APK's.  When both readings are present the one the session already expects
+ * wins, so an already-working pairing is not disturbed mid-session. */
+static aa_btboot_status decode_status(const uint8_t *body, size_t body_len, uint8_t expected,
+                                      uint32_t *status, uint8_t *detected)
 {
+    uint32_t value_one = 0u;
+    uint32_t value_two = 0u;
+    uint32_t value_four = 0u;
+    bool seen_one = false;
+    bool seen_two = false;
+    bool seen_four = false;
+
     if (body == NULL && body_len != 0u)
         return AA_BTBOOT_ERR_ARGUMENT;
+    if (status == NULL || detected == NULL)
+        return AA_BTBOOT_ERR_ARGUMENT;
+
     aa_proto_iter iter;
     aa_proto_iter_init(&iter, body, body_len);
-    bool have_status = false;
     for (;;) {
         uint32_t field = 0u;
         uint8_t wire = 0u;
@@ -220,20 +234,78 @@ static aa_btboot_status decode_status(const uint8_t *body, size_t body_len, uint
             break;
         if (proto_status != AA_PROTO_OK)
             return AA_BTBOOT_ERR_FIELD;
-        if (field == 1u && wire == AA_PROTO_WIRE_VARINT) {
+        if ((field == 1u || field == 2u || field == 4u) && wire == AA_PROTO_WIRE_VARINT) {
             uint64_t value = 0u;
             if (aa_proto_read_varint(&iter, &value) != AA_PROTO_OK)
                 return AA_BTBOOT_ERR_FIELD;
             if (value > 0xFFFFFFFFu)
                 return AA_BTBOOT_ERR_FIELD;
-            *status = (uint32_t)value;
-            have_status = true;
+            if (field == 1u) {
+                value_one = (uint32_t)value;
+                seen_one = true;
+            } else if (field == 2u) {
+                value_two = (uint32_t)value;
+                seen_two = true;
+            } else {
+                value_four = (uint32_t)value;
+                seen_four = true;
+            }
             continue;
         }
         if (aa_proto_skip(&iter, wire) != AA_PROTO_OK)
             return AA_BTBOOT_ERR_FIELD;
     }
-    return have_status ? AA_BTBOOT_OK : AA_BTBOOT_ERR_FIELD;
+
+    if (expected == AA_BTBOOT_FIELDS_APK) {
+        if (seen_four) {
+            *status = value_four;
+            *detected = AA_BTBOOT_FIELDS_APK;
+            return AA_BTBOOT_OK;
+        }
+        if (seen_two) {
+            *status = value_two;
+            *detected = AA_BTBOOT_FIELDS_APK;
+            return AA_BTBOOT_OK;
+        }
+    }
+    if (seen_one) {
+        *status = value_one;
+        *detected = AA_BTBOOT_FIELDS_GUIDE;
+        return AA_BTBOOT_OK;
+    }
+    if (seen_four) {
+        *status = value_four;
+        *detected = AA_BTBOOT_FIELDS_APK;
+        return AA_BTBOOT_OK;
+    }
+    if (seen_two) {
+        *status = value_two;
+        *detected = AA_BTBOOT_FIELDS_APK;
+        return AA_BTBOOT_OK;
+    }
+
+    return AA_BTBOOT_ERR_FIELD;
+}
+
+/* 0 is success in the guide's numbering; the APK calls success 12. */
+static bool status_is_success(uint8_t offset, uint32_t status)
+{
+    if (status == (uint32_t)AA_BTBOOT_STATUS_SUCCESS_GUIDE)
+        return true;
+    return offset == AA_BTBOOT_FIELDS_APK && status == (uint32_t)AA_BTBOOT_STATUS_SUCCESS_APK;
+}
+
+void aa_btboot_set_field_offset(aa_btboot *boot, uint8_t offset)
+{
+    if (boot == NULL || offset > AA_BTBOOT_FIELDS_APK)
+        return;
+    boot->field_offset = offset;
+    boot->field_offset_pinned = true;
+}
+
+uint8_t aa_btboot_field_offset(const aa_btboot *boot)
+{
+    return boot == NULL ? (uint8_t)AA_BTBOOT_FIELDS_GUIDE : boot->field_offset;
 }
 
 void aa_btboot_reset(aa_btboot *boot)
@@ -274,7 +346,8 @@ aa_btboot_status aa_btboot_begin(aa_btboot *boot, const aa_btboot_start *start, 
 
     uint8_t body[AA_BTBOOT_MAX_BODY];
     size_t body_len = 0u;
-    const aa_btboot_status encoded = encode_start_body(start, body, sizeof body, &body_len);
+    const aa_btboot_status encoded =
+        encode_start_body(start, boot->field_offset, body, sizeof body, &body_len);
     if (encoded != AA_BTBOOT_OK) {
         boot->errors++;
         return encoded;
@@ -304,11 +377,17 @@ aa_btboot_status aa_btboot_on_packet(aa_btboot *boot, uint16_t message_id, const
         if (boot->state != AA_BTBOOT_START_SENT)
             return AA_BTBOOT_ERR_STATE;
         uint32_t status = 0u;
-        if (decode_status(body, body_len, &status) != AA_BTBOOT_OK) {
+        uint8_t detected = boot->field_offset;
+        if (decode_status(body, body_len, boot->field_offset, &status, &detected) !=
+            AA_BTBOOT_OK) {
             boot->errors++;
             return AA_BTBOOT_ERR_FIELD;
         }
-        if (status != 0u) {
+        /* The phone just told us which numbering it speaks; use its answer for
+         * everything we send from here on. */
+        if (!boot->field_offset_pinned)
+            boot->field_offset = detected;
+        if (!status_is_success(boot->field_offset, status)) {
             boot->state = AA_BTBOOT_FAILED;
             boot->errors++;
             return AA_BTBOOT_ERR_REFUSED;
@@ -322,8 +401,8 @@ aa_btboot_status aa_btboot_on_packet(aa_btboot *boot, uint16_t message_id, const
             return AA_BTBOOT_ERR_STATE;
         uint8_t body_out[AA_BTBOOT_MAX_BODY];
         size_t body_out_len = 0u;
-        const aa_btboot_status encoded =
-            encode_info_body(&boot->info, body_out, sizeof body_out, &body_out_len);
+        const aa_btboot_status encoded = encode_info_body(&boot->info, boot->field_offset, body_out,
+                                                         sizeof body_out, &body_out_len);
         if (encoded != AA_BTBOOT_OK) {
             boot->state = AA_BTBOOT_FAILED;
             boot->errors++;
@@ -344,11 +423,15 @@ aa_btboot_status aa_btboot_on_packet(aa_btboot *boot, uint16_t message_id, const
         if (boot->state != AA_BTBOOT_INFO_SENT)
             return AA_BTBOOT_ERR_STATE;
         uint32_t status = 0u;
-        if (decode_status(body, body_len, &status) != AA_BTBOOT_OK) {
+        uint8_t detected = boot->field_offset;
+        if (decode_status(body, body_len, boot->field_offset, &status, &detected) !=
+            AA_BTBOOT_OK) {
             boot->errors++;
             return AA_BTBOOT_ERR_FIELD;
         }
-        if (status != 0u) {
+        if (!boot->field_offset_pinned)
+            boot->field_offset = detected;
+        if (!status_is_success(boot->field_offset, status)) {
             boot->state = AA_BTBOOT_FAILED;
             boot->errors++;
             return AA_BTBOOT_ERR_REFUSED;

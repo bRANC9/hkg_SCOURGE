@@ -1,10 +1,11 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-# boot_profile.sh — one boot-timing snapshot, appended to a TSV that survives
-# reboots so a slow boot can be compared with a fast one later.
+# boot_profile.sh — boot timing and focused AppLauncher diagnostics.
+# The full timing snapshot is appended so slow boots can be compared; --ui-only
+# writes only applauncher_diag.txt and avoids the slower journal/systemd walk.
 #
-#   sh boot_profile.sh [outdir]        (default /rw_data/boot_profile)
+#   sh boot_profile.sh [--full|--ui-only] [outdir]  (default /rw_data/boot_profile)
 #
 # Records: uptime + boot id; every interesting process' start offset computed
 # from /proc/<pid>/stat field 22 (starttime / CLK_TCK) — this works without
@@ -15,9 +16,11 @@
 set -u
 OUT=/rw_data/boot_profile
 FULL=0
+UI_ONLY=0
 for _a in "$@"; do
     case "$_a" in
         --full) FULL=1 ;;
+        --ui-only) UI_ONLY=1 ;;
         -*) ;;
         *) [ -n "$_a" ] && OUT=$_a ;;
     esac
@@ -57,6 +60,67 @@ proc_off() {
 dmesg_s() {
     dmesg 2>/dev/null | grep -m1 -E "$1" | sed -n 's/^\[ *\([0-9.]*\)\].*/\1/p' | cut -d. -f1
 }
+
+# Focused UI diagnosis for a black or missing Home screen. Only process state,
+# service properties and filtered system logs are copied; environment values are never dumped.
+capture_ui_diag() {
+    UI_DIAG="$OUT/applauncher_diag.txt"
+    {
+        echo "SCOURGE_APP_LAUNCHER_DIAG"
+        echo "time=$(date -u 2>/dev/null)"
+        echo "boot_id=$BOOT uptime=$UP"
+        for _app in AppLauncher AppHomeScreen AppStandbyClock weston; do
+            _ui_found=0
+            for _proc in /proc/[0-9]*; do
+                [ -r "$_proc/comm" ] || continue
+                [ "$(cat "$_proc/comm" 2>/dev/null)" = "$_app" ] || continue
+                _ui_found=1
+                _ui_pid=${_proc#/proc/}
+                echo "process=$_app pid=$_ui_pid"
+                awk '/^(Name|State|Pid|PPid|Threads|VmRSS):/ { print "  " $0 }' "$_proc/status" 2>/dev/null
+                echo "  exe=$(readlink "$_proc/exe" 2>/dev/null || echo unavailable)"
+                echo "  wchan=$(cat "$_proc/wchan" 2>/dev/null || echo unavailable)"
+                for _var in DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR WAYLAND_DISPLAY QT_QPA_PLATFORM QT_WAYLAND_SET_SURFACE_ID; do
+                    if [ -r "$_proc/environ" ] && tr '\0' '\n' < "$_proc/environ" 2>/dev/null | grep -q "^$_var="; then
+                        echo "  env_$_var=set"
+                    else
+                        echo "  env_$_var=unset"
+                    fi
+                done
+            done
+            [ "$_ui_found" = 1 ] || echo "process=$_app absent"
+        done
+        echo '=== matching systemd units ==='
+        if command -v systemctl >/dev/null 2>&1; then
+            _ui_units=$(systemctl list-units --all --type=service --no-legend 2>/dev/null | awk 'tolower($1) ~ /(app|launcher|home|weston|hmi)/ { print $1 }' | head -n 30)
+            if [ -n "$_ui_units" ]; then
+                for _ui_unit in $_ui_units; do
+                    echo "### unit=$_ui_unit"
+                    systemctl show "$_ui_unit" -p ActiveState -p SubState -p Result -p MainPID -p ExecMainCode -p ExecMainStatus -p NRestarts 2>/dev/null || true
+                done
+            else
+                echo 'no matching app/launcher services'
+            fi
+        else
+            echo 'systemctl unavailable'
+        fi
+        echo '=== matching journal ==='
+        if command -v journalctl >/dev/null 2>&1; then
+            _ui_journal=$(journalctl -b --no-pager -o short-monotonic 2>/dev/null | grep -iE 'AppLauncher|ApplicationLauncher|AppHomeScreen|AppStandbyClock|QtQml|libQt5Qml|QML|Wayland|weston|segfault|SIGSEGV|oom-kill|killed process' | tail -n 200 || true)
+            [ -n "$_ui_journal" ] && printf '%s\n' "$_ui_journal" || echo 'no matching journal entries'
+        else
+            echo 'journalctl unavailable'
+        fi
+        echo '=== matching dmesg ==='
+        _ui_dmesg=$(dmesg 2>/dev/null | grep -iE 'AppLauncher|ApplicationLauncher|AppHomeScreen|AppStandbyClock|QtQml|libQt5Qml|QML|Wayland|weston|segfault|SIGSEGV|oom-kill|killed process' | tail -n 200 || true)
+        [ -n "$_ui_dmesg" ] && printf '%s\n' "$_ui_dmesg" || echo 'no matching dmesg entries'
+    } > "$UI_DIAG" 2>&1 || true
+    echo "boot_profile: AppLauncher diagnostics in $UI_DIAG"
+}
+if [ "$UI_ONLY" = 1 ]; then
+    capture_ui_diag
+    exit 0
+fi
 
 # Is there anything in this boot's journal?  Probed once, cheaply (one line): an
 # empty journal is a finding the report has to state, not a silently missing file.

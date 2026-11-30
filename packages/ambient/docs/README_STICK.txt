@@ -48,7 +48,17 @@ handy for checking that effects run without touching a lamp.
 Music reactive needs an audio source. Configure one of:
   audio_cmd=arecord -q -D hw:Loopback,1 -f S16_LE -r 16000 -c 1 -t raw
   audio_file=/path/to/raw-s16le-mono          (FIFO or growing file)
-Both are 16 kHz mono S16LE unless --audio-rate says otherwise.
+Both are 16 kHz mono S16LE unless --audio-rate says otherwise. The installer
+probes for an explicit loopback/monitor PCM and only auto-configures one after a
+short capture-open test; it never selects the default PCM or cabin microphone.
+The report is copied to ambient_audio_probe.txt on the USB root.
+
+Factory Ambient capture
+-----------------------
+1. Open this page and press Capture frames.
+2. At the beep (8 s later), toggle the factory Settings ambient/mood-light option.
+3. Wait for the page to report capture done, then press Save to USB.
+4. The read-only MICOM D-Bus trace is written as ambient_capture_ui.txt at the USB root.
 
 Notes
 -----
@@ -60,5 +70,4 @@ Notes
 - The micom backend only ever sends the explicit template you configure, via
   /rw_data/ambient/bin/micom-send (a copy of the vendor dbus-send installed as
   CANService, the name the vendor whitelist accepts).
-- The app is host-tested against the daemon's HTTP API and the payload
-  installer. It has not been validated on a car yet.
+- Host API, QML and installer tests pass. The on-car install returned status=OK, but the later restore was PARTIAL and the daemon was inactive in follow-up diagnostics. No lighting frame has been validated or sent. The default file backend is a dry-run; no MICOM template is configured. Check the preserved config and restore log before installing over the partial restore.

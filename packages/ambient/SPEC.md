@@ -10,11 +10,7 @@
 | UI | `AmbientTile` + `AmbientPage` overlay inside `/app/share/AppHomeScreen` |
 | Hub | the SCOURGE Hub (`bRANC9/scourge-hub`), package slug `ambient` |
 
-**Status: WIP — host-validated only.** The daemon's API, effect engine,
-transitions and audio analysis are covered by `tests/test_daemon.py`; the
-installer and the QML injection by `tests/test_installer.sh`. No part of this
-package has run on a car. The factory ambient frame layout is unknown (see
-`docs/HARDWARE.md`), so the micom backend ships no default.
+**Status: WIP.** Host daemon/QML/installer tests pass. One 2026-11-28 on-car install reported `status=OK`, but follow-up diagnostics found the daemon inactive and the restore returned `PARTIAL`. A 2026-11-29 read-only MICOM D-Bus capture saw no ambient-light command. No physical light output is validated; the factory frame layout is unknown (see `docs/HARDWARE.md`), so the MICOM backend has no default template.
 
 ## 1. Purpose
 
@@ -42,6 +38,10 @@ keeps running with the page closed.
 | GET | `/effects` | the effect list with descriptions |
 | GET | `/presets` | presets with their effect/colour/brightness |
 | GET | `/logs` | tail of `daemon.log` |
+| GET | `/capture.txt` | last factory-bus capture text |
+| GET | `/logs` | current bounded daemon log for the wide-screen console |
+| POST | `/capture` | start the 8 s baseline + 15 s D-Bus observation window |
+| POST | `/capture/export` | export a finished capture as `ambient_capture_ui.txt` to the mounted USB root; rejects idle/running captures and absent/unmounted sticks |
 | POST | `/on`, `/off`, `/toggle` | master power |
 | POST | `/effect?name=[&speed=][&intensity=]` | select an effect (also forces power on) |
 | POST | `/color?r=&g=&b=` or `?h=&s=&v=` or `?hex=` | base colour (RGB 0–255, HSV 0–1) |
@@ -49,7 +49,7 @@ keeps running with the page closed.
 | POST | `/transition?ms=0..10000[&style=crossfade\|black\|cut]` | transition settings |
 | POST | `/reactive?enabled=0\|1[&gain=0..400]` | audio modulation |
 | POST | `/preset?name=[&action=apply\|save\|delete]` | presets (default action `apply`) |
-| POST | `/config?backend=&target=&target_port=&fps=&output_hz=&audio_cmd=&audio_file=&micom_template=` | output/audio configuration |
+| POST | `/config?backend=&target=&target_port=&fps=&output_hz=&audio_cmd=&audio_file=&micom_template=` | output/audio configuration; `audio_cmd` and `audio_file` are mutually exclusive and persist across restart |
 
 Validation is strict: unknown effect/backend/style, out-of-range numbers or a
 missing parameter answer `400` with a readable `error`; the UI shows it in the

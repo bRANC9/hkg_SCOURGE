@@ -140,6 +140,26 @@ int main(void)
     assert(!strcmp(band_label(2427), "2.4") && band_channel(2427) == 4);
     assert(!strcmp(band_label(2412), "2.4") && band_channel(2412) == 1);
     assert(!strcmp(band_label(0), "?") && band_channel(0) == 0);
+    /* A scan failure must not switch this nl80211 build to ap_scan=2: it
+     * explicitly warns that the mode is unsupported.  Hidden-network discovery
+     * remains available through scan_ssid=1 with the normal scan path. */
+    g_cfg.mode = MODE_CLIENT;
+    write_file_atomic(WPA_LOG, "wlan0: CTRL-EVENT-SCAN-FAILED ret=-11 retry=1\n", 0600);
+    ensure_wpa_conf();
+    read_file(WPA_CONF, conf, sizeof(conf));
+    assert(strstr(conf, "ap_scan=1\n") && strstr(conf, "scan_ssid=1\n"));
+    assert(!strstr(conf, "ap_scan=2\n"));
+    const char *scan_fixture =
+        "bssid / frequency / signal level / flags / ssid\n"
+        "02:00:00:00:00:01\t2437\t-50\t[WPA2-PSK][ESS]\texample-net\n"
+        "02:00:00:00:00:02\t2437\t-60\t[WPA2-PSK][ESS]\texample-net-backup\n";
+    assert(scan_contains_ssid(scan_fixture, "example-net"));
+    assert(scan_contains_ssid(scan_fixture, "example-net-backup"));
+    assert(!scan_contains_ssid(scan_fixture, "example"));
+    assert(!scan_contains_ssid(scan_fixture, "net"));
+    unlink(WPA_CONF);
+    unlink(WPA_LOG);
+
     printf("PASS: client path (network blocks in client mode, radio truth, no-technology, static fallback, scan bands)\n");
     return 0;
 }

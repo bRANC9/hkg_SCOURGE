@@ -6,14 +6,14 @@ TLS over TCP) share the same frame layer, protobuf message set and channels, so
 anything implemented above the transport — EV energy data, navigation
 turn-by-turn, video, input — only has to be written once.
 
-**Status: research-quality source only.** No daemon, no installer, no
-activation, no phone and no car validation. The current checkpoints implement
-the frame layer, the protobuf wire codec, the control-channel state machine, the
-TLS seam, the session glue and the sensor channel with the EV energy model; all
-of it is offline-tested (normal build plus ASan/UBSan) and wired into nothing.
-Treat it exactly like the `wifi1b` CarPlay research modules: the tests passing
-means these layers are sound, not that projection works.
-
+**Status: research-quality, host-tested source only.** The debug daemon is not
+installed or activated; there is no production bridge daemon, live transport or
+car validation. aa_session can observe phone-originated, decrypted NAVIGATION
+messages; aa_bridge decodes pinned fields and queues measured cluster CAN frames
+/ TP text payloads. Its API can accept a validated Battery snapshot for the
+request-gated EV SENSOR path, but no live Battery provider is wired yet. Tests use
+a scripted phone and run normally plus ASan/UBSan; passing them is not proof of
+on-car behavior.
 ## Why this exists
 
 `docs/22-aa-core.md` carries the reasoning. In short:
@@ -43,11 +43,20 @@ means these layers are sound, not that projection works.
 | `daemon/aa_daemon.c` | Debug daemon: `/status`, `/ap-check` (validates an AP readback with the bootstrap rules and pins it) and `/saved`. The WiFi app ships its own Android Auto tab (`/aa/check` in `wifi_daemon`, commit `8744dec`), so this daemon carries no page snippet any more: what it adds is the validation and the pinned AP readback. |
 | `src/aa_wireless.h`, `src/aa_wireless.c` | The wireless path as one object: AP readback in, bootstrap packets out, and once the phone joins the AP a live head-unit-role session. No sockets, no Bluetooth, no clocks — a transport only moves bytes. |
 | `src/aa_mirror.h`, `src/aa_mirror.c` | The same protocol as a *phone*: answers the version request, sends the discovery request, opens the wanted channels, starts the EV sensor and reports the energy model it receives. This is what a bridge needs toward the car, and what an in-car sniff test can use on its own. |
-| `src/aa_session.h`, `src/aa_session.c` | Session glue: frames in, frames out. Decodes frames, decrypts encrypted payloads, drives `aa_control` and `aa_sensor`, encrypts everything that leaves after the handshake, and queues complete frames for a transport. |
+| `src/aa_rfcomm.h`, `src/aa_rfcomm.c` | RFCOMM (GSM 07.10) frame layer and the head-unit multiplexer: framing, the GSM CRC-8 FCS, SABM/UA/DM/DISC/UIH, the PN and MSC commands a phone sends, credit-based flow, and a one-byte-at-a-time resynchroniser. This is the transport `aa_btboot` runs on. |
+| `src/aa_sdp.h`, `src/aa_sdp.c` | SDP: the service record that makes a phone find us (the AA UUID alone, L2CAP PSM 3, our RFCOMM channel) and a responder for the three request kinds a phone sends. Without this record there is no wireless session at all. |
+| `src/aa_nav.h`, `src/aa_nav.c` | NAVIGATION capture decoders: 0x8003 state, 0x8004 flat turn, 0x8005 legacy distance/time (preserving distance when time is -1), 0x8006 first-step maneuver/road and first destination name, 0x8007 step/final-destination distance, local ETA and remaining seconds. The 0x8006 decoder is intentionally partial; lanes, icons and lookahead are not decoded. |
+| `src/aa_cluster.h`, `src/aa_cluster.c` | Pure byte builders for measured Gen5W MICOM envelope frames 0x115/0x123/0x1E7 and the UTF-16LE 0x049B text application payload. No D-Bus, CAN, MICOM or TP segmentation/sending. Actual writes remain parked-car gated. |
+| `src/aa_bridge.h`, `src/aa_bridge.c` | Host-only session observer: decrypted NAVIGATION events become a bounded queue of those cluster outputs; Battery-owned aa_sensor_vehicle snapshots go through the existing session EV SENSOR encoder. No sender or Battery I/O. |
+| `src/aa_session.h`, `src/aa_session.c` | Session glue: frames in, frames out. Decodes frames, decrypts encrypted payloads, drives `aa_control` and `aa_sensor`, encrypts everything that leaves after the handshake, and queues complete frames for a transport. An optional observer receives decrypted NAVIGATION message bodies. |
 | `tests/aa_wire_test.c` | Fixed external byte vectors, round-trips, byte-at-a-time streaming, malformed corpus, deterministic pseudo-random round-trips. |
 | `tests/aa_proto_test.c` | Varint vectors and errors, field iteration and skipping, UTF-8 and string bounds, nested writer including its overflow mode. |
 | `tests/aa_control_test.c` | The happy path to READY, fixed message vectors, channel-open accept/refuse, ping echo, shutdown, and the error policy. |
 | `tests/aa_tls_test.c` | Provider contract and guards: establishment gate, handshake rounds, blob bound, provider errors, `take()` buffer handling. |
+| `tests/aa_nav_test.c` | Fixed vectors for 0x8003/0x8004/0x8005/0x8006/0x8007, including 0x8006 road fallback, unknown fields and truncated nested-message refusal, plus the -1 optional-time regression. |
+| `tests/aa_cluster_test.c` | Exact 11-byte frames for supported maneuvers, near/far and 400 m boundary, bar ceiling, destination/ETA, UTF-16LE (including surrogate pairs), invalid UTF-8, unsupported maneuvers and missing ETA. |
+| `tests/aa_rfcomm_test.c` | Both canonical frames, the GSM FCS and its residue, one- and two-octet lengths, the whole phone-side handshake (SABM, PN, SABM N, MSC), credit flow, byte-at-a-time feeding, DM/NSC refusals and resynchronisation after noise. |
+| `tests/aa_sdp_test.c` | The AA UUID, the record checked field by field against real-record encodings, and all three request kinds including the foreign-UUID and unknown-handle answers. |
 | `tests/aa_sensor_test.c` | Repeated channel open, start handshake, value-event vectors, range gates and the EV model parsed back field by field. |
 | `tests/aa_aoap_test.c` | The exact host request sequence, the stored string table, START gating and the refusal paths. |
 | `tests/test_tcp.py` | A scripted phone over a real loopback socket: version, handshake, auth, discovery, sensor open and start, ending in `state=ready`, `ev=yes`. |
@@ -56,7 +65,7 @@ means these layers are sound, not that projection works.
 | `tests/aa_ap_test.c` | A Wifi1b-shaped readback through the codec into the first packet, and every refusal the seam must make. |
 | `tests/aa_mirror_test.c` | The phone-side conversation with head-unit messages generated by the head-unit code, a refused channel, a sensor-only unit and the EV read-back. |
 | `tests/aa_btboot_test.c` | Framing vectors in both readings, BSSID canonical text, credential and address validation, the full handshake, refusal and out-of-order paths. |
-| `tests/aa_session_test.c` | A scripted phone through version, handshake, auth, discovery, channel open, ping, shutdown and the sensor channel (EV start request, pushed state of charge), plus early-encryption, flood, oversized-handshake, partial-frame and foreign-channel paths. |
+| `tests/aa_session_test.c` | A scripted phone through version, handshake, auth, discovery, channel open, ping, shutdown, EV SENSOR injection and encrypted NAVIGATION-to-cluster queueing, plus early-encryption, flood, oversized-handshake, partial-frame and foreign-channel paths. |
 | `tests/proto/aa_differential.proto`, `tests/aa_dump.c` | Second opinion from the official protobuf tooling: `protoc` decodes what our encoders produced, and our decoder parses what `protoc` encoded, so the two independent statements of the same wire facts are cross-checked. |
 | `probes/bt_owner.c` | Diagnostic for the kernel Bluetooth path: whether our process could bind the SDP (L2CAP PSM 1) and AA RFCOMM (channel 8) sockets. On the measured unit the answer is *unavailable* — no kernel Bluetooth stack exists at all (`docs/22` §5b), the vendor daemon is the stack — so this now records the errno and the adapter/module evidence; the real route is the vendor's exported SDP/RFCOMM API via `tools/bttap` |
 | `probes/vbtd_api.c` | (shipped by the WiFi stage as `combo/aa/vbtd_api.target`, writes `/rw_data/aa/bt_api.json`) Reads an ELF's `.dynsym` and answers whether the vendor Bluetooth stack **exports** `SDP_CreateRecord`, `SDP_AddServiceClassIdList`, `SDP_AddAttribute` and `RFCOMM_CreateConnection` — the condition for `dlsym` to find them from inside `vbtd` (`docs/22` §5b). Writes `{"sdp_api":…,"rfcomm_api":…}` for the WiFi status JSON; a string search cannot distinguish an export from an import |
@@ -83,7 +92,9 @@ sh -c 'cd packages/aa && make check'
 ## Not implemented yet
 
 A real TLS provider (a transport checkpoint supplies one backed by a library),
-the navigation/video/input channel state machines, and the wireless bootstrap.
+a complete navigation session state machine, the video/input channel state
+machines, and the wireless bootstrap. The receive-side navigation decoders and
+offline cluster byte encoders exist but are not wired to a live session or sender.
 The route decided in `docs/22-aa-core.md` §5e is the **on-unit** one, so the
 next steps are the `bt_owner` probe, the video question and then the bootstrap on
 the unit; the phone-role mirror and the bulk frame pipe only matter on the bridge

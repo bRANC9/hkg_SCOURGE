@@ -224,11 +224,89 @@ static void test_refusals(void)
                                                  &reply_len) == AA_BTBOOT_OK);
     check("unknown counted", boot.ignored == 1u);
 
-    /* A status message without a status field is a field error. */
-    body_len = hex_to_bytes("1001", body, sizeof body);
+    /* A body with no status-shaped field at all is a field error. */
+    body_len = hex_to_bytes("0a0141", body, sizeof body);
     check("start response without status",
           aa_btboot_on_packet(&boot, AA_BTBOOT_MSG_START_RESPONSE, body, body_len, reply,
                               sizeof reply, &reply_len) == AA_BTBOOT_ERR_FIELD);
+
+    /* A varint at field 2 is the APK's status location: it is read, it is not a
+     * field error, and the numbering is adopted from it. */
+    body_len = hex_to_bytes("1001", body, sizeof body);
+    check("apk-style status is read",
+          aa_btboot_on_packet(&boot, AA_BTBOOT_MSG_START_RESPONSE, body, body_len, reply,
+                              sizeof reply, &reply_len) == AA_BTBOOT_ERR_REFUSED);
+    check("apk numbering adopted", aa_btboot_field_offset(&boot) == AA_BTBOOT_FIELDS_APK);
+}
+
+static void test_field_numbering(void)
+{
+    aa_btboot boot;
+    aa_btboot_info info;
+    aa_btboot_start start;
+    uint8_t packet[AA_BTBOOT_MAX_PACKET];
+    uint8_t reply[AA_BTBOOT_MAX_PACKET];
+    uint8_t body[AA_BTBOOT_MAX_BODY];
+    size_t packet_len = 0u;
+    size_t reply_len = 0u;
+    size_t body_len = 0u;
+
+    default_info(&info);
+    memset(&start, 0, sizeof start);
+    strcpy(start.ip, "10.0.2.10");
+    start.port = 5288u;
+
+    /* The default is the guide's numbering, and it is what the tree ships. */
+    aa_btboot_reset(&boot);
+    check("default numbering", aa_btboot_field_offset(&boot) == AA_BTBOOT_FIELDS_GUIDE);
+    check("credentials for the default", aa_btboot_set_credentials(&boot, &info) == AA_BTBOOT_OK);
+    check("guide start request",
+          aa_btboot_begin(&boot, &start, packet, sizeof packet, &packet_len) == AA_BTBOOT_OK &&
+              bytes_are(packet, packet_len, "001000010a0931302e302e322e313010a829"));
+
+    /* Pinned APK numbering: every field moves up by one. */
+    aa_btboot_reset(&boot);
+    check("credentials for apk", aa_btboot_set_credentials(&boot, &info) == AA_BTBOOT_OK);
+    aa_btboot_set_field_offset(&boot, AA_BTBOOT_FIELDS_APK);
+    check("pinned apk", aa_btboot_field_offset(&boot) == AA_BTBOOT_FIELDS_APK);
+    check("apk start request",
+          aa_btboot_begin(&boot, &start, packet, sizeof packet, &packet_len) == AA_BTBOOT_OK &&
+              bytes_are(packet, packet_len, "00100001120931302e302e322e313018a829"));
+
+    /* Adoption: a start response with SUCCESS (12) at field 4 flips the session,
+     * and the info response then carries ssid at field 2. */
+    aa_btboot_reset(&boot);
+    check("credentials for adoption", aa_btboot_set_credentials(&boot, &info) == AA_BTBOOT_OK);
+    check("begin before adoption",
+          aa_btboot_begin(&boot, &start, packet, sizeof packet, &packet_len) == AA_BTBOOT_OK);
+    body_len = hex_to_bytes("200c", body, sizeof body);
+    check("apk success understood",
+          aa_btboot_on_packet(&boot, AA_BTBOOT_MSG_START_RESPONSE, body, body_len, reply,
+                              sizeof reply, &reply_len) == AA_BTBOOT_OK);
+    check("apk adopted", aa_btboot_field_offset(&boot) == AA_BTBOOT_FIELDS_APK);
+    check("info request answered",
+          aa_btboot_on_packet(&boot, AA_BTBOOT_MSG_INFO_REQUEST, NULL, 0u, reply, sizeof reply,
+                              &reply_len) == AA_BTBOOT_OK &&
+              reply_len > 6u && reply[4] == 0x12u);
+    /* Connect status also lands at field 2 in the APK numbering. */
+    body_len = hex_to_bytes("100c", body, sizeof body);
+    check("connect accepted",
+          aa_btboot_on_packet(&boot, AA_BTBOOT_MSG_CONNECT_STATUS, body, body_len, reply,
+                              sizeof reply, &reply_len) == AA_BTBOOT_OK &&
+              boot.state == AA_BTBOOT_CONNECTED);
+
+    /* Pinned guide numbering refuses to follow: 12 is not success there. */
+    aa_btboot_reset(&boot);
+    check("credentials for pinned guide",
+          aa_btboot_set_credentials(&boot, &info) == AA_BTBOOT_OK);
+    aa_btboot_set_field_offset(&boot, AA_BTBOOT_FIELDS_GUIDE);
+    check("begin pinned guide",
+          aa_btboot_begin(&boot, &start, packet, sizeof packet, &packet_len) == AA_BTBOOT_OK);
+    body_len = hex_to_bytes("200c", body, sizeof body);
+    check("pinned guide refuses the apk answer",
+          aa_btboot_on_packet(&boot, AA_BTBOOT_MSG_START_RESPONSE, body, body_len, reply,
+                              sizeof reply, &reply_len) == AA_BTBOOT_ERR_REFUSED &&
+              aa_btboot_field_offset(&boot) == AA_BTBOOT_FIELDS_GUIDE);
 }
 
 static void test_credential_validation(void)
@@ -313,6 +391,7 @@ int main(void)
     test_state_machine();
     test_refusals();
     test_credential_validation();
+    test_field_numbering();
     test_framing_switch();
 
     if (g_failures != 0) {

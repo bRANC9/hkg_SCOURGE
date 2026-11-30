@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../src/aa_bridge.h"
 #include "../src/aa_proto.h"
 #include "../src/aa_session.h"
 #include "../src/aa_wire.h"
@@ -288,8 +289,10 @@ static void test_sensor_channel(void)
     aa_tls_provider provider = fake_provider_vtable(&fake);
     aa_session session;
     aa_session_out out;
+    aa_bridge bridge;
     (void)aa_session_reset(&session, &provider, 1u, 0u);
     drive_to_ready(&session, &out);
+    check("bridge attach", aa_bridge_init(&bridge, &session) == AA_BRIDGE_OK);
 
     check("ready before sensor", session.state == AA_SESSION_READY);
 
@@ -311,7 +314,7 @@ static void test_sensor_channel(void)
     vehicle.max_charge_power_w = 150000;
     vehicle.max_discharge_power_w = 150000;
     vehicle.regen_capable = true;
-    check("vehicle before request", aa_session_set_vehicle(&session, &vehicle) == AA_SESSION_OK);
+    check("vehicle before request", aa_bridge_update_vehicle(&bridge, &vehicle) == AA_BRIDGE_OK);
     check("nothing queued before request", aa_session_pending(&session) == 0u);
 
     /* Sensor start request for the EV energy model. */
@@ -323,7 +326,7 @@ static void test_sensor_channel(void)
     check("sensor ev requested", session.sensor.ev_energy_requested && session.sensor.started);
 
     /* Now the state of charge reaches the phone. */
-    check("vehicle push", aa_session_set_vehicle(&session, &vehicle) == AA_SESSION_OK);
+    check("vehicle push", aa_bridge_update_vehicle(&bridge, &vehicle) == AA_BRIDGE_OK);
     uint8_t payload[AA_SESSION_MAX_PAYLOAD];
     size_t payload_len = 0u;
     bool encrypted = false;
@@ -342,6 +345,40 @@ static void test_sensor_channel(void)
           expect_frame_on(&session, (uint8_t)AA_CHANNEL_SENSOR, "800342020865", true));
 
     check("queue drained", aa_session_pending(&session) == 0u);
+
+    /* The scripted phone's encrypted AA5 turn reaches the bridge only after the
+     * session decrypts the NAVIGATION channel. The bridge queues pure bytes; it
+     * does not send these to MICOM in this host-only checkpoint. */
+    check("nav event accepted",
+          feed_on(&session, (uint8_t)AA_CHANNEL_NAVIGATION,
+                  "80040a0e496e74657273746174652035204e1008180228c2033001", true, &out) ==
+              AA_SESSION_OK);
+    check("turn/bar/street queued", aa_bridge_pending(&bridge) == 3u);
+    aa_bridge_output action;
+    check("turn frame", aa_bridge_peek(&bridge, &action) &&
+                            action.kind == AA_BRIDGE_OUTPUT_CAN_FRAME &&
+                            action.message_id == AA_CLUSTER_ID_TURN && action.len == 11u &&
+                            action.bytes[0] == 0x01u && action.bytes[1] == 0x15u);
+    aa_bridge_consume(&bridge);
+    check("approach bar frame", aa_bridge_peek(&bridge, &action) &&
+                                     action.kind == AA_BRIDGE_OUTPUT_CAN_FRAME &&
+                                     action.message_id == AA_CLUSTER_ID_BAR && action.len == 11u);
+    aa_bridge_consume(&bridge);
+    check("street text payload", aa_bridge_peek(&bridge, &action) &&
+                                      action.kind == AA_BRIDGE_OUTPUT_TP_PAYLOAD &&
+                                      action.message_id == AA_CLUSTER_ID_TEXT && action.len > 2u &&
+                                      action.bytes[0] == 0xF0u);
+    aa_bridge_consume(&bridge);
+    check("bridge output drained", aa_bridge_pending(&bridge) == 0u);
+
+    check("inactive state accepted",
+          feed_on(&session, (uint8_t)AA_CHANNEL_NAVIGATION, "80030802", true, &out) ==
+              AA_SESSION_OK);
+    check("inactive clears turn and bar", aa_bridge_pending(&bridge) == 2u);
+    check("clear turn frame", aa_bridge_peek(&bridge, &action) &&
+                                   action.kind == AA_BRIDGE_OUTPUT_CAN_FRAME &&
+                                   action.message_id == AA_CLUSTER_ID_TURN);
+    aa_bridge_detach(&bridge);
 }
 
 /* ---- tests --------------------------------------------------------------- */

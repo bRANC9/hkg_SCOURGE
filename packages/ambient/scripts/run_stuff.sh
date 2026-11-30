@@ -24,6 +24,8 @@
 set -u
 PATH="${AMBIENT_PATH:-/bin:/sbin:/usr/bin:/usr/sbin}"
 USB_DIR="${USB_DIR:-/media/usb}"
+STICK_ROOT="${SCOURGE_STICK_DIR:-}"
+if [ -z "$STICK_ROOT" ] && [ -f "$USB_DIR/run_stuff.sh" ]; then STICK_ROOT="$USB_DIR"; fi
 PAYLOAD="$USB_DIR/payload"
 QML_ROOT="${AMBIENT_QML_ROOT:-/app/share/AppHomeScreen}"
 QML_DIR="$QML_ROOT/qml_eco3.0"
@@ -38,6 +40,7 @@ SMACK_SELF="${AMBIENT_SMACK_SELF:-}"
 # stdout via --audio-cmd, or a FIFO via --audio-file).  Nothing on this unit has
 # been verified as capturable yet, so record what exists before promising music
 # reactivity: a loopback (snd-aloop), a monitor PCM, or arecord itself.
+AUDIO_PROBE_CMD=""
 audio_probe(){
     _o="$RW_DIR/audio_probe.txt"
     {
@@ -48,6 +51,9 @@ audio_probe(){
         echo "--- snd modules"; lsmod 2>/dev/null | grep -E "^snd|aloop|loopback" | head -n 10
         echo "--- capture tools"; for _t in arecord aplay parec pacat sox; do printf "%s=%s\n" "$_t" "$(command -v "$_t" 2>/dev/null || echo none)"; done
         echo "--- capture devices (arecord -l)"; (arecord -l 2>&1 || true) | head -n 8
+          _arecord_list="$RW_DIR/.arecord-pcms.txt"
+          (arecord -L 2>&1 || true) > "$_arecord_list"
+          echo "--- arecord PCM names"; head -n 32 "$_arecord_list" 2>/dev/null
         echo "--- loopback module present?"; (modinfo snd-aloop >/dev/null 2>&1 && echo yes || echo "no snd-aloop module")
         # The beep path proves playback works (aplay on beep-start.dat), so the
         # card exists; the question for reactive mode is whether the same card
@@ -56,20 +62,70 @@ audio_probe(){
         echo "--- playback devices (aplay -l)"; (aplay -l 2>&1 || true) | head -n 10
         echo "--- aplay -L (names)"; (aplay -L 2>&1 || true) | head -n 12
         echo "--- /proc/asound/devices"; cat /proc/asound/devices 2>&1 | head -n 16
-        echo "--- capture test (1 s, raw to /dev/null)"
-        if command -v arecord >/dev/null 2>&1; then
-            ( arecord -q -d 1 -f S16_LE -r 16000 -c 1 -t raw /dev/null >/tmp/arec.out 2>&1; echo "rc=$?" >>/tmp/arec.out ) & _ap=$!
-            _i=0; while [ "$_i" -lt 5 ] && kill -0 "$_ap" 2>/dev/null; do sleep 1; _i=$((_i + 1)); done
-            kill "$_ap" 2>/dev/null; wait "$_ap" 2>/dev/null
-            head -n 4 /tmp/arec.out 2>/dev/null
-        else
-            echo "no arecord on this unit"
+        echo "--- safe loopback/monitor capture test (1 s, raw discarded)"
+        _audio_has_source=0
+        if [ -f "$RW_DIR/config.conf" ] && grep -qE "^audio_(cmd|file)=[^[:space:]]" "$RW_DIR/config.conf" 2>/dev/null; then
+            _audio_has_source=1
+            echo "existing audio source configured; leaving it unchanged"
         fi
+        _audio_candidate=""
+        if [ "$_audio_has_source" = 0 ] && command -v arecord >/dev/null 2>&1; then
+            while IFS= read -r _line; do
+                case "$_line" in ""|[[:space:]]*) continue ;; esac
+                _lower=$(printf "%s" "$_line" | tr "[:upper:]" "[:lower:]")
+                case "$_lower" in
+                    *loopback*|*monitor*)
+                        case "$_line" in *[!A-Za-z0-9_.,:=+-]*) echo "skip unsafe PCM name"; continue ;; esac
+                        _audio_candidate="$_line"
+                        break ;;
+                esac
+            done < "$_arecord_list"
+        fi
+        if [ "$_audio_has_source" = 1 ]; then
+            :
+        elif [ -z "$_audio_candidate" ]; then
+            echo "no explicit loopback/monitor PCM; default capture and cabin microphone will not be selected"
+        else
+            echo "candidate=$_audio_candidate"
+            _arec_err="$RW_DIR/.arecord-probe.$$"
+            arecord -q -D "$_audio_candidate" -d 1 -f S16_LE -r 16000 -c 1 -t raw /dev/null >/dev/null 2>"$_arec_err" &
+            _ap=$!; _i=0; _arec_rc=0
+            while [ "$_i" -lt 5 ] && kill -0 "$_ap" 2>/dev/null; do sleep 1; _i=$((_i + 1)); done
+            if kill -0 "$_ap" 2>/dev/null; then
+                kill "$_ap" 2>/dev/null || true; wait "$_ap" 2>/dev/null || true; _arec_rc=124
+            else
+                wait "$_ap" 2>/dev/null || _arec_rc=$?
+            fi
+            [ ! -s "$_arec_err" ] || head -n 4 "$_arec_err" 2>/dev/null
+            rm -f "$_arec_err" 2>/dev/null || true
+            echo "loopback_test_rc=$_arec_rc"
+            if [ "$_arec_rc" = 0 ]; then
+                AUDIO_PROBE_CMD="arecord -q -D $_audio_candidate -f S16_LE -r 16000 -c 1 -t raw"
+                echo "verified loopback/monitor; command candidate ready"
+            else
+                echo "loopback/monitor test failed; reactive input left disabled"
+            fi
+        fi
+        if [ "$_audio_has_source" = 0 ] && [ -z "$_audio_candidate" ] && command -v arecord >/dev/null 2>&1; then
+            echo "no safe loopback/monitor found; default capture (which may be the cabin microphone) was not opened"
+          elif ! command -v arecord >/dev/null 2>&1; then
+            echo "no arecord on this unit"
+          fi
         # The external sound generator (VESS) is its own module with its own DSP
         # firmware; the head unit only carries a volume level and a visibility flag
         # (AppSetup: VESS_VolLevel_RValue, APP_SETTING_VESS_VISIBLE) stored in the
         # setup database.  Record what this trim actually has, so "can we play our
         # own audio there" is answered by evidence, not by hope.
+        echo "--- factory ambient/mood-light setting keys (read-only)"
+        for _db in /app/data/AppSetup/setup_database.db /app/share/AppSetup/data/setup_database.db; do
+            [ -f "$_db" ] || continue
+            grep -a -o -iE "[A-Za-z0-9_]*(Ambient|MoodLamp|MoodLight|InteriorLight|Illumination)[A-Za-z0-9_]*" "$_db" 2>/dev/null | sort -u | head -n 32
+        done
+        for _q in /app/share/AppSetup/qml_eco3.0/usm/Lights/Q_AppSettingLightsIndoorMoodLight.qml /app/share/AppSetup/qml_eco3.0/usm/Lights/Q_AppSettingLightsColor.qml /app/share/AppSetup/qml_eco3.0/usm/Lights/Q_AppSettingLightsAmbientlightCheckbox.qml; do
+            [ -f "$_q" ] || continue
+            echo "[$_q]"
+            grep -oE "modelUsm\.[A-Za-z0-9_]+" "$_q" 2>/dev/null | sort -u | head -n 24
+        done
         echo "--- VESS / ANC settings present?"
         for _db in /app/data/AppSetup/setup_database.db /app/share/AppSetup/data/setup_database.db; do
             [ -f "$_db" ] || continue
@@ -80,9 +136,35 @@ audio_probe(){
         grep -o -iE "\"[A-Za-z_]*([Vv]ess|AVAS|NoiseControl)[A-Za-z_]*\"[[:space:]]*:[[:space:]]*[^,}]*" /app/share/AppSetup/data/vehicle_settings.json 2>/dev/null | head -n 10
         echo "--- VESS updater present?"; ls -l /app/bin/vess_fw_updater* 2>/dev/null | head -n 4
         echo "--- VESS image staging dir"; ls /update/extInfoUpdate 2>/dev/null | grep -i vess | head -n 6
-        echo "--- daemon audio config"; curl -s --max-time 3 http://127.0.0.1:8094/status 2>/dev/null | head -c 400 || echo "(daemon http not reachable)"
+        echo "--- daemon audio status"; curl -s --max-time 3 http://127.0.0.1:8094/status 2>/dev/null | grep -o '"audio":{[^}]*}' | head -c 400 || echo "(daemon http not reachable)"
     } > "$_o" 2>&1
 }
+factory_ambient_probe() {
+    # Read-only AppSetup hints: list setting/model names, never settings values,
+    # invoke a micom method, or modify the factory app/database.
+    _o="$RW_DIR/factory_ambient_settings.txt"
+    _base=/app/share/AppSetup/qml_eco3.0/usm/Lights
+    {
+        echo "=== Factory Ambient Settings probe (read-only) $(date -u 2>/dev/null)"
+        for _f in Q_AppSettingLightsIndoorMoodLight.qml Q_AppSettingLightsColor.qml Q_AppSettingLightsAmbientlightCheckbox.qml; do
+            [ -f "$_base/$_f" ] || continue
+            echo "--- $_f: model properties / setting IDs"
+            grep -oE 'modelUsm\.[A-Za-z0-9_]+' "$_base/$_f" 2>/dev/null | sort -u | head -n 40
+            grep -oE 'IDXU_[A-Za-z0-9_]+' "$_base/$_f" 2>/dev/null | sort -u | head -n 40
+        done
+        _vehicle=/app/share/AppSetup/data/vehicle_settings.json
+        if [ -f "$_vehicle" ]; then
+            echo "--- vehicle_settings.json ambient-related key names (values omitted)"
+            grep -oE '"[A-Za-z0-9_]*(Ambient|MoodLamp|MoodLight|InteriorLight|Illumination)[A-Za-z0-9_]*"[[:space:]]*:' "$_vehicle" 2>/dev/null | sort -u | head -n 40
+        fi
+        echo "--- No factory value was changed and no micom command was sent."
+        echo "--- Use Capture frames; toggle the factory Ambient setting at the beep; Save to USB exports the observed D-Bus trace."
+    } > "$_o" 2>&1
+    if [ -n "$STICK_ROOT" ] && [ -d "$STICK_ROOT" ] && [ -w "$STICK_ROOT" ]; then
+        cp -f "$_o" "$STICK_ROOT/factory_ambient_settings.txt" 2>/dev/null || true
+    fi
+}
+
 ADV="HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
 NEW_FILES="HomeScreen/AmbientPage.qml
 component/AmbientTile.qml
@@ -157,19 +239,49 @@ if ! ( cd "$USB_DIR" && md5sum -c manifest.md5 ) > "$RW_DIR/manifest-check.log" 
 fi
 log "manifest OK"
 
+# Remember the actual stick root for a later explicit capture export. A Store
+# stage path is not a removable stick root, so do not persist it.
+if [ -n "$STICK_ROOT" ] && [ -d "$STICK_ROOT" ] && [ -w "$STICK_ROOT" ]; then
+    printf '%s\n' "$STICK_ROOT" > "$RW_DIR/usb_root.txt.tmp" 2>/dev/null && \
+        mv -f "$RW_DIR/usb_root.txt.tmp" "$RW_DIR/usb_root.txt" 2>/dev/null || true
+    chmod 600 "$RW_DIR/usb_root.txt" 2>/dev/null || true
+fi
+audio_probe
+factory_ambient_probe
+if [ -n "$AUDIO_PROBE_CMD" ]; then
+    _audio_configured=0
+    if [ -f "$RW_DIR/config.conf" ] && grep -qE '^audio_(cmd|file)=[^[:space:]]' "$RW_DIR/config.conf" 2>/dev/null; then _audio_configured=1; fi
+    if [ "$_audio_configured" = 0 ]; then
+        if [ -f "$RW_DIR/config.conf" ] && [ ! -e "$RW_DIR/backup/config.conf.before-audio-probe" ]; then
+            cp -p "$RW_DIR/config.conf" "$RW_DIR/backup/config.conf.before-audio-probe" 2>/dev/null || true
+        fi
+        printf 'audio_cmd=%s\n' "$AUDIO_PROBE_CMD" >> "$RW_DIR/config.conf" 2>/dev/null || true
+        log "audio: selected tested loopback/monitor source"
+        printf 'auto_audio_source=verified-loopback\n' >> "$RW_DIR/audio_probe.txt" 2>/dev/null || true
+    else
+        log "audio: existing source preserved"
+    fi
+fi
+if [ -n "$STICK_ROOT" ] && [ -f "$RW_DIR/audio_probe.txt" ]; then
+    cp -f "$RW_DIR/audio_probe.txt" "$STICK_ROOT/ambient_audio_probe.txt" 2>/dev/null || true
+    sync 2>/dev/null || true
+fi
+
 cur="$QML_DIR/$ADV"
 [ -f "$cur" ] || fail "target file missing: $cur"
 
 # Back up the Advanced file once per install (restore point for the injector).
-STAMP=$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null)
-[ -n "$STAMP" ] || STAMP=manual
-BACKUP_HU="$RW_DIR/backup/$STAMP"
+# The shared helper prunes first (restore point + newest snapshots) so the
+# per-power-on re-runs of this stick cannot fill /rw_data (docs/11).
+[ -f "$PAYLOAD/lib/install_io.sh" ] || fail "io helper missing from the payload"
+. "$PAYLOAD/lib/install_io.sh"
+io_backup_begin "$RW_DIR/backup" || fail "cannot allocate a backup snapshot"
+BACKUP_HU="$IO_BACKUP_DIR"
 mkdir -p "$BACKUP_HU/HomeScreen" 2>/dev/null || fail "cannot create $BACKUP_HU"
 cp -f "$cur" "$BACKUP_HU/$ADV" || fail "backup failed: $ADV"
-[ -f "$RW_DIR/backup/latest/$ADV" ] || ln -sfn "$BACKUP_HU" "$RW_DIR/backup/latest" 2>/dev/null || true
+io_backup_ensure_latest "$RW_DIR/backup" "$BACKUP_HU" || true
 log "HU backup: $BACKUP_HU"
 
-. "$PAYLOAD/lib/install_io.sh"
 io_init || fail "cannot identify root mount"
 trap 'io_restore_root || true' EXIT
 trap 'exit 130' INT

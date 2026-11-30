@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-# GNU make predefines CC=cc, so "?=" never fired and every daemon was linked
-# against the host glibc - which on a rolling distro is x86-64-v3 and SIGILLs on
-# the head unit's Atom-class CPU. Override only make's built-in default.
-# Hard-pin the compiler for the recipe: make's built-in CC and any exported CC
-# both produced a glibc -static binary, which faults on the head unit's CPU.
-MUSL_CC := $(shell command -v musl-gcc >/dev/null 2>&1 && echo musl-gcc || echo cc)
+# The head unit is an Atom-class x86-64 baseline CPU; never fall back to the host
+# compiler, whose static glibc may contain instructions newer than the HU supports.
+MUSL_CC ?= $(shell command -v musl-gcc 2>/dev/null)
+ifeq ($(strip $(MUSL_CC)),)
+$(error musl-gcc is required to build WiFi artifacts for the head unit)
+endif
 # Baseline ISA on purpose: the head unit is an Atom-class x86-64 with SSE4.2 but
 # no AVX/BMI2, and a build whose code assumes more dies with SIGILL (exit 132) at
 # startup - which is exactly what every daemon did on 2026-11-22. Keep -march at

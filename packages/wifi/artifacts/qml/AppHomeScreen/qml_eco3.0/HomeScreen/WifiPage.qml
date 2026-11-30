@@ -157,7 +157,15 @@ Item {
     // path is refused on this unit (rc=0 rejected=1), so the method and the
     // actual band have to be visible instead of implied by the button state.
     property string apMethod: "static"
+    // The BSSID the AP announces (the wlan0 MAC). The phone compares it with the
+    // value the bootstrap sends, so the screen has to show the same one.
+    property string apBssid: ""
     property string apPurpose: "ssh"
+    // What the daemon says this AP is for.  One author for the answer ("what does
+    // this AP actually do"): the daemon writes ap_role/ap_role_note, the page only
+    // renders them, so the two can never describe different products.
+    property string apRole: "carplay"
+    property string apRoleNote: ""
     property string apDhcpPool: "10.42.0.1 .10-.200"
     property int apDhcpLeases: 0
     readonly property bool aaBandMismatch: apPurpose === "aa" && carplayBand !== 2
@@ -228,18 +236,9 @@ Item {
 
     readonly property string daemonBase: "http://127.0.0.1:8090"
     readonly property bool carplayMode: mode === "carplay"
-    // The AP is started through the same tether path as CarPlay, so the mode alone
-    // cannot tell them apart - the advertised SSID can.  Without this the Status
-    // readout said "CarPlay AP" for an Android Auto access point.
-    // The daemon reports which access point this is (aa_ap); the SSID is only a
-    // fallback for an older daemon, so the AA button no longer lit up CarPlay state
-    // and vice versa (2026-11-24).
-    // Green only while the Android Auto access point is actually up, not merely
-    // configured: the old SSID fallback matched the default SCOURGE-AA profile and
-    // kept the button lit forever (2026-11-24).
-    readonly property bool aaApActive: statusAaAp && apActive
-    property bool statusAaAp: false
-                                       || (carplayMode && carplaySsid === "SCOURGE-AA")
+    // The radio role is shared, the AP product is not: apRole (from the daemon)
+    // is the only identity source, so a starting or failed AP is never painted
+    // as a different product.
 
     function applyStatus(d) {
         // A parseable status file is not proof the daemon is alive: require a
@@ -256,7 +255,6 @@ Item {
         signalLevel = d.signal
         apActive = d.ap_active
         apSsid = d.ap_ssid
-        statusAaAp = d.aa_ap === true
         apClients = d.ap_clients
         carplayReady = d.carplay_ready
         if (d.vbt_needs_reboot !== undefined) vbtNeedsReboot = d.vbt_needs_reboot === true
@@ -282,6 +280,9 @@ Item {
         carplayChannel = d.carplay_channel
         if (d.ap_method !== undefined) apMethod = "" + d.ap_method
         if (d.ap_purpose !== undefined) apPurpose = "" + d.ap_purpose
+        if (d.ap_bssid !== undefined) apBssid = "" + d.ap_bssid
+        if (d.ap_role !== undefined) apRole = "" + d.ap_role
+        if (d.ap_role_note !== undefined) apRoleNote = "" + d.ap_role_note
         if (d.ap_dhcp_pool !== undefined) apDhcpPool = "" + d.ap_dhcp_pool
         if (d.ap_dhcp_leases !== undefined) apDhcpLeases = d.ap_dhcp_leases
         carplayBtaddr = d.carplay_btaddr
@@ -517,7 +518,11 @@ Item {
 
     function modeText() {
         if (!wlanOn || mode === "off") return "Off"
-        if (mode === "carplay") return aaApActive ? "Android Auto AP" : "CarPlay AP"
+        if (mode === "carplay") {
+            if (apRole === "aa") return "Android Auto AP"
+            if (apRole === "plain") return "Plain AP"
+            return "CarPlay AP"
+        }
         return "Client"
     }
 
@@ -529,6 +534,122 @@ Item {
     function sshCommand() {
         return "ssh car@" + ipText() + " -p " + sshPort
     }
+
+    // ---- manual join (on-screen keyboard) ------------------------
+    // The head unit has no hardware keyboard, so the entry field and the
+    // keypad are the same widget: tap the field, then the keys.  The key
+    // is held in memory only for the POST and is never written to a file.
+    property string manualSsid: ""
+    property string manualPsk: ""
+    property string keyTarget: "ssid"
+    // Declared on the page root: the Manual join button and the overlay both
+    // bind to it.  Without the property the Item stayed visible for ever,
+    // and the keypad covered the page on the car (2026-11-23).
+    property bool shiftOn: false
+    property bool showKeypad: false
+
+    // ---- Android Auto readiness (same radio, second consumer) ------
+    property string aaVerdict: ""
+    property string aaReason: ""
+    property string aaApSsid: ""
+    property string aaApIp: ""
+    property bool aaApReady: false
+    property int aaBand: 0
+    property int aaChannel: 0
+    property bool aaBluez: false
+    property bool aaVbtd: false
+    // The vendor vbtd exports the SDP/RFCOMM entry points AA needs, so
+    // "no BlueZ" alone is not a blocker (docs/18 §5c).
+    property bool aaVendorApi: false
+    property string aaBtCheckState: "checking"
+
+    function aaCheck() {
+        get("/aa/check", function(xhr) {
+            if (xhr.status !== 200) {
+                aaBtCheckState = "unavailable"
+                return
+            }
+            try {
+                var d = JSON.parse(xhr.responseText)
+                if (d.message) daemonMessage = d.message
+                if (d.ap) {
+                    aaApReady = d.ap.ready === true
+                    aaApSsid = d.ap.ssid || ""
+                    aaApIp = d.ap.ip || ""
+                    aaBand = d.ap.band || 0
+                    aaChannel = d.ap.channel || 0
+                }
+                if (d.bt) {
+                    aaBluez = d.bt.bluez === true
+                    aaVbtd = d.bt.vbtd === true
+                    aaVendorApi = d.bt.sdp_api === true && d.bt.rfcomm_api === true
+                    aaBtCheckState = aaVbtd ? "running" : "not-running"
+                } else {
+                    aaBtCheckState = "unavailable"
+                }
+                aaVerdict = d.verdict || ""
+                aaReason = d.reason || ""
+            } catch (e) { aaBtCheckState = "unavailable" }
+        })
+    }
+
+    // One entry point per AP product.  The purpose is the whole contract:
+      // CarPlay advertises IE/iAP2/mDNS, Android Auto is 5 GHz only with no
+      // CarPlay services, and the plain AP is SSH reachability only.
+      function startAp(role) {
+          var url = "/ap/start?ssid=" + encodeURIComponent(carplaySsid) +
+                  "&method=static&purpose=" + role
+        if (role === "aa") url += "&channel=149"
+        else if (role === "plain") url += "&channel=6"
+        else url += "&channel=" + carplayChannel
+        post(url)
+    }
+
+    function apSelected(role) {
+        return mode === "carplay" && wlanOn && apRole === role
+    }
+
+    function aaBluetoothText() {
+        if (aaBtCheckState === "checking") return "Bluetooth: checking"
+        if (aaBtCheckState === "unavailable") return "Bluetooth: status unavailable"
+        return aaVbtd ? "Bluetooth: vendor stack (vbtd) running" : "Bluetooth: no BT stack seen"
+    }
+    function aaBluetoothColor() {
+        if (aaBtCheckState === "running") return "#4CAF50"
+        if (aaBtCheckState === "not-running") return "#FFFFFF"
+        return "#FFB300"
+    }
+    function aaVendorApiText() {
+        if (aaBtCheckState === "checking") return "SDP/RFCOMM API: checking"
+        if (aaBtCheckState === "unavailable") return "SDP/RFCOMM API: status unavailable"
+        return "SDP/RFCOMM API: " + (aaVendorApi ? "present" : "absent")
+               + (aaBluez ? "   \u00b7   BlueZ present" : "")
+    }
+    function aaVendorApiColor() {
+        if (aaBtCheckState === "running" || aaBtCheckState === "not-running")
+            return aaVendorApi ? "#4CAF50" : "#FFFFFF"
+        return "#FFB300"
+    }
+
+    function keyAppend(c) {
+        if (keyTarget === "psk") {
+          if (manualPsk.length < 63) manualPsk += c
+      } else {
+          if (manualSsid.length < 32) manualSsid += c
+      }
+    }
+    function keyBackspace() {
+      if (keyTarget === "psk") manualPsk = manualPsk.substring(0, manualPsk.length - 1)
+      else manualSsid = manualSsid.substring(0, manualSsid.length - 1)
+    }
+    function manualJoin() {
+      if (manualSsid.length < 1) { root.message = "Type the network name first" ; return }
+      root.post("/client/pair?ssid=" + encodeURIComponent(manualSsid)
+                + "&psk=" + encodeURIComponent(manualPsk))
+      manualPsk = ""
+    }
+
+
 
     Timer {
         interval: 500
@@ -646,8 +767,11 @@ Item {
     Item {
         id: content
         z: 2
-        width: 1180
+        width: root.showConsole ? root.width - 436 - 16 - 20
+                 : Math.min(1520, Math.max(1180, root.width - 100))
         height: root.height
+        property int columnGap: 40
+        property int columnWidth: (width - columnGap) / 2
         x: root.showConsole ? 16 : (root.width - width) / 2
 
         Image {
@@ -689,9 +813,8 @@ Item {
             // Tab widths are sized so the five tabs AND the page-level action row
             // fit on one line: at 190/170 the fifth tab sat exactly under Import
             // USB, which is why "Android Auto" was unreachable on the car.
-            // Widths: the five tabs end at 780 (130+130+180+110+190 + 4*10), the
-            // page action row starts at 800 and ends at 1136 of the 1180 panel, so
-            // nothing can slide under anything else.
+            // The five tabs end at 780 (130+130+180+110+190 + 4*10). Keep the action
+            // row right-aligned with a 44px trailing margin at the 1280px baseline.
             WifiButton {
                 width: 130
                 label: "Status"
@@ -728,7 +851,7 @@ Item {
         // log bundle are page-level, not per-tab, and the three identical copies
         // that used to live in Status/Client/CarPlay AP were the same POST.
         Row {
-            x: 800
+            x: content.width - 380
             y: 110
             spacing: 8
 
@@ -758,14 +881,14 @@ Item {
             id: statusTab
             x: 0
             y: 170
-            width: 1180
+            width: content.width
             height: 450
             visible: root.currentTab === 0
 
             Rectangle {
                 x: 0
                 y: 0
-                width: 570
+                width: content.columnWidth
                 height: 130
                 radius: 14
                 color: "#1B1B1B"
@@ -774,26 +897,26 @@ Item {
 
                 QText {
                     x: 28
-                    y: 20
+                    y: 14
                     text: "WLAN interface"
-                    font.pixelSize: 28
+                    font.pixelSize: 24
                     color: "#9A9A9A"
                 }
                 QText {
                     x: 28
-                    y: 56
+                    y: 48
                     text: root.wlanOn ? "On" : "Off"
-                    font.pixelSize: 46
+                    font.pixelSize: 40
                     textBold: true
                     color: root.wlanOn ? "#4CAF50" : "#FFFFFF"
                 }
                 QText {
                     x: 28
-                    y: 108
+                    y: 100
                     text: !root.observationsFresh ? "Refreshing interface state..."
                                       : root.driver ? "bcmdhd loaded \u00b7 wlan0 present"
                                       : "driver / wlan0 not detected"
-                    font.pixelSize: 21
+                    font.pixelSize: 18
                     color: root.driver ? "#7A7A7A" : "#FFB300"
                 }
 
@@ -808,9 +931,9 @@ Item {
             }
 
             Rectangle {
-                x: 610
+                x: content.columnWidth + content.columnGap
                 y: 0
-                width: 570
+                width: content.columnWidth
                 height: 130
                 radius: 14
                 color: "#1B1B1B"
@@ -819,24 +942,25 @@ Item {
 
                 QText {
                     x: 28
-                    y: 20
+                    y: 14
                     text: "Current mode"
-                    font.pixelSize: 28
+                    font.pixelSize: 24
                     color: "#9A9A9A"
                 }
                 QText {
                     x: 28
-                    y: 56
+                    y: 48
                     text: root.modeText()
-                    font.pixelSize: 46
+                    font.pixelSize: 40
                     textBold: true
                     color: "#FFFFFF"
                 }
+
                 QText {
                     x: 28
-                    y: 108
+                    y: 100
                     text: "IP " + root.ipText()
-                    font.pixelSize: 21
+                    font.pixelSize: 18
                     color: "#7A7A7A"
                 }
             }
@@ -844,49 +968,52 @@ Item {
             Row {
                 x: 0
                 y: 140
-                spacing: 12
+                spacing: 10
 
                 WifiButton {
-                    width: 220
+                    width: 110
                     label: "Off"
                     selected: root.mode === "off" || !root.wlanOn
                     buttonEnabled: root.serviceOk
                     onClicked: root.post("/mode?value=off")
                 }
                 WifiButton {
-                    width: 220
+                    width: 120
                     label: "Client"
                     selected: root.mode === "client" && root.wlanOn
                     buttonEnabled: root.serviceOk
                     onClicked: root.post("/mode?value=client")
                 }
-                WifiButton {
-                    width: 240
+                // Three AP products, one radio role.  Selection comes from the
+              // daemon's ap_role, so the buttons cannot disagree with what is
+              // actually running (the old mode-only check lit CarPlay and AA at
+              // once, 2026-11-24).
+              WifiButton {
+                    width: 150
                     label: "CarPlay AP"
-                    // Mutually exclusive with the Android Auto button: both are the
-                    // same "carplay" role on the radio, so keying this off mode alone
-                    // lit CarPlay and AA at once and read as two active modes
-                    // (2026-11-24 screenshot).
-                    selected: root.mode === "carplay" && root.wlanOn && !root.aaApActive
+                    selected: root.apSelected("carplay")
                     buttonEnabled: root.serviceOk
-                    onClicked: root.post("/mode?value=carplay")
+                    onClicked: root.startAp("carplay")
                 }
-                // Same radio path, AA preset: the status surface used to offer only
-                // Off/Client/CarPlay, so there was no way to start the AA AP there.
                 WifiButton {
-                    width: 240
-                    label: root.aaApActive ? "Android Auto (on)" : "Android Auto"
-                    selected: root.aaApActive
+                  width: 170
+                  label: root.apSelected("aa") && root.apActive ? "Android Auto AP (on)"
+                                                                : "Android Auto AP"
+                  selected: root.apSelected("aa")
+                  // Not gated on serviceOk: starting the AP is how a stuck stack
+                  // is recovered, and the verdict line reports the real outcome.
+                  buttonEnabled: true
+                  onClicked: root.startAp("aa")
+              }
+              WifiButton {
+                    width: 140
+                    label: "Plain AP"
+                    selected: root.apSelected("plain")
                     buttonEnabled: true
-                    onClicked: {
-                        // aa=1: serve Android Auto, not CarPlay, so the car does not
-                        // announce CarPlay when the driver pressed Android Auto.
-                        root.post("/ap/start?ssid=" + encodeURIComponent(root.carplaySsid) + "&channel=149&aa=1")
-                        root.aaCheck()
-                    }
-                }
+                    onClicked: root.startAp("plain")
+              }
                 WifiButton {
-                    width: 200
+                    width: 150
                     label: "Reconnect"
                     // One tap instead of Off -> Client: a station that comes back as
                     // "managed but stuck in SCANNING" only recovers when the interface
@@ -901,13 +1028,21 @@ Item {
                     buttonEnabled: true
                     onClicked: root.post("/restart")
                 }
+                  WifiButton {
+                      width: 220
+                      label: "Restart daemon"
+                      // Restart the service process, not only wlan0. Keep this available
+                      // when an apply worker is stuck.
+                      buttonEnabled: true
+                      onClicked: root.post("/daemon/restart")
+                  }
                 // Import USB / Save logs live in the shared action row above.
             }
 
             Rectangle {
                 x: 0
                 y: 212
-                width: 1180
+                width: content.width
                 height: 96
                 radius: 14
                 color: "#1B1B1B"
@@ -932,7 +1067,7 @@ Item {
                           : "No wifi.txt imported yet. Put wifi.txt on the USB root, then press Import USB."
                     font.pixelSize: 21
                     color: root.imported ? "#FFFFFF" : "#FFB300"
-                    width: 1130
+                    width: content.width - 50
                     elide: Text.ElideRight
                 }
             }
@@ -940,7 +1075,7 @@ Item {
             Rectangle {
                 x: 0
                 y: 318
-                width: 570
+                width: content.columnWidth
                 height: 120
                 radius: 14
                 color: "#1B1B1B"
@@ -970,15 +1105,15 @@ Item {
                     font.pixelSize: 24
                     textBold: true
                     color: "#FFFFFF"
-                    width: 520
+                    width: content.columnWidth - 50
                     elide: Text.ElideRight
                 }
             }
 
             Rectangle {
-                x: 610
+                x: content.columnWidth + content.columnGap
                 y: 318
-                width: 570
+                width: content.columnWidth
                 height: 96
                 radius: 14
                 color: "#1B1B1B"
@@ -1007,8 +1142,8 @@ Item {
 
             QText {
                 x: 4
-                y: 428
-                width: 1172
+                y: 420
+                width: content.width - 8
                 text: root.daemonMessage
                 font.pixelSize: 20
                 color: "#7A7A7A"
@@ -1021,14 +1156,14 @@ Item {
             id: clientTab
             x: 0
             y: 170
-            width: 1180
+            width: content.width
             height: 450
             visible: root.currentTab === 1
 
             Rectangle {
                 x: 0
                 y: 0
-                width: 570
+                width: content.columnWidth
                 height: 180
                 radius: 14
                 color: "#1B1B1B"
@@ -1049,7 +1184,7 @@ Item {
                     font.pixelSize: 40
                     textBold: true
                     color: "#FFFFFF"
-                    width: 520
+                    width: content.columnWidth - 50
                     elide: Text.ElideRight
                 }
                 QText {
@@ -1070,15 +1205,15 @@ Item {
                                    : "Not connected"
                     font.pixelSize: 21
                     color: root.ssid ? "#4CAF50" : "#FFB300"
-                    width: 520
+                    width: content.columnWidth - 50
                     elide: Text.ElideRight
                 }
             }
 
             Rectangle {
-                x: 610
+                x: content.columnWidth + content.columnGap
                 y: 0
-                width: 570
+                width: content.columnWidth
                 height: 180
                 radius: 14
                 color: "#1B1B1B"
@@ -1095,7 +1230,7 @@ Item {
                 QText {
                     x: 24
                     y: 58
-                    width: 520
+                    width: content.columnWidth - 50
                     text: "Put wifi.txt on the USB root with ssid= and psk=, then press Import USB. "
                           + "The client uses the imported SSID/key. Passwords are not typed on screen."
                     font.pixelSize: 22
@@ -1133,7 +1268,7 @@ Item {
             Rectangle {
                 x: 0
                 y: 264
-                width: 1180
+                width: content.width
                 height: 186
                 radius: 14
                 color: "#1B1B1B"
@@ -1151,25 +1286,25 @@ Item {
                 ListView {
                     x: 18
                     y: 44
-                    width: 1144
+                    width: content.width - 36
                     height: 132
                     clip: true
                     model: root.networks
                     delegate: Rectangle {
-                      width: 1120
+                      width: parent.width - 24
                       height: 44
                       color: "transparent"
                       QText {
                           x: 8
                           anchors.verticalCenter: parent.verticalCenter
-                          width: 520
+                          width: parent.width * 0.45 - 8
                           text: modelData.ssid
                           font.pixelSize: 24
                           color: "#FFFFFF"
                           elide: Text.ElideRight
                       }
                       QText {
-                          x: 540
+                          x: parent.width * 0.48
                           anchors.verticalCenter: parent.verticalCenter
                           width: 100
                           text: modelData.security
@@ -1179,7 +1314,7 @@ Item {
                       // Band and channel come from the scan frequency: the whole
                       // point of listing networks is knowing which one is 5 GHz.
                       QText {
-                          x: 650
+                          x: parent.width * 0.58
                           anchors.verticalCenter: parent.verticalCenter
                           width: 92
                           text: (modelData.band !== undefined && modelData.band !== "?")
@@ -1188,7 +1323,7 @@ Item {
                           color: modelData.band === "5" ? "#4FC3F7" : "#9A9A9A"
                       }
                       QText {
-                          x: 748
+                          x: parent.width * 0.67
                           anchors.verticalCenter: parent.verticalCenter
                           width: 86
                           text: modelData.channel ? "ch " + modelData.channel : ""
@@ -1196,9 +1331,9 @@ Item {
                           color: "#9A9A9A"
                       }
                       QText {
-                          x: 840
+                          x: parent.width * 0.75
                           anchors.verticalCenter: parent.verticalCenter
-                          width: 270
+                          width: parent.width * 0.24
                           text: (modelData.signal || 0) + " dBm"
                                 + "  " + ((modelData.signal || -99) >= -60 ? "strong"
                                          : (modelData.signal || -99) >= -75 ? "ok" : "weak")
@@ -1211,7 +1346,7 @@ Item {
                 QText {
                     x: 24
                     y: 152
-                    width: 1130
+                    width: content.width - 50
                     text: root.daemonMessage !== "" ? root.daemonMessage
                           : (root.networks.length === 0 ? "Press Scan to list nearby networks." : "")
                     font.pixelSize: 20
@@ -1221,89 +1356,18 @@ Item {
             }
         }
 
-        // ---- manual join (on-screen keyboard) ------------------------
-        // The head unit has no hardware keyboard, so the entry field and the
-          // keypad are the same widget: tap the field, then the keys.  The key
-          // is held in memory only for the POST and is never written to a file.
-          property string manualSsid: ""
-          property string manualPsk: ""
-          property string keyTarget: "ssid"
-          // Declared on the page root: the Manual join button and the overlay both
-          // bind to it.  Without the property the Item stayed visible for ever,
-          // and the keypad covered the page on the car (2026-11-23).
-          property bool shiftOn: false
-          property bool showKeypad: false
-
-          // ---- Android Auto readiness (same radio, second consumer) ------
-          property string aaVerdict: ""
-          property string aaReason: ""
-          property string aaApSsid: ""
-          property string aaApIp: ""
-          property bool aaApReady: false
-          property int aaBand: 0
-          property int aaChannel: 0
-          property bool aaBluez: false
-          property bool aaVbtd: false
-          // The vendor vbtd exports the SDP/RFCOMM entry points AA needs, so
-          // "no BlueZ" alone is not a blocker (docs/18 §5c).
-          property bool aaVendorApi: false
-
-          function aaCheck() {
-              get("/aa/check", function(xhr) {
-                  if (xhr.status !== 200) return
-                  try {
-                      var d = JSON.parse(xhr.responseText)
-                      if (d.message) daemonMessage = d.message
-                    if (d.ap) {
-                          aaApReady = d.ap.ready === true
-                          aaApSsid = d.ap.ssid || ""
-                          aaApIp = d.ap.ip || ""
-                          aaBand = d.ap.band || 0
-                          aaChannel = d.ap.channel || 0
-                      }
-                      if (d.bt) {
-                aaBluez = d.bt.bluez === true
-                aaVbtd = d.bt.vbtd === true
-                aaVendorApi = d.bt.sdp_api === true && d.bt.rfcomm_api === true
-            }
-                      aaVerdict = d.verdict || ""
-                  // Why the verdict says that: the daemon names the missing half.
-                  aaReason = d.reason || ""
-                  } catch (e) {}
-              })
-          }
-
-
-          function keyAppend(c) {
-              if (keyTarget === "psk") {
-                if (manualPsk.length < 63) manualPsk += c
-            } else {
-                if (manualSsid.length < 32) manualSsid += c
-            }
-          }
-          function keyBackspace() {
-            if (keyTarget === "psk") manualPsk = manualPsk.substring(0, manualPsk.length - 1)
-            else manualSsid = manualSsid.substring(0, manualSsid.length - 1)
-          }
-          function manualJoin() {
-            if (manualSsid.length < 1) { root.message = "Type the network name first" ; return }
-            root.post("/client/pair?ssid=" + encodeURIComponent(manualSsid)
-                      + "&psk=" + encodeURIComponent(manualPsk))
-            manualPsk = ""
-          }
-
           // An overlay, not a tab section: the Client tab is already full, and a
           // keypad that covers the list while typing is what a phone does too.
           Item {
             x: 0
             y: 170
-            width: 720
+            width: content.width
             height: 440
             z: 6
             visible: root.showKeypad === true
 
             Rectangle {
-                width: 1180
+                width: content.width
                 height: 60
                 radius: 12
                 color: "#1B1B1B"
@@ -1312,7 +1376,7 @@ Item {
                     text: "Network"; font.pixelSize: 22; color: "#9A9A9A"
                 }
                 Rectangle {
-                    x: 120; y: 10; width: 520; height: 40; radius: 8
+                    x: 120; y: 10; width: content.width * 0.44; height: 40; radius: 8
                     color: root.keyTarget === "ssid" ? "#263238" : "#161616"
                     border.color: root.keyTarget === "ssid" ? "#4FC3F7" : "#333333"
                     border.width: 2
@@ -1322,7 +1386,7 @@ Item {
                     }
                     QText {
                         x: 10; anchors.verticalCenter: parent.verticalCenter
-                        width: 490
+                        width: parent.width - 30
                         text: root.manualSsid !== "" ? root.manualSsid : "tap to type the SSID"
                         font.pixelSize: 24
                         color: root.manualSsid !== "" ? "#FFFFFF" : "#666666"
@@ -1330,11 +1394,11 @@ Item {
                     }
                 }
                 QText {
-                    x: 660; anchors.verticalCenter: parent.verticalCenter
+                    x: content.width * 0.56; anchors.verticalCenter: parent.verticalCenter
                     text: "Key"; font.pixelSize: 22; color: "#9A9A9A"
                 }
                 Rectangle {
-                    x: 730; y: 10; width: 300; height: 40; radius: 8
+                    x: content.width * 0.62; y: 10; width: content.width * 0.25; height: 40; radius: 8
                     color: root.keyTarget === "psk" ? "#263238" : "#161616"
                     border.color: root.keyTarget === "psk" ? "#4FC3F7" : "#333333"
                     border.width: 2
@@ -1344,7 +1408,7 @@ Item {
                     }
                     QText {
                         x: 10; anchors.verticalCenter: parent.verticalCenter
-                        width: 270
+                        width: parent.width - 20
                         text: root.manualPsk !== ""
                               ? new Array(root.manualPsk.length + 1).join("*")
                               : "(open network if empty)"
@@ -1354,7 +1418,7 @@ Item {
                     }
                 }
                 WifiButton {
-                    x: 1040; y: 10; width: 130; height: 40
+                    x: content.width - 140; y: 10; width: 130; height: 40
                     label: "Join"
                     buttonEnabled: root.serviceOk && root.manualSsid !== ""
                     onClicked: root.manualJoin()
@@ -1439,15 +1503,15 @@ Item {
             id: carplayTab
             x: 0
             y: 170
-            width: 1180
+            width: content.width
             height: 450
             visible: root.currentTab === 2
 
             Rectangle {
                 x: 0
                 y: 0
-                width: 570
-                height: 240
+                width: content.columnWidth
+                height: 286
                 radius: 14
                 color: "#1B1B1B"
                 border.color: "#333333"
@@ -1456,7 +1520,7 @@ Item {
                 QText {
                     x: 24
                     y: 16
-                    text: "CarPlay access point"
+                    text: "Access point"
                     font.pixelSize: 28
                     color: "#9A9A9A"
                 }
@@ -1467,7 +1531,7 @@ Item {
                     font.pixelSize: 40
                     textBold: true
                     color: "#FFFFFF"
-                    width: 520
+                    width: content.columnWidth - 50
                     elide: Text.ElideRight
                 }
                 QText {
@@ -1488,33 +1552,57 @@ Item {
                 }
                 QText {
                     x: 24
-                    y: 172
+                    y: 168
+                    width: content.columnWidth - 50
+                    text: root.apBssid.length ? ("BSSID: " + root.apBssid) : "BSSID: (not read)"
+                    font.pixelSize: 18
+                    elide: Text.ElideRight
+                    color: root.apBssid.length ? "#7A7A7A" : "#FFB300"
+                }
+                QText {
+                    x: 24
+                    y: 194
                     text: root.apMethodText()
                     font.pixelSize: 19
                     color: "#7A7A7A"
                 }
                 QText {
                     x: 24
-                    y: 198
+                    y: 194
                     text: root.apActive ? "AP running" : "AP stopped"
-                    font.pixelSize: 24
+                    font.pixelSize: 22
                     textBold: true
                     color: root.apActive ? "#4CAF50" : "#FFB300"
                 }
                 QText {
                     x: 24
-                    y: 226
+                    y: 218
+                    width: content.columnWidth - 50
                     visible: root.apPurpose === "aa"
                     text: root.apVerdictText()
-                    font.pixelSize: 19
+                    font.pixelSize: 18
+                    elide: Text.ElideRight
                     color: root.aaBandMismatch ? "#FF7043" : "#7A7A7A"
+                }
+                // The daemon states what this AP is for (identity, band policy,
+                // services).  The page only renders it, so the label can never
+                // promise a different product than the one being started.
+                QText {
+                    x: 24
+                    y: 248
+                    width: content.columnWidth - 50
+                    visible: root.mode === "carplay" && root.apRoleNote.length > 0
+                    text: root.apRoleNote
+                    font.pixelSize: 16
+                    elide: Text.ElideRight
+                    color: "#7A7A7A"
                 }
             }
 
             Rectangle {
-                x: 610
+                x: content.columnWidth + content.columnGap
                 y: 0
-                width: 570
+                width: content.columnWidth
                 height: 240
                 radius: 14
                 color: "#1B1B1B"
@@ -1554,7 +1642,7 @@ Item {
                 QText {
                     x: 24
                     y: 140
-                    width: 520
+                    width: content.columnWidth - 50
                     text: "Press Start CarPlay AP, then pick the car on the iPhone: "
                           + "Settings > General > CarPlay > Available Cars."
                     font.pixelSize: 19
@@ -1564,7 +1652,7 @@ Item {
                 QText {
                     x: 24
                     y: 192
-                    width: 520
+                    width: content.columnWidth - 50
                     text: "iPhone already paired via Bluetooth? Just pick the car "
                           + "under Settings > General > CarPlay once the AP is running."
                     font.pixelSize: 17
@@ -1608,7 +1696,7 @@ Item {
             QText {
                 x: 0
                 y: 308
-                width: 1180
+                width: content.width
                 text: (root.pairMessage !== "" && root.daemonMessage !== "")
                       ? (root.pairMessage + "   \u00b7   " + root.daemonMessage)
                       : (root.pairMessage !== "" ? root.pairMessage : root.daemonMessage)
@@ -1620,7 +1708,7 @@ Item {
             Rectangle {
                 x: 0
                 y: 326
-                width: 1180
+                width: content.width
                 height: 124
                 radius: 14
                 color: "#1B1B1B"
@@ -1663,14 +1751,14 @@ Item {
             id: sshTab
             x: 0
             y: 170
-            width: 1180
+            width: content.width
             height: 450
             visible: root.currentTab === 3
 
             Rectangle {
                 x: 0
                 y: 0
-                width: 570
+                width: content.columnWidth
                 height: 180
                 radius: 14
                 color: "#1B1B1B"
@@ -1718,9 +1806,9 @@ Item {
             }
 
             Rectangle {
-                x: 610
+                x: content.columnWidth + content.columnGap
                 y: 0
-                width: 570
+                width: content.columnWidth
                 height: 180
                 radius: 14
                 color: "#1B1B1B"
@@ -1751,7 +1839,7 @@ Item {
                 QText {
                     x: 24
                     y: 132
-                    width: 520
+                    width: content.columnWidth - 50
                     text: "Password auth is enabled at your request. Change it after install. "
                           + "You can also import authorized_keys from the USB root."
                     font.pixelSize: 20
@@ -1788,7 +1876,7 @@ Item {
             Rectangle {
                 x: 0
                 y: 264
-                width: 1180
+                width: content.width
                 height: 186
                 radius: 14
                 color: "#1B1B1B"
@@ -1805,7 +1893,7 @@ Item {
                 QText {
                     x: 24
                     y: 44
-                    width: 1120
+                    width: content.width - 60
                     text: "SSH is only reachable over the head unit's WLAN. In CarPlay AP mode "
                           + "the address is normally 10.42.0.1. In client mode use the IP shown "
                           + "on the Status tab. The app adds a firewall rule for wlan0 and the "
@@ -1818,7 +1906,7 @@ Item {
                 QText {
                     x: 24
                     y: 108
-                    width: 1120
+                    width: content.width - 60
                     visible: root.sshPortFallback || root.vendorSsh22
                     text: root.vendorSsh22
                           ? ("Port 22 is already in use (vendor/debug SSH). The app uses port " + root.sshPort + ".")
@@ -1942,7 +2030,7 @@ Item {
             id: aaTab
             x: 0
             y: 170
-            width: 1180
+            width: content.width
             height: 450
             visible: root.currentTab === 4
 
@@ -1952,7 +2040,7 @@ Item {
             Rectangle {
                 x: 0
                 y: 0
-                width: 570
+                width: content.columnWidth
                 height: 240
                 radius: 14
                 color: "#1B1B1B"
@@ -1973,7 +2061,7 @@ Item {
                     font.pixelSize: 40
                     textBold: true
                     color: "#FFFFFF"
-                    width: 520
+                    width: content.columnWidth - 50
                     elide: Text.ElideRight
                 }
                 QText {
@@ -2008,9 +2096,9 @@ Item {
             }
 
             Rectangle {
-                x: 610
+                x: content.columnWidth + content.columnGap
                 y: 0
-                width: 570
+                width: content.columnWidth
                 height: 240
                 radius: 14
                 color: "#1B1B1B"
@@ -2027,20 +2115,20 @@ Item {
                 QText {
                     x: 24
                     y: 50
-                    text: "Bluetooth: " + (root.aaVbtd ? "vendor stack (vbtd) running"
-                                                     : "no BT stack seen")
+                    text: root.aaBluetoothText()
+
                     font.pixelSize: 24
-                    color: root.aaVbtd ? "#4CAF50" : "#FFFFFF"
+                    color: root.aaBluetoothColor()
                 }
                 QText {
                     x: 24
                     y: 82
                     // BlueZ is absent on this unit by design; the vendor stack is the
                     // API AA needs, so this line reports what is actually usable.
-                    text: "SDP/RFCOMM API: " + (root.aaVendorApi ? "present" : "absent")
-                          + (root.aaBluez ? "   \u00b7   BlueZ present" : "")
+                    text: root.aaVendorApiText()
+
                     font.pixelSize: 24
-                    color: root.aaVendorApi ? "#4CAF50" : "#FFFFFF"
+                    color: root.aaVendorApiColor()
                 }
                 QText {
                     x: 24
@@ -2053,9 +2141,10 @@ Item {
                 QText {
                     x: 24
                     y: 148
-                    width: 520
-                    text: "Start AA AP, then pair the phone over Bluetooth: the car "
-                          + "appears in Android Auto > Connection settings."
+                    width: content.columnWidth - 50
+                    text: "Wireless AA needs two halves. The 5 GHz AP + DHCP half is here "
+                          + "(Android Auto AP button). The Bluetooth half - SDP record and "
+                          + "RFCOMM channel 8 bootstrap in vbtd - is not integrated yet."
                     font.pixelSize: 19
                     color: "#B0B0B0"
                     wrapMode: Text.WordWrap
@@ -2063,9 +2152,9 @@ Item {
                 QText {
                     x: 24
                     y: 196
-                    width: 520
-                    text: "The CarPlay advertisement stays off in this mode, so the "
-                          + "car does not answer as a CarPlay device."
+                    width: content.columnWidth - 50
+                    text: "This page starts the AP only; no RFCOMM or Android Auto session is started. "
+                          + "Start it from the Status tab with the Android Auto AP button."
                     font.pixelSize: 17
                     color: "#8FD18F"
                     wrapMode: Text.WordWrap
@@ -2077,19 +2166,21 @@ Item {
                 y: 252
                 spacing: 10
 
+                  WifiButton {
+                      width: 230
+                      label: "AA full not wired"
+                      buttonEnabled: false
+                  }
                 WifiButton {
-                    width: 230
-                    label: root.aaApReady ? "Restart AA AP" : "Start AA AP"
-                    // Not gated on serviceOk: a grey, dead-looking button was exactly
-                    // what the car showed, and the POST reports the real error through
-                    // the daemon message line below.
+                    width: 170
+                    label: "Start AA AP"
+                    selected: root.apSelected("aa")
                     buttonEnabled: true
-                    onClicked: {
-                        root.post("/ap/start?ssid=" + encodeURIComponent(root.carplaySsid) + "&channel=149&aa=1")
-                        root.aaCheck()
-                    }
-                }
-                WifiButton {
+                    // Same daemon action as the Status tab; the AA page owns the
+                    // radio half it can actually deliver today.
+                    onClicked: { root.startAp("aa"); root.aaCheck() }
+                  }
+                  WifiButton {
                     width: 170
                     label: "Stop AP"
                     buttonEnabled: true
@@ -2111,7 +2202,7 @@ Item {
             QText {
                 x: 0
                 y: 308
-                width: 1180
+                width: content.width
                 text: root.pendingPost !== ""
                       ? "sent: " + root.pendingPost + " (waiting for the daemon)"
                       : (root.daemonMessage !== "" ? root.daemonMessage : "no daemon message")
@@ -2123,7 +2214,7 @@ Item {
             Rectangle {
                 x: 0
                 y: 326
-                width: 1180
+                width: content.width
                 height: 124
                 radius: 14
                 color: "#1B1B1B"
@@ -2151,7 +2242,7 @@ Item {
                 QText {
                     x: 24
                     y: 70
-                    width: 1120
+                    width: content.width - 60
                     text: root.aaReason
                     font.pixelSize: 20
                     color: root.aaVerdict === "aa-wireless-possible" ? "#4CAF50" : "#B0B0B0"
@@ -2161,11 +2252,9 @@ Item {
                   QText {
                     x: 24
                     y: 100
-                    width: 1120
-                    text: "The AP half is what the phone joins; the Bluetooth bootstrap "
-                          + "needs an RFCOMM channel with our UUID. If the vendor stack "
-                          + "exposes no way to register one, bridge board (docs/18 route B)."
-                    font.pixelSize: 19
+                    width: content.width - 60
+                    text: "AP is Wi-Fi only; full AA still needs an RFCOMM bootstrap (see docs/18)."
+                      font.pixelSize: 19
                     color: "#7A7A7A"
                     wrapMode: Text.WordWrap
                 }
