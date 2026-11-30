@@ -353,6 +353,20 @@ Item {
         if (evPowerW > 0) parts.push((evPowerW / 1000).toFixed(1) + " kW")
         return parts.length ? parts.join(" \u00b7 ") : "EV data ready"
     }
+    readonly property string evAuxText: {
+        if (!evValid) return "Preheating needs at least 20%"
+        var parts = []
+        if (evConditioningKnown) parts.push("Cond " + (evConditioning ? "on" : "off"))
+        if (evWinterKnown) parts.push("Winter " + (evWinter ? "on" : "off"))
+        if (evV2lTarget >= 0) {
+            var v2l = "V2L " + evV2lTarget + "%"
+            if (evV2lRemainMin >= 0) v2l += " \u00b7 " + fmtMinutes(evV2lRemainMin)
+            parts.push(v2l)
+        }
+        if (evLowSoc >= 0) parts.push("Low " + evLowSoc + "%")
+        if (evConsumptionW >= 0) parts.push((evConsumptionW / 1000).toFixed(2) + " kW use")
+        return parts.length ? parts.join(" \u00b7 ") : "Preheating needs at least 20%"
+    }
     // Preconditioning state comes from the daemon (0x2AD), never from the
     // rounded electricity-use share.
     readonly property bool heaterActive: heaterState === "preparing" || heaterState === "active"
@@ -1035,9 +1049,11 @@ Item {
             QText {
                 x: 28
                 y: 110
-                text: "Preheating needs at least 20%"
+                width: 514
+                text: root.evAuxText
                 font.pixelSize: ConstantModel.FONT_SIZE_18
                 color: "#9A9A9A"
+                elide: Text.ElideRight
             }
         }
 
