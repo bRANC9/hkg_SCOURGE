@@ -175,7 +175,7 @@ class ComboMasterContracts(unittest.TestCase):
         self.assertEqual(master.count("capture_app_launcher_diag\n"), 1,
                          "UI diagnostics should be captured once by finalization")
 
-    def test_finalization_owns_result_export_flush_and_ready_tone(self):
+    def test_finalization_owns_result_export_flush_and_completion_tone(self):
         master = MASTER_TEMPLATE.read_text(errors="replace")
         self.assertIn("""trap 'finalize_run "$?"' EXIT""", master)
         start = master.index("finalize_run(){")
@@ -183,9 +183,14 @@ class ComboMasterContracts(unittest.TestCase):
         finalizer = master[start:end]
         for required in ("capture_app_launcher_diag", 'result "$_final_status"',
                          "publish_logs", "sync", 'rm -rf "$RUN_LOCK"',
-                         'play_tone "$COMBO/bin/beep-ready.dat" 1'):
+                         "beep_n 5 || true"):
             self.assertIn(required, finalizer)
-        self.assertEqual(master.count('play_tone "$COMBO/bin/beep-ready.dat" 1'), 1)
+        # The five-tone completion signal replaced the separate ready-to-remove
+        # tone (2026-11-30): it must stay a single, last-in-order statement, so
+        # every byte of evidence is on the stick before the owner pulls it.
+        self.assertEqual(master.count("beep_n 5 || true"), 1)
+        self.assertLess(finalizer.index("publish_logs"), finalizer.index("beep_n 5"))
+        self.assertLess(finalizer.index("sync"), finalizer.index("beep_n 5"))
         self.assertNotIn("diagnostics complete; USB ready-to-remove tone follows", master)
 
     def test_full_boot_and_perf_are_opt_in_and_wifi_verification_fails_closed(self):
