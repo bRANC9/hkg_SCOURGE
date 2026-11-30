@@ -160,3 +160,84 @@ if io_init; then [ "$IO_ACTIVE" = 1 ]; else [ "$IO_ACTIVE" = 0 ]; exit 9; fi
     assert subprocess.run(['/bin/sh', '-c', f'log() {{ :; }}; . "{LIB}"; io_init'],
                           env=env).returncode != 0
 print("PASS: awk-independent parser; missing, unreadable, malformed and ambiguous mount tables fail closed")
+
+# --- backup retention (install_io.sh io_backup_*) ---------------------------
+# Every installer creates one timestamped snapshot per run. Unpruned, a stick
+# left in the car re-runs on every power-on (the loader md5 gate lives in /run,
+# a tmpfs) until /rw_data is full - measured on the car as 97% (docs/11). These
+# cases pin the contract: prune before allocating, never touch the restore
+# point, keep the newest SCOURGE_BACKUP_KEEP snapshots.
+def snapshots(root):
+    # Real timestamped directories only: the restore point is a symlink.
+    return sorted(p.name for p in root.iterdir()
+                  if p.is_dir() and not p.is_symlink())
+
+
+with tempfile.TemporaryDirectory(prefix="install-io-backup-") as d:
+    root = Path(d) / "backup"
+    root.mkdir()
+    for stamp in ("20260101T000000Z", "20260102T000000Z",
+                  "20260103T000000Z", "20260104T000000Z"):
+        (root / stamp).mkdir()
+        (root / stamp / "state.qml").write_text(stamp)
+    (root / "latest").symlink_to(root / "20260101T000000Z")
+
+    def run_sh(body, env=None):
+        full_env = dict(os.environ, LOG=os.devnull, **(env or {}))
+        return subprocess.run(["/bin/sh", "-c", f'log() {{ :; }}; . "{LIB}"; {body}'],
+                              env=full_env, capture_output=True, text=True)
+
+    proc = run_sh(f'io_backup_prune "{root}"')
+    assert proc.returncode == 0, proc.stderr
+    # Two newest snapshots plus the restore point; the older two are gone.
+    assert snapshots(root) == ["20260101T000000Z", "20260103T000000Z",
+                              "20260104T000000Z"], snapshots(root)
+
+    # A restore point outside the newest window still survives.
+    (root / "20251231T000000Z").mkdir()
+    (root / "latest").unlink()
+    (root / "latest").symlink_to(root / "20251231T000000Z")
+    assert run_sh(f'io_backup_prune "{root}"').returncode == 0
+    assert "20251231T000000Z" in snapshots(root), snapshots(root)
+
+    # A dangling symlink is not a restore point: it must neither protect a
+    # random directory nor abort the prune.
+    (root / "latest").unlink()
+    (root / "latest").symlink_to(root / "gone")
+    assert run_sh(f'io_backup_prune "{root}"').returncode == 0
+    assert "20251231T000000Z" not in snapshots(root), snapshots(root)
+
+    # Allocation: prunes first, fresh directory, no collision with an existing
+    # stamp, and the restore point is only set once.
+    (root / "20260104T000000Z").mkdir(exist_ok=True)
+    proc = run_sh(f'io_backup_begin "{root}" 20260104T000000Z || exit 9; '
+                  'printf "%s\\n" "$IO_BACKUP_DIR"')
+    assert proc.returncode == 0, proc.stderr
+    allocated = proc.stdout.strip()
+    assert allocated.startswith(str(root / "20260104T000000Z")), allocated
+    assert allocated != str(root / "20260104T000000Z"), "collision must get a suffix"
+    assert Path(allocated).is_dir()
+    assert oct(Path(allocated).stat().st_mode & 0o777) == "0o700"
+
+    (root / "latest").unlink()
+    first, second = root / "20260105T000000Z", root / "20260106T000000Z"
+    first.mkdir()
+    second.mkdir()
+    # set_latest always repoints: the caller decides when that is legitimate
+    # (battery/tweaks gate it on "the live file is not ours yet").
+    assert run_sh(f'io_backup_set_latest "{root}" "{first}"').returncode == 0
+    assert (root / "latest").resolve() == first.resolve()
+    assert run_sh(f'io_backup_set_latest "{root}" "{second}"').returncode == 0
+    assert (root / "latest").resolve() == second.resolve()
+    # ensure_latest never loses an existing restore point.
+    assert run_sh(f'io_backup_ensure_latest "{root}" "{first}"').returncode == 0
+    assert (root / "latest").resolve() == second.resolve(), "ensure repointed a live restore point"
+    (root / "latest").unlink()
+    assert run_sh(f'io_backup_ensure_latest "{root}" "{first}"').returncode == 0
+    assert (root / "latest").resolve() == first.resolve()
+    # A snapshot that is not there must never become the restore point.
+    assert run_sh(f'io_backup_set_latest "{root}" "{root}/nope"').returncode != 0
+    assert (root / "latest").resolve() == first.resolve()
+
+print("PASS: backup retention prunes to the restore point plus the newest snapshots, "
+      "allocates collision-free, and never repoints the restore point")

@@ -29,7 +29,11 @@ def build_fake_packages(root: Path) -> Path:
     (packages / "common").mkdir(parents=True)
     for name in ("compose.sh",):
         shutil.copyfile(PACKAGES / name, packages / name)
-    for name in ("check_layout.py", "install_io.sh", "runtime_cleanup.sh"):
+    # compose.sh stages these helpers into the bundle; a missing one aborts the
+    # whole run with "cannot stat common/<name>" (the drift test_combo.py fixed
+    # for boot_profile.sh).
+    for name in ("check_layout.py", "install_io.sh", "runtime_cleanup.sh",
+                 "boot_profile.sh", "perf_snapshot.sh", "combo_master.sh.in"):
         shutil.copyfile(PACKAGES / "common" / name, packages / "common" / name)
     qml_fixture = root / "qml"
     for name in QML:

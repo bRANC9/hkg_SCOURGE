@@ -313,7 +313,11 @@ if [ "${TWEAKS_DRY_RUN:-0}" = "1" ]; then
 fi
 
 # ---- backup ------------------------------------------------------------
-STAMP=$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null)
+# install_io.sh owns the retention rule: prune (restore point + newest
+# snapshots) before allocating, so the loader's per-power-on re-runs cannot
+# fill /rw_data (docs/11).
+[ -f "$PAYLOAD/lib/install_io.sh" ] || fail "io helper missing from the payload"
+. "$PAYLOAD/lib/install_io.sh"
 # TWEAKS_SKIP_STANDBY (or a "no-standby" file in the stage dir) installs the tile,
 # the pages and the daemon but leaves the boot safety-disclaimer QML alone. That
 # QML is what crashed AppHomeScreen into a reboot loop on 2026-11-22; the tile is
@@ -321,9 +325,8 @@ STAMP=$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null)
 SKIP_STANDBY=0
 [ "${TWEAKS_SKIP_STANDBY:-0}" = 1 ] && SKIP_STANDBY=1
 [ -f "$USB_DIR/no-standby" ] && SKIP_STANDBY=1
-[ -n "$STAMP" ] || STAMP=manual
-BACKUP_HU="$RW_DIR/backup/$STAMP"
-[ -e "$BACKUP_HU" ] && BACKUP_HU="$BACKUP_HU.$$"
+io_backup_begin "$RW_DIR/backup" || fail "cannot allocate a backup snapshot"
+BACKUP_HU="$IO_BACKUP_DIR"
 mkdir -p "$BACKUP_HU/HomeScreen" "$BACKUP_HU/component/common" 2>/dev/null || fail "cannot create $BACKUP_HU"
 
 for f in "$ADV" "$WIDE" "$ALL" "$SETUP" "$CUSTOM" "$THEME"; do
@@ -349,7 +352,7 @@ for base in qml_eco3.0 new_qml qml_genesis; do
     done
 done
 if ! has_mark "$cur_adv" "TWEAKS_PAYLOAD_260128"; then
-    ln -sfn "$BACKUP_HU" "$RW_DIR/backup/latest" 2>/dev/null || true
+    io_backup_set_latest "$RW_DIR/backup" "$BACKUP_HU" || true
 fi
 # Upgrading from an older Tweaks install: make sure the restore point also
 # contains the stock AppStandbyClock files captured above.
@@ -368,7 +371,6 @@ fi
 log "HU backup: $BACKUP_HU"
 
 # ---- rootfs rw ---------------------------------------------------------
-. "$PAYLOAD/lib/install_io.sh"
 io_capture_qml "$QML_DIR" "$USB_DIR/qml_before" || log "WARNING: QML before-snapshot unavailable"
 io_init || fail "cannot identify root mount"
 trap 'io_restore_root || true' EXIT

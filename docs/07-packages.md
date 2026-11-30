@@ -82,7 +82,15 @@ Copy the contents to the root of a FAT/exFAT stick, plug it in, read
 Installers keep a bounded backup history: `backup/latest` is the restore
 point, and the two newest timestamped snapshots are kept next to it — older
 ones are pruned at the start of the next install (`prune:` line in the
-install log). A stick left in the car re-runs on every power-on (the
+install log). The rule lives once, in `packages/common/install_io.sh`
+(`io_backup_prune`, `io_backup_begin`, `io_backup_set_latest`,
+`io_backup_ensure_latest`; every payload carries it as
+`payload/lib/install_io.sh`), so a package cannot forget it:
+battery, ambient, fake-engine, tweaks and the standby-clock disclaimer
+installer all go through the helper, and `SCOURGE_BACKUP_KEEP` tunes how
+many snapshots survive (default 2). fake-engine keeps a restore point of the
+live Advanced file before its first injection; its revert still goes through
+`qml_inject.sh --revert`, the backup is the fallback for a manual recovery. A stick left in the car re-runs on every power-on (the
 loader's md5 gate lives in `/run`), so this bound is what keeps `/rw_data`
 from filling up. The Wi-Fi daemons likewise cap `daemon.log` and
 `wpa_supplicant.log` at 1 MiB each. Retention and the log caps are

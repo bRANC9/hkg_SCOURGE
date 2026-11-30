@@ -61,9 +61,13 @@ fi
 # runs after the other packages restored their own read-only state: without an
 # explicit remount the service copy died with "Read-only file system" and the
 # whole combo reported FAIL after four OK stages (2026-11-23).
-if [ -f "$HERE/../common/install_io.sh" ]; then
-    cp -f "$HERE/../common/install_io.sh" "$OUT/payload/lib/"
-fi
+# The helper is not optional: run_stuff.sh fails closed without it, and its
+# backup retention is what keeps /rw_data from filling up (docs/11).
+[ -f "$HERE/../common/install_io.sh" ] || {
+    echo "missing $HERE/../common/install_io.sh (install_io helper)" >&2
+    exit 1
+}
+cp -f "$HERE/../common/install_io.sh" "$OUT/payload/lib/"
 cp -f "$HERE/scripts/run_stuff.sh" "$OUT/run_stuff.sh"
 cp -f "$HERE/scripts/run_stuff_restore.sh" "$OUT/run_stuff_restore.sh"
 cp -f "$HERE/docs/README_STICK.txt" "$OUT/docs/" 2>/dev/null || true

@@ -108,10 +108,10 @@ if ! ( cd "$USB_DIR" && "$MD5SUM_BIN" -c manifest.md5 ) > "$RW_DIR/manifest-chec
 fi
 
 # ---- backup -------------------------------------------------------------
-STAMP=$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null)
-[ -n "$STAMP" ] || STAMP=manual
-BACKUP_HU="$RW_DIR/backup/$STAMP"
-[ -e "$BACKUP_HU" ] && BACKUP_HU="$BACKUP_HU.$$"
+[ -f "$PAYLOAD/lib/install_io.sh" ] || fail "io helper missing from the payload"
+. "$PAYLOAD/lib/install_io.sh"
+io_backup_begin "$RW_DIR/backup" || fail "cannot allocate a backup snapshot"
+BACKUP_HU="$IO_BACKUP_DIR"
 bases_found=""
 for base in $BASES; do
     [ -d "$STANDBY_ROOT/$base" ] || continue
@@ -126,11 +126,10 @@ for base in $BASES; do
     done
 done
 [ -n "$bases_found" ] || fail "no AppStandbyClock GUI base found under $STANDBY_ROOT"
-ln -sfn "$BACKUP_HU" "$RW_DIR/backup/latest" 2>/dev/null || true
+io_backup_set_latest "$RW_DIR/backup" "$BACKUP_HU" || true
 log "HU backup: $BACKUP_HU (bases:$bases_found)"
 
 # ---- rootfs rw ----------------------------------------------------------
-. "$PAYLOAD/lib/install_io.sh"
 io_init || fail "cannot identify root mount"
 trap 'io_restore_root || true' EXIT
 io_settle_root || fail "root did not become writable"

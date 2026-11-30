@@ -172,16 +172,20 @@ if [ "$variant" = "hello" ] && [ "$already" = 0 ]; then
 fi
 log "variant=$variant already_patched=$already hello_mismatch=$hello_mismatch"
 
-# Back up the file we are about to replace (original or Hello-patched).
-STAMP=$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null)
-[ -n "$STAMP" ] || STAMP=manual
-BACKUP_HU="$RW_DIR/backup/$STAMP"
+# Back up the file we are about to replace (original or Hello-patched).  The
+# shared helper owns the retention rule (restore point + newest snapshots,
+# pruned before the new one is allocated): the loader re-runs the stick on
+# every power-on, so an unpruned history fills /rw_data (docs/11).
+[ -f "$PAYLOAD/lib/install_io.sh" ] || fail "io helper missing from the payload"
+. "$PAYLOAD/lib/install_io.sh"
+io_backup_begin "$RW_DIR/backup" || fail "cannot allocate a backup snapshot"
+BACKUP_HU="$IO_BACKUP_DIR"
 mkdir -p "$BACKUP_HU/HomeScreen" 2>/dev/null || fail "cannot create $BACKUP_HU"
 cp -f "$cur" "$BACKUP_HU/$ADV" || fail "backup failed: $ADV"
 # Keep the first pre-install file as the restore point. On reinstall, the
 # current file is already patched, so do not repoint latest/backup_current.
 if [ "$already" = 0 ]; then
-    ln -sfn "$BACKUP_HU" "$RW_DIR/backup/latest" 2>/dev/null || true
+    io_backup_set_latest "$RW_DIR/backup" "$BACKUP_HU" || true
     mkdir -p "$USB_DIR/backup_current/AppHomeScreen/qml_eco3.0/HomeScreen" 2>/dev/null || true
     cp -f "$cur" "$USB_DIR/backup_current/AppHomeScreen/qml_eco3.0/$ADV" 2>/dev/null || true
 fi
@@ -333,8 +337,7 @@ if [ -e "/sys/class/net/$CAN_IFACE" ]; then
 fi
 
 
-# Remount the rootfs rw while installing.
-. "$PAYLOAD/lib/install_io.sh"
+# Remount the rootfs rw while installing (install_io.sh is already sourced).
 io_init || fail "cannot identify root mount"
 trap 'io_restore_root || true' EXIT
 trap 'exit 130' INT
