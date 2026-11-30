@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix="battery-qt-", dir="/tmp/opencode") as directory:
+with tempfile.TemporaryDirectory(prefix="battery-qt-") as directory:
     temporary = Path(directory)
     qml = ROOT / "artifacts/qml/AppHomeScreen/qml_eco3.0"
     (temporary / "HomeScreen").mkdir()
@@ -23,6 +23,10 @@ with tempfile.TemporaryDirectory(prefix="battery-qt-", dir="/tmp/opencode") as d
                     temporary / "component/BatterySwitch.qml")
     (temporary / "component/common/QText.qml").write_text(
         "import QtQuick 2.0\nText { property bool textBold: false }\n")
+    # The page builds its buttons from the shared set (SButton & co); the payload
+    # gets them from packages/common/qml_shared.sh, the test copies them directly.
+    for shared in (ROOT.parent / "common" / "qml" / "component").glob("*.qml"):
+        shutil.copyfile(shared, temporary / "component" / shared.name)
     (temporary / "component/common/Q_ThemeImage.qml").write_text(
         "import QtQuick 2.0\nItem { property string themeSource: \"\" }\n")
     for name in ("setup.cpp", "tst_preheat.qml"):

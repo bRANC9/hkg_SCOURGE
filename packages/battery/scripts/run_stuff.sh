@@ -702,6 +702,76 @@ fi
 log "restart=$restart"
 sync
 
+# Passive I-CAN probe, opt-in with a one-shot marker at the stick root.
+# The daemon only decodes the four frames we have names for (0x2FC SoC/min-temp,
+# 0x326 charge connector, 0x25D BMS_04, 0x036 gear); whether the pack BMS
+# publishes anything more is unknown, and the unit has no candump/cansend.
+# can_sniff listens only (it never transmits), aggregates per CAN id and writes
+# the report to the stick, so the answer travels home without SSH.
+can_probe="skipped"
+_cp_root="\${SCOURGE_STICK_DIR:-$USB_DIR}"
+_cp_marker="$_cp_root/can_probe"
+if [ -f "$_cp_marker" ]; then
+    _cp_secs=$(head -n 1 "$_cp_root/can_probe_s" 2>/dev/null)
+    case "$_cp_secs" in ''|*[!0-9]*) _cp_secs=30 ;; esac
+    if [ "$_cp_secs" -lt 1 ] || [ "$_cp_secs" -gt 600 ]; then _cp_secs=30; fi
+    if [ -x "$PAYLOAD/bin/can_sniff" ]; then
+        if "$PAYLOAD/bin/can_sniff" can0 "$_cp_secs" "/rw_data/battery/can_probe.txt" >> "$LOG" 2>&1; then
+            can_probe="ok:$_cp_secs s"
+            if [ -w "$_cp_root" ]; then
+                cp -f "/rw_data/battery/can_probe.txt" "$_cp_root/can_probe.txt" 2>/dev/null || true
+            fi
+            rm -f "$_cp_marker" "$_cp_root/can_probe_s" 2>/dev/null || true
+        else
+            can_probe="failed"
+        fi
+    else
+        can_probe="tool-missing"
+    fi
+    log "can probe: $can_probe"
+else
+    log "can probe: skipped (drop a file named can_probe on the stick root)"
+fi
+
+# UDS address discovery, the second half of the BMS question: the passive probe
+# (can_probe) shows which ids carry traffic, this one asks the diagnostic
+# responder whether it exists at all.  Only read-only services are allowed by
+# the tool itself (0x10/0x19/0x21/0x22/0x3E; 0x27/0x2E/0x31/0x2F/0x11 are
+# refused), and this block sends TesterPresent only - the safest request there
+# is.  One-shot marker, like can_probe, and it needs a parked vehicle in P.
+uds_probe="skipped"
+_ud_marker="$_cp_root/uds_probe"
+if [ -f "$_ud_marker" ]; then
+    if [ -x "$PAYLOAD/bin/can_uds" ]; then
+        _ud_report="/rw_data/battery/uds_probe.txt"
+        {
+            echo "=== SCOURGE UDS probe ($(date -u 2>/dev/null))"
+            echo "--- allow-list self-check (must refuse write services) ---"
+            "$PAYLOAD/bin/can_uds" --check "3E 00" 2>&1 || true
+            "$PAYLOAD/bin/can_uds" --check "2E F1 90" 2>&1 || true
+            echo "--- 0x7A0..0x7AF (response id = req+8) ---"
+            "$PAYLOAD/bin/can_uds" probe can0 0x7A0 0x7AF 50 "3E 00" 2>&1 || true
+            echo "--- 0x7E0..0x7E7 (response id = req+8) ---"
+            "$PAYLOAD/bin/can_uds" probe can0 0x7E0 0x7E7 50 "3E 00" 2>&1 || true
+            echo "--- done"
+        } > "$_ud_report" 2>&1
+        if [ -s "$_ud_report" ]; then
+            uds_probe="ok"
+            if [ -w "$_cp_root" ]; then
+                cp -f "$_ud_report" "$_cp_root/uds_probe.txt" 2>/dev/null || true
+            fi
+            rm -f "$_ud_marker" 2>/dev/null || true
+        else
+            uds_probe="failed"
+        fi
+    else
+        uds_probe="tool-missing"
+    fi
+    log "uds probe: $uds_probe"
+else
+    log "uds probe: skipped (drop a file named uds_probe on the stick root)"
+fi
+
 final_status=OK
 [ "$smack_check" = "mismatch" ] && final_status=FAIL
 result "status=$final_status" "already_patched=$already" "variant=$variant" \
@@ -710,7 +780,7 @@ result "status=$final_status" "already_patched=$already" "variant=$variant" \
        "daemon_fresh=$daemon_fresh" \
        "daemon_smack=${daemon_smack:-none}" \
        "smack_check=$smack_check" "micom=CANService" \
-       "restart=$restart" "asset_warnings=$ASSET_WARNINGS" "log=$LOG"
+       "restart=$restart" "asset_warnings=$ASSET_WARNINGS" "can_probe=$can_probe" "uds_probe=$uds_probe" "log=$LOG"
 log "=== battery payload done ==="
 [ "$final_status" = "OK" ] || exit 1
 exit 0

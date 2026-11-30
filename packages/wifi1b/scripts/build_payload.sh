@@ -122,6 +122,10 @@ printf '\n# WIFI1B_PAYLOAD_DIGEST=%s\n' "$payload_digest" >> "$OUT/run_stuff_res
 # Record the final script bytes in metadata before hashing the manifest; the
 # final package step then recomputes identical metadata.
 python3 scripts/package_release.py "$OUT" --metadata-only
+# Shared QML components (SButton, SCard, SLabel, SStatusLine): one source, shipped
+# by every package that has a page.  Must run BEFORE the manifest is generated so
+# the copy is gated too.
+sh "$HERE/../../common/qml_shared.sh" "$OUT/payload/qml/AppHomeScreen/qml_eco3.0"
 ( cd "$OUT" && find payload -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > manifest.md5 )
 python3 scripts/package_release.py "$OUT"
 

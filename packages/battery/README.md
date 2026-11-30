@@ -42,6 +42,119 @@ The head unit's `can0` is **I-CAN**, not M-CAN:
 `battery_daemon --sniff [seconds]` prints the IDs visible on `can0` so the bus
 can be confirmed on a new vehicle.
 
+### Optional: read the bus through `cand` instead of owning a socket
+
+The `cand` package (`packages/cand`) is the repository's CAN gateway: it owns
+the interface, decodes the whole known map and streams raw frames. This daemon
+can consume that stream instead of opening its own `AF_CAN` socket:
+
+```sh
+/rw_data/battery/battery_daemon --can-source cand \
+    --cand-url http://127.0.0.1:8091 --port 8088 --iface can0
+```
+
+Only the transport changes: `cand_drain()` pulls `/can/raw.txt?since=<cursor>`
+(ids `2FC,326,25D,036,038,2AE,2AD,3AA,4E8`) and feeds the same `handle_frame()`
+the socket path uses, so the decode, the preheat interlock and the charge-door
+state machine are untouched. Default is still its own socket until the gateway
+is car-validated. `/status` reports `can_source` (`socket`/`cand`),
+`cand_seq`, `cand_frames`, `cand_lost` (the gateway's ring dropped frames
+between two reads) and `cand_status` (`ok`/`unreachable`). A dead gateway
+degrades to "no data" — the daemon keeps serving and nothing is invented.
+One-shot operations (`--start`, `--status`, `--sniff`) stay on the socket.
+
+### `can_sniff` — passive ID map (one-shot stick marker)
+
+`payload/bin/can_sniff` is the standalone aggregator: it **listens only** (it
+never transmits), keeps per-ID count / DLC / gap min-avg-max / changed-byte mask
+/ last payload, and writes the report where it is told to. Drop a file named
+`can_probe` at the stick root (optionally `can_probe_s` with a duration, default
+30 s, max 600) and the installer runs it against `can0` and publishes
+`can_probe.txt` back to the stick; the marker is consumed only on success, like
+`aa_probe`. It also runs straight over SSH:
+
+```sh
+/rw_data/battery/bin/can_sniff can0 30 /tmp/can.txt && cat /tmp/can.txt
+```
+
+**From the UI**: the live-log panel has a "CAN probe 30 s" button. It posts
+`POST /can/probe?seconds=30`; the daemon spawns `can_sniff` as a child (a 60 s
+capture never blocks the HTTP/apply loop), copies the report to the stick as
+`can_probe.txt` when one is mounted, and `/status` reports
+`can_probe` (`idle|running|done|failed`), `can_probe_seconds`, `can_probe_ms`,
+`can_probe_file` and `can_probe_message`. The page shows the state in the "Live
+log" header. Only the **passive** tool has a button; `can_uds` transmits, so it
+stays on the marker/SSH path on purpose.
+
+The report marks every ID with the name we already decode and `UNKNOWN` for the
+rest — that list is the input for new decoders.
+
+### Identifying an unknown id: baseline → one action → diff
+
+```sh
+/rw_data/battery/bin/can_sniff can0 30 /rw_data/battery/base.txt     # parked, idle
+#   ... do exactly ONE thing in the car (close a door, AC on, P -> D)  ...
+/rw_data/battery/bin/can_sniff can0 30 /rw_data/battery/after.txt
+/rw_data/battery/bin/can_sniff --diff /rw_data/battery/base.txt /rw_data/battery/after.txt
+```
+
+Only the ids that reacted print, e.g.
+
+```
+0x092  period 187->101 ms (-45%)  bytes 0 1 4 5  25 00 00 00 50 02 00 00 -> 31 30 00 00 40 03 00 00
+NEW   0x3AA  1 frames  last: 00 00 00 00 52 00 00 00
+GONE  0x41C  was 34 frames in the baseline
+no change: same ids, same payloads, same periods
+changed_ids=2
+```
+
+`NEW`/`GONE` catch an event frame that only exists during the action; `bytes N` names
+the byte that moved; `period` catches an id that changed rate without changing
+payload.  A null result (`changed_ids=0`) is a real answer too: that action does
+not touch this bus. Measured on 2026-11-30 with the vehicle in READY (raw reports kept out of the
+repository, `out/can-probe-20261130/` locally):
+
+| id | period | note |
+|---|---|---|
+| `0x092` | ~5 Hz (187 ms avg) | payload bytes 0/1/4/5 move — unknown |
+| `0x257` | exactly ~5 Hz (208 ms) | byte 3 constant in the window — unknown |
+| `0x091` | ~5.2 s | byte 3 counted up 0xD3 → 0xF4 over 30 s — unknown |
+| `0x258`, `0x41C` | sparse | seen in the first window only |
+
+None of the nine IDs the daemon filters were present in those windows, while the
+bus carried ~10 frames/s — so on this state "battery status" reports the last
+known SoC with an honest `batt_age_ms` (it reached 17 min) instead of fresh data.
+
+### `can_uds` — userspace ISO-TP and a guarded UDS probe
+
+The kernel cannot help: this firmware is 4.1.27-abl and `CAN_ISOTP` only exists
+from 4.10 (the extracted tree carries no `net/can` modules at all, so there is
+no `isotp.ko`). `payload/bin/can_uds` therefore frames ISO-TP itself
+(Single/First/Consecutive/FlowControl, 8-byte classic CAN):
+
+```sh
+/rw_data/battery/bin/can_uds --check "3E 00"          # allow-list gate, no TX
+/rw_data/battery/bin/can_uds --encode "22 F1 90"      # the frames it would send
+/rw_data/battery/bin/can_uds send  can0 0x7E0 0x7E8 "3E 00"
+/rw_data/battery/bin/can_uds probe can0 0x7A0 0x7AF 50 "3E 00"   # who answers
+```
+
+The tool refuses every service that is not read-only — `0x27` SecurityAccess,
+`0x2E` WriteDataByIdentifier, `0x31` RoutineControl, `0x2F` IOControl and
+`0x11` ECUReset are rejected before a frame is built. The allow list is
+`0x10`, `0x19`, `0x21`, `0x22`, `0x3E`.
+
+Stick marker `uds_probe` (one-shot, like `can_probe`) runs the allow-list
+self-check, then probes `0x7A0..0x7AF` and `0x7E0..0x7E7` with
+`3E 00`/`TesterPresent` only (the safest request there is), response id
+assumed to be `req+8`, 50 ms gap, and publishes `uds_probe.txt`. It needs a
+**parked vehicle in P** — this is the first thing this project transmits on the
+vehicle bus, so it stays opt-in and bounded.
+
+The first run answers the open question: whether a diagnostic responder exists
+on `can0` at all, and on which id pair. Only after that do the DIDs (cell
+voltages/temps, SoH, capacity) make sense to look for.
+
 ## Layout
 
 ```

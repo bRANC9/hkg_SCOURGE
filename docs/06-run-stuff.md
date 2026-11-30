@@ -5,6 +5,21 @@ service that, on every boot, watches the head unit's USB mounts and runs a
 `run_stuff.sh` script from any stick whose content changed — as root. All
 SCOURGE packages (docs/07) deploy through it.
 
+## Host runs are silent
+
+Set `SCOURGE_NO_BEEP=1` and the master's `play_tone`/`beep_n` log
+`beep: suppressed …` instead of driving `aplay`. **The switch is host-only**: it
+is a process environment variable, nothing writes it to a stick, and no script
+that prepares one exports it (`scripts/24_sync_combo_stick.sh` explicitly does
+not). The shipped master defaults to audible — `${SCOURGE_NO_BEEP:-0}` — because
+the owner waits for those tones before pulling the stick; a test asserts that
+default and that the preparer scripts stay clean. The tones are a real feature on
+the car (the owner waits for them before pulling the stick), but on a developer
+laptop they are noise, so the host tests, VM runs and `scripts/24_sync_combo_stick.sh`
+export it. The beep *contract* is still tested: `packages/common/test_combo.py`
+puts a no-op `aplay` on the sandbox `COMBO_PATH`, so the run stays quiet while
+the six beep lines and the log messages are asserted unchanged.
+
 ## The contract (what a package author can rely on)
 
 - `run_stuff.sh` at the **root** of a FAT/exFAT stick is executed with

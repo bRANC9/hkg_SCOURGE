@@ -31,6 +31,9 @@ LABEL="RIGIMG"
 STANDBY=1
 VERIFY_ONLY=0
 MOUNT_OVERRIDE=""
+# NOTE: this script must NOT set SCOURGE_NO_BEEP.  The silence switch exists
+# for host test runs; the stick (and every stage it drives on the unit) has to
+# keep beeping, so nothing here may leak the variable into the environment.
 MODE_LIST=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -136,7 +139,14 @@ copy_payload() {
         printf '%s\n' "$MODE_LIST" > "$MOUNT/MODE"
         echo "   MODE=$MODE_LIST (only these packages are installed or updated)"
     fi
-    [ "$STANDBY" = 0 ] || : > "$MOUNT/combo/tweaks/no-standby"
+    # The standby marker lives in the tweaks stage, which a battery/wifi-only
+    # bundle does not ship: writing it blindly aborted the sync on 2026-11-30
+    # ("combo/tweaks/no-standby: No such file or directory") after the files
+    # were already copied, so the remount verification never ran.
+    if [ "$STANDBY" = 0 ]; then :
+    elif [ -d "$MOUNT/combo/tweaks" ]; then : > "$MOUNT/combo/tweaks/no-standby"
+    else echo "   (no tweaks stage in this bundle: standby marker skipped)"
+    fi
     # A lock left behind by an interrupted run makes the next plug do nothing at
     # all (the master exits silently). The payload just replaced everything, so no
     # run can legitimately hold it here.

@@ -37,7 +37,10 @@ trap '[ -z "${BATTERY_BUILD:-}" ] || rm -rf "$BATTERY_BUILD"' EXIT
 [ "$TARGET" != "/" ] || { echo "refusing to deploy to /" >&2; exit 1; }
 
 # --- package selection -----------------------------------------------------------
-AVAILABLE="battery wifi aa tweaks ambient fake-engine wifi1b migrate java button-gate applauncher dmclient-gate"
+# Order = dependency order.  cand is first on purpose: it owns can0 and serves
+# /can on 127.0.0.1:8091, and the battery page, the AA stage and the CAN page all
+# read from it, so the bus owner has to be up before they are installed.
+AVAILABLE="cand battery wifi aa tweaks ambient fake-engine wifi1b migrate java button-gate applauncher dmclient-gate"
 DEFAULT_ORDER="battery wifi tweaks"
 WIP_STAGES="button-gate applauncher dmclient-gate"
 
@@ -52,6 +55,7 @@ if [ -z "$SELECTION" ]; then
     echo "  wifi1b  — separate CarPlay AP/client app beside WiFi (or standalone)"
     echo "  migrate — one-way: remove WiFi, keep Battery/Tweaks and rebase Wifi1b"
     echo "  java    — headless Temurin 25 runtime for JAR apps/daemons (WIP, VM-validated, car-pending)"
+    echo "  cand    — CAN bus owner: decodes the whole known I-CAN map, serves all pages (RX only, 127.0.0.1:8091)"
     echo "  [WIP, signatureless-update research — docs/08; VM-validated, car-pending]"
     echo "  button-gate   — AppScomoDM stubs + drive wrapper + watcher (tools/update-debug)"
     echo "  applauncher   — AppLauncher .sign stubs"
@@ -104,13 +108,13 @@ fi
 if [ "${SCOURGE_SKIP_BUILD:-0}" != "1" ]; then
     for pkg in $SELECTED; do
         case "$pkg" in
-        battery|wifi|aa|tweaks|wifi1b|migrate|ambient|fake-engine|java)
+        battery|wifi|aa|tweaks|wifi1b|migrate|ambient|fake-engine|java|cand)
             echo "== building package: $pkg"
             if [ "$pkg" = battery ]; then
                 mkdir -p "$HERE/battery/out"
                 BATTERY_BUILD=$(mktemp -d "$HERE/battery/out/compose.XXXXXX")
                 sh "$HERE/battery/scripts/build_payload.sh" "$BATTERY_BUILD"
-            elif [ "$pkg" = ambient ] || [ "$pkg" = fake-engine ]; then
+            elif [ "$pkg" = ambient ] || [ "$pkg" = fake-engine ] || [ "$pkg" = cand ]; then
                 rm -rf "$HERE/$pkg/out/usb"
                 sh "$HERE/$pkg/scripts/build_payload.sh" "$HERE/$pkg/out/usb"
             else
@@ -272,7 +276,7 @@ stage_wip() {
 
 for pkg in $SELECTED; do
     case "$pkg" in
-    battery|wifi|aa|tweaks|wifi1b|migrate|ambient|fake-engine|java) stage_pkg "$pkg" ;;
+    battery|wifi|aa|tweaks|wifi1b|migrate|ambient|fake-engine|java|cand) stage_pkg "$pkg" ;;
     *) stage_wip "$pkg" ;;
     esac
 done

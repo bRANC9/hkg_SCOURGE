@@ -193,6 +193,25 @@ class ComboMasterContracts(unittest.TestCase):
         self.assertLess(finalizer.index("sync"), finalizer.index("beep_n 5"))
         self.assertNotIn("diagnostics complete; USB ready-to-remove tone follows", master)
 
+    def test_tones_are_audible_unless_a_host_run_asks_otherwise(self):
+        """The car must beep; only a host run may silence it.
+
+        SCOURGE_NO_BEEP is a developer convenience (laptop speakers).  The
+        shipped master must default to ON and must never assign the variable,
+        and nothing that prepares a stick may export it - a stick that arrives
+        silent would remove the owner's only "you can pull it now" signal.
+        """
+        master = MASTER_TEMPLATE.read_text(errors="replace")
+        self.assertIn('SCOURGE_NO_BEEP:-0', master)          # default: audible
+        self.assertNotIn('SCOURGE_NO_BEEP:-1', master)
+        for line in master.splitlines():
+            if "SCOURGE_NO_BEEP" in line and "=" in line and "log " not in line:
+                self.assertNotIn('SCOURGE_NO_BEEP="1"', line,
+                                 "the master assigns the silence switch")
+        sync = (ROOT / "scripts" / "24_sync_combo_stick.sh").read_text(errors="replace")
+        self.assertNotIn('export SCOURGE_NO_BEEP', sync,
+                         "the stick sync script must not export the silence switch")
+
     def test_full_boot_and_perf_are_opt_in_and_wifi_verification_fails_closed(self):
         master = MASTER_TEMPLATE.read_text(errors="replace")
         self.assertIn('if [ -f "$STICK_DIR/boot_profile_full" ]', master)

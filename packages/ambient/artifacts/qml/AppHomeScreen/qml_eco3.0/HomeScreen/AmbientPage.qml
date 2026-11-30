@@ -9,6 +9,9 @@ import AppHome_Enum 1.0
 
 Item {
     id: root
+    // Design tokens: colours and sizes come from the shared theme, not from
+    // inline hex values (see packages/common/qml/README.md).
+    STheme { id: theme }
     width: AppHomeModel.isWideScr ? DEVICE_WIDTH : ConstantModel.SCREEN_WIDTH
     height: DEVICE_HEIGHT - ConstantModel.MENU_BAR_Y
 
@@ -358,137 +361,98 @@ Item {
             color: HomeThemeHelper.normalTextColor
         }
 
-        Rectangle {
+        SButton {
             id: powerButton
-            property bool pressActive: false
             anchors.right: homeButton.left
             anchors.rightMargin: 12
             y: 8
             width: 190
             height: 50
             radius: 25
-            color: root.power ? ConstantModel.GENERAL_COLOR_PROGRESS_BLUE
-                              : ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
-            border.width: 1
-            opacity: root.serviceOk ? 1.0 : 0.55
+            fontSize: ConstantModel.FONT_SIZE_21
+            label: root.power ? "Lights on" : "Lights off"
+              labelInset: -1
+            selected: root.power
+            bg: theme.oemPanel
+            // One accent across the pages: the "on" state uses the same
+            // selection green as a selected AP profile, not the OEM blue.
+            bgSelected: theme.selection
+            borderColor: theme.oemFocus
+            // The lit state keeps the same focus-grey ring in the original.
+            borderSelected: theme.oemFocus
+            // The lit state uses white text, the unlit one the theme's normal.
+              textColor: root.power ? theme.stateOnText
+                                    : HomeThemeHelper.normalTextColor
+              buttonEnabled: root.serviceOk
+              disabledOpacity: 0.55
+              onClicked: root.post(root.power ? "/off" : "/on")
+          }
 
-            QText {
-                anchors.centerIn: parent
-                text: root.power ? "Lights on" : "Lights off"
-                font.pixelSize: ConstantModel.FONT_SIZE_21
-                color: root.power ? ConstantModel.GENERAL_COLOR_WHITE
-                                  : HomeThemeHelper.normalTextColor
-            }
-
-            MouseArea {
-                id: powerMouse
-                anchors.fill: parent
-                onPressed: powerButton.pressActive = true
-                onPositionChanged: if (!containsMouse) powerButton.pressActive = false
-                onReleased: {
-                    if (powerButton.pressActive && root.serviceOk)
-                        root.post(root.power ? "/off" : "/on")
-                    powerButton.pressActive = false
-                }
-            }
-        }
-
-        Rectangle {
+        SButton {
             id: homeButton
-            property bool pressActive: false
             anchors.right: parent.right
             y: 8
             width: 140
             height: 50
             radius: 25
-            color: homeMouse.pressed && pressActive
-                   ? ConstantModel.GENERAL_COLOR_FOCUS_GREY
-                   : ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
-            border.width: 1
-
-            QText {
-                anchors.centerIn: parent
-                text: "\u2039  Home"
-                font.pixelSize: ConstantModel.FONT_SIZE_24
-                color: HomeThemeHelper.normalTextColor
-            }
-
-            MouseArea {
-                id: homeMouse
-                anchors.fill: parent
-                onPressed: homeButton.pressActive = true
-                onPositionChanged: if (!containsMouse) homeButton.pressActive = false
-                onReleased: {
-                    if (homeButton.pressActive) {
-                        QML_Handler.qmlSendEvtKey(HMIEVENTS.EVT_HOME_SOUND_BEEP_PLAY)
-                        root.goHome()
-                    }
-                    homeButton.pressActive = false
-                }
-            }
-        }
+            fontSize: ConstantModel.FONT_SIZE_24
+            label: "\u2039  Home"
+              labelInset: -1
+              bg: theme.oemPanel
+            bgPressed: theme.oemFocus
+            borderColor: theme.oemFocus
+            textColor: HomeThemeHelper.normalTextColor
+            beepOnClick: true
+              onClicked: root.goHome()
+          }
 
 
           // On-demand factory-ambient capture: baseline, then an audible
           // "toggle now" beep, then the 15 s window.  Result: hw_capture.txt.
-          Rectangle {
-              id: captureButton
-              property bool pressActive: false
-              anchors.right: homeButton.left
-              anchors.rightMargin: 12
+          SButton {
+                id: captureButton
+                anchors.right: homeButton.left
+                anchors.rightMargin: 12
               y: 8
               width: 190
               height: 50
               radius: 25
-              color: captureMouse.pressed && pressActive
-                     ? ConstantModel.GENERAL_COLOR_FOCUS_GREY
-                     : ConstantModel.GENERAL_COLOR_BUTTON_GREY
-              border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
-              border.width: 1
-              opacity: root.serviceOk ? 1.0 : 0.55
+              fontSize: ConstantModel.FONT_SIZE_21
+              label: "Capture frames"
+                // The original label was unconstrained (centred, no width);
+                // labelInset -1 keeps that, so the glyphs do not move.
+                labelInset: -1
+                bg: theme.oemPanel
+                bgPressed: theme.oemFocus
+                borderColor: theme.oemFocus
+              textColor: HomeThemeHelper.normalTextColor
+              buttonEnabled: root.serviceOk
+              disabledOpacity: 0.55
+              onClicked: {
+                    root.captureExportMessage = ""
+                  root.captureExported = false
+                  root.post("/capture")
+                  root.captureTimer.restart()
+                    capturePollTimer.restart()
+                }
 
-              QText {
-                  anchors.centerIn: parent
-                  text: "Capture frames"
-                  font.pixelSize: ConstantModel.FONT_SIZE_21
-                  color: HomeThemeHelper.normalTextColor
-              }
-
-              QText {
+                QText {
                   anchors.left: parent.left
                   anchors.leftMargin: 6
                   anchors.top: parent.bottom
                   anchors.topMargin: 4
                   text: root.captureText()
                   font.pixelSize: ConstantModel.FONT_SIZE_17
-                  color: root.captureLight > 0 ? ConstantModel.GENERAL_COLOR_PROGRESS_BLUE
-                                               : (root.captureState === "done" ? "#FFB300"
-                                                                              : HomeThemeHelper.disableTextColor)
+                    color: root.captureLight > 0 ? theme.stateOn
+                                                 : (root.captureState === "done" ? "#FFB300"
+                                                                                : HomeThemeHelper.disableTextColor)
               }
+            }
 
-              MouseArea {
-                  id: captureMouse
-                  anchors.fill: parent
-                  onPressed: captureButton.pressActive = true
-                  onPositionChanged: if (!containsMouse) captureButton.pressActive = false
-                  onReleased: {
-                      if (captureButton.pressActive && root.serviceOk) {
-                          root.captureExportMessage = ""
-                          root.captureExported = false
-                          root.post("/capture")
-                          root.captureTimer.restart()
-                          capturePollTimer.restart()
-                      }
-                      captureButton.pressActive = false
-                  }
-              }
-          }
-
-          Rectangle {
+          // Shared SButton with the OEM colours the ambient page uses; the
+            // styleguide press/beep behaviour comes from the component now.
+            SButton {
               id: captureExportButton
-              property bool pressActive: false
               visible: root.captureState === "done"
               anchors.right: captureButton.left
               anchors.rightMargin: 10
@@ -496,46 +460,30 @@ Item {
               width: 170
               height: 50
               radius: 25
-              color: exportMouse.pressed && pressActive ? ConstantModel.GENERAL_COLOR_FOCUS_GREY : ConstantModel.GENERAL_COLOR_BUTTON_GREY
-              border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
-              border.width: 1
-              opacity: root.serviceOk && !root.captureExportBusy ? 1.0 : 0.55
-              QText {
-                  anchors.centerIn: parent
-                  width: parent.width - 12
-                  text: root.captureExportBusy ? "Saving..." : (root.captureExported ? "Saved to USB" : "Save to USB")
-                  font.pixelSize: ConstantModel.FONT_SIZE_17
-                  color: HomeThemeHelper.normalTextColor
-                  horizontalAlignment: Text.AlignHCenter
-                  elide: Text.ElideRight
-              }
-              QText {
-                  anchors.left: parent.left
-                  anchors.leftMargin: 4
+              fontSize: ConstantModel.FONT_SIZE_17
+              label: root.captureExportBusy ? "Saving..." : (root.captureExported ? "Saved to USB" : "Save to USB")
+              bg: theme.oemPanel
+              bgPressed: theme.oemFocus
+                borderColor: theme.oemFocus
+                textColor: HomeThemeHelper.normalTextColor
+                buttonEnabled: root.serviceOk && !root.captureExportBusy
+                disabledOpacity: 0.55
+                beepOnClick: true
+                onClicked: root.exportCaptureToUsb()
+                QText {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 4
                   anchors.top: parent.bottom
                   anchors.topMargin: 4
                   width: parent.width - 8
                   visible: root.captureExportMessage.length > 0
                   text: root.captureExportMessage
                   font.pixelSize: ConstantModel.FONT_SIZE_17
-                  color: root.captureExported ? ConstantModel.GENERAL_COLOR_PROGRESS_BLUE : HomeThemeHelper.disableTextColor
+                  color: root.captureExported ? theme.stateOn : HomeThemeHelper.disableTextColor
                   elide: Text.ElideRight
                   horizontalAlignment: Text.AlignHCenter
-              }
-              MouseArea {
-                  id: exportMouse
-                  anchors.fill: parent
-                  onPressed: captureExportButton.pressActive = true
-                  onPositionChanged: if (!containsMouse) captureExportButton.pressActive = false
-                  onReleased: {
-                      if (captureExportButton.pressActive && root.serviceOk && !root.captureExportBusy) {
-                          QML_Handler.qmlSendEvtKey(HMIEVENTS.EVT_HOME_SOUND_BEEP_PLAY)
-                          root.exportCaptureToUsb()
-                      }
-                      captureExportButton.pressActive = false
-                  }
-              }
-          }
+                }
+            }
 
           // Beep exactly when the capture enters the "toggle a light" window.
           Timer {
@@ -567,8 +515,8 @@ Item {
             width: 570
             height: 300
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -608,11 +556,11 @@ Item {
                         height: 58
                         radius: 12
                         color: root.effect === fx
-                               ? ConstantModel.GENERAL_COLOR_PROGRESS_BLUE
+                               ? theme.stateOn
                                : "#262626"
                         border.color: root.effect === fx
-                                      ? ConstantModel.GENERAL_COLOR_PROGRESS_BLUE
-                                      : ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                                      ? theme.stateOn
+                                      : theme.oemFocus
                         border.width: 1
                         opacity: root.serviceOk ? 1.0 : 0.55
 
@@ -621,7 +569,7 @@ Item {
                             text: root.effectLabel(fx)
                             font.pixelSize: ConstantModel.FONT_SIZE_24
                             color: root.effect === fx
-                                   ? ConstantModel.GENERAL_COLOR_WHITE
+                                   ? theme.textPrimary
                                    : HomeThemeHelper.normalTextColor
                         }
 
@@ -645,8 +593,8 @@ Item {
             width: 570
             height: 140
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -666,7 +614,7 @@ Item {
                 height: 30
                 radius: 8
                 color: root.rgbCss(root.rgb)
-                border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                border.color: theme.oemFocus
                 border.width: 1
             }
 
@@ -687,7 +635,7 @@ Item {
                         var s = colourCard.swatches[index]
                         return "rgb(" + s[0] + "," + s[1] + "," + s[2] + ")"
                     }
-                    border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                    border.color: theme.oemFocus
                     border.width: 1
                     opacity: root.serviceOk ? 1.0 : 0.55
 
@@ -724,8 +672,8 @@ Item {
             width: 570
             height: 74
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             AmbientSlider {
@@ -762,8 +710,8 @@ Item {
             width: 570
             height: 150
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -784,9 +732,9 @@ Item {
                 height: 34
                 radius: 17
                 color: saveMouse.pressed && pressActive
-                       ? ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                       ? theme.oemFocus
                        : "#262626"
-                border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                border.color: theme.oemFocus
                 border.width: 1
                 opacity: root.serviceOk ? 1.0 : 0.55
 
@@ -821,7 +769,7 @@ Item {
                     height: 36
                     radius: 10
                     color: "#262626"
-                    border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                    border.color: theme.oemFocus
                     border.width: 1
                     opacity: root.serviceOk ? 1.0 : 0.55
 
@@ -852,8 +800,8 @@ Item {
             width: 570
             height: 140
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -883,9 +831,9 @@ Item {
                         height: 34
                         radius: 10
                         color: root.transitionStyle === style
-                               ? ConstantModel.GENERAL_COLOR_PROGRESS_BLUE
+                               ? theme.stateOn
                                : "#262626"
-                        border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                        border.color: theme.oemFocus
                         border.width: 1
                         opacity: root.serviceOk ? 1.0 : 0.55
 
@@ -894,7 +842,7 @@ Item {
                             text: label
                             font.pixelSize: ConstantModel.FONT_SIZE_21
                             color: root.transitionStyle === style
-                                   ? ConstantModel.GENERAL_COLOR_WHITE
+                                   ? theme.textPrimary
                                    : HomeThemeHelper.normalTextColor
                         }
 
@@ -930,8 +878,8 @@ Item {
             width: 570
             height: 140
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -950,9 +898,9 @@ Item {
                 width: 190
                 height: 36
                 radius: 18
-                color: root.reactiveOn ? ConstantModel.GENERAL_COLOR_PROGRESS_BLUE
+                color: root.reactiveOn ? theme.stateOn
                                        : "#262626"
-                border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                border.color: theme.oemFocus
                 border.width: 1
                 opacity: (root.serviceOk && root.audioEnabled) ? 1.0 : 0.55
 
@@ -960,7 +908,7 @@ Item {
                     anchors.centerIn: parent
                     text: root.reactiveOn ? "Reactive on" : "Reactive off"
                     font.pixelSize: ConstantModel.FONT_SIZE_21
-                    color: root.reactiveOn ? ConstantModel.GENERAL_COLOR_WHITE
+                    color: root.reactiveOn ? theme.textPrimary
                                            : HomeThemeHelper.normalTextColor
                 }
 
@@ -1022,7 +970,7 @@ Item {
                             height: 14
                             radius: 7
                             color: "#1c1c1c"
-                            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                            border.color: theme.oemFocus
                             border.width: 1
 
                             Rectangle {
@@ -1031,7 +979,7 @@ Item {
                                 width: Math.max(0, (parent.width - 2) * meter.level)
                                 height: parent.height - 2
                                 radius: 6
-                                color: ConstantModel.GENERAL_COLOR_PROGRESS_BLUE
+                                color: theme.stateOn
                             }
                         }
 
@@ -1054,8 +1002,8 @@ Item {
             width: 570
             height: 74
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -1093,8 +1041,8 @@ Item {
             width: Math.max(0, parent.width - 1220)
             height: 538
             radius: 14
-            color: ConstantModel.GENERAL_COLOR_BUTTON_GREY
-            border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+            color: theme.oemPanel
+            border.color: theme.oemFocus
             border.width: 1
 
             QText {
@@ -1118,7 +1066,7 @@ Item {
                 height: parent.height - 90
                 radius: 8
                 color: "#0E0E0E"
-                border.color: ConstantModel.GENERAL_COLOR_FOCUS_GREY
+                border.color: theme.oemFocus
                 border.width: 1
                 clip: true
                 ListView {

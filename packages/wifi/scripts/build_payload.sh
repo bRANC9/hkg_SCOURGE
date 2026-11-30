@@ -111,7 +111,17 @@ cp artifacts/qml/AppHomeScreen/qml_eco3.0/component/WifiTile.qml "$OUT/payload/q
 cp artifacts/qml/AppHomeScreen/qml_eco3.0/component/WifiSwitch.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/"
 cp artifacts/qml/AppHomeScreen/qml_eco3.0/component/WifiButton.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/"
 cp artifacts/qml/AppHomeScreen/qml_eco3.0/component/HelloTile.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/" 2>/dev/null || true
-cp artifacts/qml/AppHomeScreen/qml_eco3.0/component/BatteryTile.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/" 2>/dev/null || true
+# The battery package owns BatteryTile.qml (styleguide press/beep rules).  The
+# WiFi bundle also has to ship one - the Advanced base it patches references it -
+# but a private copy drifted: on 2026-11-30 the two files differed (the wifi one
+# had no pressActive/slide-off cancel and a literal font size), so whichever
+# stage installed last decided the tile's behaviour.  Borrow the owner's file.
+if [ -f "$HERE/../../battery/artifacts/qml/AppHomeScreen/qml_eco3.0/component/BatteryTile.qml" ]; then
+    cp -f "$HERE/../../battery/artifacts/qml/AppHomeScreen/qml_eco3.0/component/BatteryTile.qml" \
+        "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/BatteryTile.qml"
+else
+    cp artifacts/qml/AppHomeScreen/qml_eco3.0/component/BatteryTile.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/" 2>/dev/null || true
+fi
 cp artifacts/qml/AppHomeScreen/qml_eco3.0/component/common/Q_ThemeImage.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/common/"
 cp artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.*.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/HomeScreen/"
 cp artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Wide.*.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/HomeScreen/"
@@ -192,6 +202,11 @@ This does not flash firmware and does not touch the updater, bootloader or
 partitions.
 EOF
 
+# Shared QML components (SButton, SCard, SLabel, SStatusLine): one source, shipped
+# by every package that has a page.  This MUST run before the package metadata:
+# build-id.txt is derived from the payload tree, so copying after it leaves a
+# build id the next md5sum -c rejects (2026-11-30: one failing entry per run).
+sh "$HERE/../../common/qml_shared.sh" "$OUT/payload/qml/AppHomeScreen/qml_eco3.0"
 # Package identity is written before the manifest so it is gated too. The ZIP
 # is regenerated only after its tree (including the manifest) is complete.
 python3 scripts/package_release.py "$OUT" --metadata-only

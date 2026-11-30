@@ -158,6 +158,10 @@ partitions.
 EOF
 
 # Manifest covers payload/ only; the loader md5-gates run_stuff.sh itself.
+# Shared QML components (SButton, SCard, SLabel, SStatusLine): one source, shipped
+# by every package that has a page.  Must run BEFORE the manifest is generated so
+# the copy is gated too.
+sh "$HERE/../../common/qml_shared.sh" "$OUT/payload/qml/AppHomeScreen/qml_eco3.0"
 ( cd "$OUT" && find payload -type f -print0 | sort -z | xargs -0 md5sum > manifest.md5 )
 
 # Bake a payload digest into the loader scripts so a same-selection rebuild

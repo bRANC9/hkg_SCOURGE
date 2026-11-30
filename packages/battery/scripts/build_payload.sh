@@ -40,6 +40,10 @@ cp -a "$HERE/artifacts/qml/AppHomeScreen" "$OUT/payload/qml/"
 cp -a "$HERE/artifacts/assets/battery" "$OUT/payload/assets/"
 cp -a "$HERE/artifacts/systemd/battery-daemon.service" "$OUT/payload/systemd/"
 cp -a "$HERE/src/battery_daemon" "$OUT/payload/bin/battery_daemon"
+# The passive CAN probe travels with the daemon: dormant, run only when the
+# stick root carries a can_probe marker (see scripts/run_stuff.sh).
+cp -a "$HERE/src/can_sniff" "$OUT/payload/bin/can_sniff"
+cp -a "$HERE/src/can_uds" "$OUT/payload/bin/can_uds"
 cp -a "$HERE/backup/AppHomeScreen" "$OUT/backup/"
 cp -a "$HERE/docs/README_STICK.txt" "$OUT/README.txt"
 cp -a "$HERE/docs/MICOM_WHITELIST.md" "$OUT/docs/"
@@ -52,6 +56,10 @@ cp -a "$HERE/scripts/run_stuff.sh" "$OUT/run_stuff.sh"
 cp -a "$HERE/scripts/run_stuff_restore.sh" "$OUT/run_stuff_restore.sh"
 cp -a "$HERE/scripts/run_stuff_diag.sh" "$OUT/run_stuff_diag.sh"
 
+# Shared QML components (SButton, SCard, SLabel, SStatusLine): one source, shipped
+# by every package that has a page.  Must run BEFORE the manifest is generated so
+# the copy is gated too.
+sh "$HERE/../common/qml_shared.sh" "$OUT/payload/qml/AppHomeScreen/qml_eco3.0"
 (
     cd "$OUT"
     find payload backup/AppHomeScreen -type f -print \
