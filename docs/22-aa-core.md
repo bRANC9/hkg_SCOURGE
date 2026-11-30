@@ -1,11 +1,11 @@
-# 18 — The AA core: one Android Auto implementation, two transports
+# 22 — The AA core: one Android Auto implementation, two transports
 
 TARGET: Ioniq 5 Gen5W_L (Linux), firmware `260128` (EU), stock projection
 `AppProjection`. This document records the decision behind `packages/aa` and
 the order of work. **The AA core is not activated on the car.** The frame/protocol
 layers are offline-tested; there is no live repository AA phone session or HUD sender.
 
-Current evidence: [vbtd bootstrap research](23-vbtd-aa-bootstrap.md) and the
+Current evidence: [vbtd bootstrap research](30-vbtd-aa-bootstrap.md) and the
 [session knowledge base](28-session-knowledge-base.md). Ambient observations are
 recorded separately in [docs/24](24-ambient-capture-notes.md).
 

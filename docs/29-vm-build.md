@@ -1,4 +1,4 @@
-# 22 — Building the two VM profiles
+# 29 — Building the two VM profiles
 
 TARGET: Ioniq 5 Gen5W_L (Linux), firmware `NE_E.EUR.S5W_L.001.001.260128`
 (EU). Status: **WIP — the build path is unit-tested, but the full fidelity
@@ -43,7 +43,7 @@ The helper wrappers are bash scripts. Run them with `bash`, not `sh`.
 ## Fidelity build
 
 ```sh
-bash scripts/22_build_vm.sh fidelity \
+bash scripts/29_build_vm.sh fidelity \
   --rootfs-tree work/rootfs \
   --output-dir work/vm/fidelity \
   --layout captured \
@@ -113,7 +113,7 @@ fixture (`--level systemd`); AppHomeScreen/Weston evidence is still WIP.
 ## Usable build
 
 ```sh
-bash scripts/22_build_vm.sh usable \
+bash scripts/29_build_vm.sh usable \
   --rootfs-tree work/rootfs \
   --output-dir work/vm/usable \
   --assets car-assets/ui
