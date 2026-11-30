@@ -313,6 +313,15 @@ def oem_path_reason(path: str) -> str | None:
     return None
 
 
+def generated_package_icon(path: str) -> bool:
+    """True for a PNG emitted by a package's own make_icons.py."""
+    parts = path.split("/")
+    return (len(parts) >= 5 and parts[0] == "packages"
+            and parts[2] == "artifacts" and parts[3] == "assets"
+            and path.lower().endswith(".png")
+            and (REPO / "packages" / parts[1] / "scripts" / "make_icons.py").is_file())
+
+
 def check_oem(added: list[str]) -> list[str]:
     findings: list[str] = []
     hashes = input_tree_hashes()
@@ -322,6 +331,7 @@ def check_oem(added: list[str]) -> list[str]:
         if (reason is None and lowered.startswith("packages/")
                 and lowered.endswith(OEM_ARTIFACT_SUFFIX)
                 and not lowered.endswith(OEM_SNIPPET_SUFFIX)
+                and not generated_package_icon(path)
                 and not has_first_party_header(path)):
             # A first-party artifact states its provenance in the header; the
             # same page without one is an OEM copy with a delta applied.
