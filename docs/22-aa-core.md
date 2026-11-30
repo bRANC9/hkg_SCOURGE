@@ -106,7 +106,7 @@ bridge, in route C on the unit, but never in a transparent accessory.
 | AA1 | Frame layer + channel vocabulary + strict/ASan tests | **Done offline** — `packages/aa`, `make check` passes |
 | AA2 | Protobuf wire codec + control-channel state machine (version, auth, discovery, channel open, ping, shutdown) | **Done offline** — three test programs pass normally and under ASan/UBSan |
 | AA3 | TLS seam (provider contract, handshake sequencing, bounds) + session glue (frames in/out, encryption table, queue) | **Done offline** — a scripted phone drives the whole negotiation; five test programs pass normally and under ASan/UBSan |
-| AA4 | SENSOR channel: start handshake, value events, EV energy model toward the phone | **Done offline** — aa_bridge accepts a validated Battery-owned aa_sensor_vehicle snapshot and pushes it through the request-gated session; scripted-phone tests pass normally and under ASan/UBSan. No live Battery provider is wired yet |
+| AA4 | SENSOR channel: start handshake, value events, EV energy model toward the phone | **Done offline** — aa_bridge accepts a validated Battery-owned aa_sensor_vehicle snapshot and pushes it through the request-gated session; `aa_vehicle_status` maps the Battery `/status` object into that snapshot and `aa_dump status` proves the mapping. No runtime transport calls the provider yet |
 | AA5 | NAVIGATION: turn-by-turn extraction and cluster delivery plan | **Host-only bridge seam tested** — aa_session decrypts and dispatches NAVIGATION messages to aa_bridge; the bridge queues measured 0x115/0x123/0x1E7 frames and bounded 0x049B text payloads. aa_dump nav-* inspects the five supported shapes. No MICOM/D-Bus/CAN sender is wired; on-car writes remain behind the stationary gate (§6 gate 4) |
 | AA5b | Gen5W cluster bytes (aa_cluster): pure MICOM frame encoding for 0x115 turn, 0x123 bar, 0x1E7 destination and 0x049B text payload | **Done offline only** — fixed vectors cover measured bytes; aa_bridge uses these encoders and leaves TP segmentation/sending to a future platform adapter. No car validation |
 | AA6 | AOA accessory-mode responder (`aa_aoap`): request table, six identification strings, START gate, descriptor values | **Done offline** for the responder half; the bulk frame pipe and the phone-role protocol mirror are AA8 |
@@ -376,8 +376,11 @@ So the shortest useful result is no longer "wireless AA in this car" — it is
 slice now attaches aa_bridge to aa_session: decrypted phone NAVIGATION events
 produce a bounded queue of measured cluster bytes, and aa_bridge_update_vehicle
 accepts a Battery-owned snapshot for the existing request-gated EV SENSOR
-encoder. This queue has no MICOM sender, no live Battery provider is wired, and
-no two-sided pass-through transport is implemented yet.
+encoder. `aa_vehicle_status` is the provider seam: it parses the Battery
+daemon's `/status` object (including the EV SoC permille) into that snapshot and
+refuses a missing or stale EV block. The queue still has no MICOM sender, no
+runtime transport calls the provider yet, and no two-sided pass-through is
+implemented.
 
 ## 5c. The AA entry on the WiFi page, and why it is not an AP toggle
 
@@ -704,6 +707,16 @@ vehicle numbers as arguments, so the car's own readouts can be fed straight in:
 ```sh
 aa_dump ev-model soc=505 cap=80000 range=300000 charge=150000 discharge=150000 regen=1
 ```
+
+When the Battery daemon is already publishing from the Battery tab, the same
+bytes come straight from its status object:
+
+```sh
+curl -s http://127.0.0.1:8088/status | aa_dump status
+```
+
+The status path needs `ev_valid`, `ev_soc_permille` and `ev_capacity_wh`; absent
+EV data is refused instead of being replaced by zeros.
 
 That is the probe for the "state of charge does not appear in Maps" question: run
 it on the unit with the values `BatteryPage` shows, hand the bytes to a phone
