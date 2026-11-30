@@ -239,7 +239,7 @@ Item {
 
     // ---- EV data published to battery_daemon -> AA bridge ----
     property bool evValid: false
-    property int evCapacityWh: -1
+    property int evSocPermille: -1
     property int evPowerW: -1
     property int evConsumptionW: -1
     property int evTargetSoc: -1
@@ -257,11 +257,6 @@ Item {
     readonly property bool evFast: {
         if (typeof AppPHEVModel === "undefined") return false
         return AppPHEVModel.fastChgSts === true && AppPHEVModel.stdChgSts !== true
-    }
-    readonly property real evCapacityKwh: {
-        if (typeof AppPHEVModel === "undefined") return -1
-        var v = AppPHEVModel.batCapacity
-        return (typeof v === "number" && v > 0) ? v : -1
     }
     readonly property real evPowerKw: {
         if (typeof AppPHEVModel === "undefined") return -1
@@ -325,10 +320,9 @@ Item {
     }
     function publishEv() {
         if (typeof AppPHEVModel === "undefined" || !serviceOk) return
-        if (evCapacityKwh <= 0) return
+        if (!socValid) return
         var p = {
-            soc_permille: socValid ? Math.round(socPct * 10) : -1,
-            capacity_wh: Math.round(evCapacityKwh * 1000),
+            soc_permille: Math.round(socPct * 10),
             power_w: evPowerKw >= 0 ? Math.round(evPowerKw * 1000) : -1,
             consumption_w: evConsumptionPower >= 0 ? Math.round(evConsumptionPower) : -1,
             target_soc: evTarget,
@@ -347,16 +341,16 @@ Item {
         xhr.send(JSON.stringify(p))
     }
     readonly property string evCapacityText: {
-        if (!evValid || evCapacityWh <= 0) return "EV data \u2014"
-        return "Cap " + (evCapacityWh / 1000).toFixed(1) + " kWh"
+        if (!evValid || evSocPermille < 0) return "EV data \u2014"
+        return "SoC " + (evSocPermille / 10).toFixed(1) + "%"
     }
     readonly property string evChargeText: {
-        if (!evValid) return "Open Battery tab to publish"
+        if (!evValid) return "Waiting for EV data"
         var parts = []
         if (evCharging) parts.push(evFastCharge ? "Fast charging" : "Charging")
         if (evTargetSoc >= 0) parts.push("target " + evTargetSoc + "%")
         if (evRemainMin >= 0) parts.push(fmtMinutes(evRemainMin))
-        if (evPowerW !== 0) parts.push((evPowerW / 1000).toFixed(1) + " kW")
+        if (evPowerW > 0) parts.push((evPowerW / 1000).toFixed(1) + " kW")
         return parts.length ? parts.join(" \u00b7 ") : "EV data ready"
     }
     // Preconditioning state comes from the daemon (0x2AD), never from the
@@ -486,7 +480,7 @@ Item {
         dumpMessage = d.dump_message || ""
         dumpDir = d.dump_dir || ""
         evValid = d.ev_valid === true
-        evCapacityWh = (typeof d.ev_capacity_wh === "number") ? d.ev_capacity_wh : -1
+        evSocPermille = (typeof d.ev_soc_permille === "number") ? d.ev_soc_permille : -1
         evPowerW = (typeof d.ev_power_w === "number") ? d.ev_power_w : -1
         evConsumptionW = (typeof d.ev_consumption_w === "number") ? d.ev_consumption_w : -1
         evTargetSoc = (typeof d.ev_target_soc === "number") ? d.ev_target_soc : -1

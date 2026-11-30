@@ -101,24 +101,24 @@ static bool parse_bool_value(const char *json, size_t len, const char *key, bool
     return false;
 }
 
-static int32_t clamp_i32(long long value)
-{
-    if (value < 0)
-        return -1;
-    if (value > 2147483647LL)
-        return 2147483647;
-    return (int32_t)value;
-}
-
 aa_vehicle_status_result aa_vehicle_status_parse(const char *json, size_t len,
                                                  aa_vehicle_status *out)
 {
     if (json == NULL || out == NULL)
         return AA_VEHICLE_STATUS_ERR_ARGUMENT;
+    const char *first = skip_ws(json, json + len);
+    if (first < json + len && *first != '{')
+        return AA_VEHICLE_STATUS_ERR_PARSE;
+    if (first < json + len) {
+        const char *last = json + len;
+        while (last > first && (last[-1] == ' ' || last[-1] == '\t' || last[-1] == '\r' ||
+                                last[-1] == '\n'))
+            last--;
+        if (last == first || last[-1] != '}')
+            return AA_VEHICLE_STATUS_ERR_PARSE;
+    }
     memset(out, 0, sizeof *out);
     out->soc_permille = -1;
-    out->max_charge_power_w = -1;
-    out->max_discharge_power_w = -1;
 
     if (!parse_bool_value(json, len, "ev_valid", &out->ev_valid)) {
         /* An old daemon without the EV block is still a valid status document;
@@ -141,14 +141,7 @@ aa_vehicle_status_result aa_vehicle_status_parse(const char *json, size_t len,
     }
 
     if (parse_number(json, len, "ev_capacity_wh", &value) && value > 0)
-        out->capacity_wh = (uint32_t)value;
-    if (parse_number(json, len, "ev_range_m", &value) && value > 0)
-        out->range_m = (uint32_t)value;
-    if (parse_number(json, len, "ev_max_charge_w", &value))
-        out->max_charge_power_w = clamp_i32(value);
-    if (parse_number(json, len, "ev_max_discharge_w", &value))
-        out->max_discharge_power_w = clamp_i32(value);
-    (void)parse_bool_value(json, len, "ev_regen", &out->regen_capable);
+        out->capacity_wh = (uint64_t)value;
 
     return AA_VEHICLE_STATUS_OK;
 }
@@ -167,11 +160,11 @@ aa_vehicle_status_result aa_vehicle_status_to_vehicle(const aa_vehicle_status *s
 
     vehicle->valid = true;
     vehicle->soc_permille = (uint16_t)status->soc_permille;
-    vehicle->capacity_wh = status->capacity_wh;
-    vehicle->range_m = status->range_m;
-    vehicle->max_charge_power_w = status->max_charge_power_w;
-    vehicle->max_discharge_power_w = status->max_discharge_power_w;
-    vehicle->regen_capable = status->regen_capable;
+    vehicle->capacity_wh = (uint32_t)status->capacity_wh;
+    vehicle->range_m = 0u;              /* not published by Battery /status yet */
+    vehicle->max_charge_power_w = -1;   /* unknown, not zero from the car */
+    vehicle->max_discharge_power_w = -1;
+    vehicle->regen_capable = false;
     return AA_VEHICLE_STATUS_OK;
 }
 

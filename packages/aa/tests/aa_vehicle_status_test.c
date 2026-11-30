@@ -26,9 +26,7 @@ static void test_full_status(void)
     static const char json[] =
         "{\"ok\":true,\"soc_pct\":64.0,\"soc_valid\":true,"
         "\"ev_valid\":true,\"ev_age_ms\":120,\"ev_soc_permille\":640,"
-        "\"ev_capacity_wh\":80000,\"ev_power_w\":12000,"
-        "\"ev_range_m\":320000,\"ev_max_charge_w\":150000,"
-        "\"ev_max_discharge_w\":150000,\"ev_regen\":true}\n";
+        "\"ev_capacity_wh\":80000}\n";
     aa_vehicle_status status;
     aa_sensor_vehicle vehicle;
 
@@ -37,14 +35,13 @@ static void test_full_status(void)
     check("ev valid", status.ev_valid);
     check("soc", status.soc_known && status.soc_permille == 640);
     check("capacity", status.capacity_wh == 80000u);
-    check("range", status.range_m == 320000u);
-    check("charge", status.max_charge_power_w == 150000);
-    check("discharge", status.max_discharge_power_w == 150000);
-    check("regen", status.regen_capable);
     check("to vehicle", aa_vehicle_status_to_vehicle(&status, &vehicle) ==
                             AA_VEHICLE_STATUS_OK);
     check("vehicle valid", vehicle.valid);
     check("vehicle soc", vehicle.soc_permille == 640u);
+    check("vehicle range unknown", vehicle.range_m == 0u);
+    check("vehicle charge unknown", vehicle.max_charge_power_w == -1);
+    check("vehicle regen unknown", !vehicle.regen_capable);
     check("remaining wh", aa_sensor_remaining_wh(&vehicle) == 51200);
 }
 
@@ -88,6 +85,13 @@ static void test_missing_soc(void)
     check("nosoc known", !status.soc_known);
     check("nosoc rejected", aa_vehicle_status_to_vehicle(&status, &vehicle) ==
                                 AA_VEHICLE_STATUS_ERR_INVALID);
+
+    static const char no_capacity[] =
+        "{\"ev_valid\":true,\"ev_soc_permille\":500}";
+    check("nocap parse", aa_vehicle_status_parse(no_capacity, sizeof no_capacity - 1u, &status) ==
+                             AA_VEHICLE_STATUS_OK);
+    check("nocap rejected", aa_vehicle_status_to_vehicle(&status, &vehicle) ==
+                                AA_VEHICLE_STATUS_ERR_RANGE);
 }
 
 static void test_bounds(void)
@@ -103,6 +107,14 @@ static void test_bounds(void)
     check("bounds capacity", status.capacity_wh == 600000u);
     check("bounds rejected", aa_vehicle_status_to_vehicle(&status, &vehicle) ==
                                 AA_VEHICLE_STATUS_ERR_RANGE);
+
+    static const char overflow[] =
+        "{\"ev_valid\":true,\"ev_soc_permille\":500,\"ev_capacity_wh\":4295067296}";
+    check("overflow parse", aa_vehicle_status_parse(overflow, sizeof overflow - 1u, &status) ==
+                               AA_VEHICLE_STATUS_OK);
+    check("overflow capacity", status.capacity_wh == 4295067296u);
+    check("overflow rejected", aa_vehicle_status_to_vehicle(&status, &vehicle) ==
+                                   AA_VEHICLE_STATUS_ERR_RANGE);
 }
 
 static void test_malformed(void)
@@ -112,6 +124,8 @@ static void test_malformed(void)
                       AA_VEHICLE_STATUS_ERR_ARGUMENT);
     check("empty", aa_vehicle_status_parse("", 0u, &status) == AA_VEHICLE_STATUS_OK);
     check("empty invalid", !status.ev_valid && !status.soc_known);
+    check("not json", aa_vehicle_status_parse("not json at all", 15u, &status) ==
+                          AA_VEHICLE_STATUS_ERR_PARSE);
     check("result names", strcmp(aa_vehicle_status_result_name(AA_VEHICLE_STATUS_ERR_RANGE),
                                  "range") == 0);
 }

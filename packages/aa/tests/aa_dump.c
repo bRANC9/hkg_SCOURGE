@@ -368,8 +368,13 @@ int main(int argc, char **argv)
         return mode_discovery_response();
     if (strcmp(mode, "ev-model") == 0)
         return mode_ev_model(argc, argv);
-    if (strcmp(mode, "status") == 0)
+    if (strcmp(mode, "status") == 0) {
+        if (hex != NULL && strcmp(hex, "--help") == 0) {
+            (void)fprintf(stderr, "usage: aa_dump status [path]\n");
+            return 0;
+        }
         return mode_status(hex);
+    }
     if (strcmp(mode, "gear") == 0)
         return mode_gear();
     if (strcmp(mode, "parse-discovery") == 0)

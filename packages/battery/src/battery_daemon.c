@@ -2218,12 +2218,17 @@ static int ev_json_bool(const char *json, const char *key)
 static bool ev_parse_publication(const char *json)
 {
     if (!json) return false;
-    long long capacity = 0, v = 0;
-    if (!ev_json_ll(json, "capacity_wh", &capacity) || capacity <= 0 || capacity > 500000)
+    long long soc = 0, capacity = 0, v = 0;
+    if (!ev_json_ll(json, "soc_permille", &soc) || soc < 0 || soc > 1000)
         return false;
     ev_publication n = g_ev_pub;
-    n.soc_permille = ev_json_ll(json, "soc_permille", &v) && v >= -1 && v <= 1000 ? (int)v : -1;
-    n.capacity_wh = (int)capacity;
+    n.soc_permille = (int)soc;
+    /* Pack capacity has no factory-model source yet.  Accept it only when a
+     * caller actually supplies a bounded value; otherwise keep it unknown. */
+    n.capacity_wh = ev_json_ll(json, "capacity_wh", &capacity) && capacity > 0 &&
+                            capacity <= 500000
+                        ? (int)capacity
+                        : -1;
     n.power_w = ev_json_ll(json, "power_w", &v) && v >= -1000000 && v <= 1000000 ? (int)v : -1;
     n.consumption_w = ev_json_ll(json, "consumption_w", &v) && v >= -1 && v <= 1000000 ? (int)v : -1;
     n.target_soc = ev_json_ll(json, "target_soc", &v) && v >= -1 && v <= 100 ? (int)v : -1;
