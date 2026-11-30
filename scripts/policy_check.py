@@ -25,10 +25,13 @@ Checks:
           The allowlists below encode exactly that.
   spdx    Every new first-party file carries the SPDX header, per the
           codified exception list (AGENTS.md, Repo conventions).
-  oem     No OEM-derived file is added: path rules plus a sha256 match
-          against the local `input/` tree when it exists. Scope is added
-          files only; QML/image additions warn instead of blocking
-          (grandfathered battery class, pending the un-publish decision).
+  oem     No OEM-derived file is added: path rules (never-commit trees, OEM
+          home-screen QML filenames anywhere, captured base/stock/backup
+          trees), a first-party-header requirement for package QML/image
+          artifacts, and a sha256 match against the local `input/` tree when
+          it exists. In full mode it also warns about tracked files still
+          awaiting the purge (packages/battery/backup/ and the battery
+          stock-QML artifacts).
   refs    Path-like string values inside tools/vm scenario/profile JSON
           must resolve in-tree (dangling NOTES.md-style pointers block).
   ignore  The gitignore rules AGENTS.md promises actually ignore.
@@ -43,6 +46,7 @@ Exit codes: 0 = clean, 1 = findings, 2 = usage/environment error.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import re
@@ -242,6 +246,21 @@ def spdx_fix(files: list[str]) -> list[str]:
 OEM_BLOCK_PREFIX = ("input/", "work/", "out/", "binroot/", "third_party/")
 OEM_BLOCK_SUFFIX = (".te2", ".tar.gz")
 OEM_BLOCK_NAME = {"usb.img"}
+# Vendor home-screen QML keeps its OEM filename wherever it is copied: a
+# patched copy is OEM bytes plus a delta, and only the delta may be published
+# (docs/12, "no OEM material"). Matching on the name keeps the rule
+# independent of which package a contributor drops the file into.
+OEM_QML_GLOBS = ("qhmi_homescreenmain_*.qml", "screen_homescreen_*.qml",
+                 "qcustomizedmenulist*.qml", "q_themeimage.qml")
+# Captured-stock trees. `base/` holds a package's working copy; `base.*/`
+# and any `stock/` or `backup/` segment is a verbatim OEM snapshot
+# (packages/tweaks/base.unowned-*, packages/battery/backup/).
+OEM_TREE_SEGMENTS = ("base", "stock", "backup")
+OEM_ARTIFACT_SUFFIX = (".qml", ".png")
+# `*.instance.qml` is not a page but a fragment spliced into the host QML by
+# build_artifacts.py; a license header would land inside the host file's block,
+# so its provenance marker is the payload tag comment on line 1 instead.
+OEM_SNIPPET_SUFFIX = ".instance.qml"
 
 
 def sha256_of(path: Path) -> str | None:
@@ -268,26 +287,64 @@ def input_tree_hashes() -> set[str] | None:
             if (h := sha256_of(p)) is not None}
 
 
+def has_first_party_header(path: str) -> bool:
+    """The QML/artifact provenance marker: our own SPDX header in the head."""
+    text = read_text(path)
+    if text is None:
+        return False
+    head = "\n".join(text.splitlines()[:10])
+    return SPDX_LINES[0] in head
+
+
+def oem_path_reason(path: str) -> str | None:
+    """Why this path may not be published, or None when it may be."""
+    lowered = path.lower()
+    name = lowered.rpartition("/")[2]
+    if any(lowered.startswith(p) for p in OEM_BLOCK_PREFIX):
+        return "under a never-commit build/input tree"
+    if lowered.endswith(OEM_BLOCK_SUFFIX) or lowered in OEM_BLOCK_NAME:
+        return "OEM package or disk image"
+    if lowered.startswith("packages/"):
+        segments = lowered.split("/")[1:-1]
+        if any(s in OEM_TREE_SEGMENTS or s.startswith("base.") for s in segments):
+            return "captured OEM tree (base/stock/backup)"
+    if any(fnmatch.fnmatch(name, glob) for glob in OEM_QML_GLOBS):
+        return "OEM home-screen QML filename"
+    return None
+
+
 def check_oem(added: list[str]) -> list[str]:
     findings: list[str] = []
     hashes = input_tree_hashes()
     for path in added:
+        reason = oem_path_reason(path)
         lowered = path.lower()
-        blocked = (any(lowered.startswith(p) for p in OEM_BLOCK_PREFIX)
-                   or lowered.endswith(OEM_BLOCK_SUFFIX)
-                   or lowered in OEM_BLOCK_NAME
-                   or (lowered.startswith("packages/") and "/base/" in lowered))
-        if blocked:
-            findings.append(f"{path} — OEM-derived / never-commit file added")
-            continue
-        if lowered.startswith("packages/") and lowered.endswith((".qml", ".png")):
-            findings.append(f"WARN {path} — QML/image artifact added "
-                            "(confirm first-party delta, not OEM bytes)")
-            continue
-        if hashes is not None:
+        if (reason is None and lowered.startswith("packages/")
+                and lowered.endswith(OEM_ARTIFACT_SUFFIX)
+                and not lowered.endswith(OEM_SNIPPET_SUFFIX)
+                and not has_first_party_header(path)):
+            # A first-party artifact states its provenance in the header; the
+            # same page without one is an OEM copy with a delta applied.
+            reason = ("QML/image artifact with no first-party SPDX header "
+                      "(publish the delta, not the OEM bytes)")
+        if reason is None and hashes is not None:
             digest = sha256_of(REPO / path)
             if digest and digest in hashes:
-                findings.append(f"{path} — sha256 matches a file under input/ (OEM bytes)")
+                reason = "sha256 matches a file under input/ (OEM bytes)"
+        if reason:
+            findings.append(f"{path} — {reason}")
+    return findings
+
+
+def tracked_oem_warnings() -> list[str]:
+    """Tracked files that must not ship; the un-publish backlog, as warnings.
+    The OEM home-screen trees that used to live under packages/tweaks/ are gone
+    (2026-11-30); the battery restore copies are the last of the backlog."""
+    findings: list[str] = []
+    for path in tracked_files():
+        reason = oem_path_reason(path)
+        if reason:
+            findings.append(f"WARN {path} — {reason}; tracked, purge pending")
     return findings
 
 
@@ -484,7 +541,10 @@ def main() -> int:
                 [f for f in files if f not in fixed])
         selected.append(("spdx", spdx_findings))
     if args.check in ("oem", "all"):
-        selected.append(("oem", check_oem(changed["A"])))
+        oem_findings = check_oem(changed["A"])
+        if mode == "full":
+            oem_findings += tracked_oem_warnings()
+        selected.append(("oem", oem_findings))
     if args.check in ("refs", "all"):
         selected.append(("refs", check_refs()))
     if args.check in ("ignore", "all"):

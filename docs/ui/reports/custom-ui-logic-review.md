@@ -3,8 +3,9 @@
 
 # Custom UI — logic review (redundancy first)
 
-Scope: the six first-party pages, measured on 2026-11-22 with
-`tools/qmlpreview/render.sh` at 1280×720 and 1920×720 (see
+Scope: the six first-party pages, measured on 2026-11-22 with the
+qmlpreview harness (`tools/qmlpreview/render.sh`, retired 2026-11-30 — the
+measurements below stand, the tool does not) at 1280×720 and 1920×720 (see
 `docs/ui/` and `out/preview/`). Layout defects are clean now (no clipped
 single-line text, no vertically clipped wrapped text); what is left is
 **information architecture**.
@@ -27,7 +28,7 @@ CarPlay pairing instructions written in two tabs.
 Applied to **WifiPage.qml** and **Wifi1bPage.qml**: one always-visible action row
 (`Import USB`, `Save logs`) at `x: 800, y: 104`, and the three per-tab `Import
 USB` copies (plus the second `Save logs`) removed. Both pages are now `1 import,
-1 save` and re-render clean at 1280×720 and 1920×720 (`tools/qmlpreview`). The
+1 save` and re-render clean at 1280×720 and 1920×720 (qmlpreview, retired). The
 SSH tab never had its own log view: `Live log` is the single page-level console,
 so nothing was removed there.
 

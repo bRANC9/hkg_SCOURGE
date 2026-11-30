@@ -73,6 +73,10 @@ target/
 *.swp
 .DS_Store
 
+# --- compiled package test binaries and daemons (built, never committed) -----
+# The AA test harness links `*.target` executables next to its sources.
+packages/*/*.target
+
 # --- compiled package daemons (built locally, never committed) ---------------
 packages/java/out/
 packages/battery/src/battery_daemon

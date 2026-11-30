@@ -456,7 +456,7 @@ def _have(*parts) -> bool:
     "page installed, tile skipped" for the rest.
     """
     if len(parts) > 1 and os.path.isfile(os.path.join(BASE, parts[0], "SYNTHESIZED")):
-        # A synthesised base (scripts/synth_hello_base.py) is a diagnostic
+        # A synthesised base (the retired synth_hello_base.py) was a diagnostic
         # fixture, never an install input: the variant it produces references a
         # tile component an OEM app set may not define, and the installer would
         # carry that variant to the unit.  Skip it exactly like a missing base;

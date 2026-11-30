@@ -69,6 +69,73 @@ Auteurswet art. 45h ff.; comparable doctrines exist elsewhere):
    behavior that blocks owners (the AppLauncher `.sign` verification) is
    documented as documentation, not weaponized.
 
+## What is published, and what never is
+
+The published set is the *method*, never the OEM material it operates on:
+
+- **Committed:** first-party source (daemons, patchers, tests), the patch
+  series against fetched upstreams, fetch pins and hashes
+  (`config/third_party.lock`, `config/firmware_locks*.env`), and the docs.
+- **Never committed:** firmware packages and decrypted rootfs trees, OEM
+  binaries and libraries, **verbatim OEM QML**, captured `base/` snapshots,
+  TE2 key material, credentials, and logs carrying personal data. They live
+  in gitignored `input/`, `work/`, `out/` or in the owner's own capture
+  directory; `policy_check.py oem` enforces the list on every commit.
+
+The bar a module has to clear before it is pushed:
+
+1. **Fetch, do not vendor.** Third-party or community code enters through a
+   pinned, hash-verified fetch into `third_party/`; the repo carries the pin
+   and our delta as a patch (`packages/hudnav`, `packages/projection` are the
+   worked examples).
+2. **Patch, do not redistribute diffs of OEM content.** A page or binary is
+   changed by a program that reads the owner's own file, verifies its hash and
+   writes a new one — the artifact is generated locally, never committed.
+3. **State provenance in the file.** Every first-party QML page and component
+   carries the SPDX header; an artifact without it is treated as OEM bytes.
+
+**Known backlog.** `packages/battery/backup/` and the battery
+`QHMI_HomeScreenMain_*` artifacts are verbatim stock QML that entered the tree
+before this rule existed (commits `a5604d3`, `6a0090d`) and were pushed to
+both remotes — five files plus the two backup copies. (`packages/tweaks/
+base.unowned-20261122/` was the same class and is deleted as of 2026-11-30;
+nothing read it: the Tweaks payload builds from `packages/tweaks/base/`.)
+The battery copies are
+excluded from the published set from the next commit on (untracked, gitignored
+so they stay usable as local references); the already-pushed history still
+contains them, and rewriting it — `git filter-repo` plus a force-push, which
+breaks every clone and fork — is an open owner decision, recorded here on
+purpose instead of being quietly skipped.
+
+## If a rights holder complains
+
+The posture above is designed so that a complaint has a factual answer, but a
+complaint is answered, not argued with:
+
+- **Contact first.** A takedown or a letter goes to the maintainer's GitHub
+  address and to the Discord listed in the README; it is acked within a few
+  days, not after the platform forces the issue.
+- **Take the specific item down first.** The disputed path is removed from
+  `HEAD` immediately (and from the release artifacts), then the claim is
+  assessed. Do not re-add it while a claim is open, and do not move it to a
+  mirror — a counter-notice is about the material removed, and re-posting it
+  converts a copyright question into a bad-faith finding.
+- **Answer on the merits.** Where the material is genuinely ours, the answer
+  is the record already in this repo: what was committed and when, that no OEM
+  bytes are distributed, that every artifact is generated from the owner's own
+  lawfully acquired firmware (docs/12 above, AGENTS.md rule 2), and — where it
+  applies — that the use is by the owner of a lawfully acquired copy for
+  error correction, interoperability or repair. Where the claim is right, the
+  material stays out.
+- **Keep the rebuild path working.** Because the repo ships method, not
+  material, a removal of an artifact must not break the owner's ability to
+  regenerate it locally from their own package; a takedown that would take
+  down the tooling itself is the point at which publishing stops and the
+  project goes read-only pending advice.
+- **Never re-litigate a settled one.** A removed item is not smuggled back in
+  through a "sample", a fixture or a test vector; that is what the `oem` gate
+  exists to catch.
+
 ## Warranty and disclosure
 
 - Modifying your head unit can void warranties and, done wrong, brick

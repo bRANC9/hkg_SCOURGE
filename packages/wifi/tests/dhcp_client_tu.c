@@ -234,7 +234,7 @@ static void test_wire(void)
 
 	/* A REQUEST must name the offered address and the server it came from. */
 	n = dcli_build(msg, sizeof msg, DCLI_REQUEST, 0x11223344u, mac,
-		       0xc0a80114u /* 192.168.1.20 */, 0xc0a80101u,
+		       0xc0000232u /* 192.0.2.50 (TEST-NET-1) */, 0xc0000201u,
 		       "scourge", 0);
 	assert(n > 0);
 	{
@@ -251,11 +251,11 @@ static void test_wire(void)
 				continue;
 			olen = msg[off++];
 			if (code == DCLI_OPT_REQUESTED_IP && olen == 4) {
-				assert(dcli_be32(msg + off) == 0xc0a80114u);
+				assert(dcli_be32(msg + off) == 0xc0000232u);
 				saw_req = 1;
 			}
 			if (code == DCLI_OPT_SERVER_ID && olen == 4) {
-				assert(dcli_be32(msg + off) == 0xc0a80101u);
+				assert(dcli_be32(msg + off) == 0xc0000201u);
 				saw_srv = 1;
 			}
 			off += olen;
@@ -385,11 +385,11 @@ static void test_lease_file(void)
 	const char *path = "dhcp_client_test.lease";
 
 	memset(&lease, 0, sizeof lease);
-	lease.ip = 0x0a630032u;			/* 10.99.0.50 */
+	lease.ip = 0xc0000232u;			/* 192.0.2.50 (TEST-NET-1) */
 	lease.mask = 0xffffff00u;
-	lease.router = 0x0a630001u;
+	lease.router = 0xc0000201u;		/* 192.0.2.1 */
 	lease.dns = 0x08080808u;
-	lease.server = 0x0a630001u;
+	lease.server = 0xc0000201u;
 	lease.have_router = lease.have_dns = 1;
 	lease.lease_seconds = 43200;
 	assert(prefix_len(0xffffff00u) == 24);
@@ -398,9 +398,9 @@ static void test_lease_file(void)
 	f = fopen(path, "r");
 	assert(f);
 	while (fgets(line, sizeof line, f)) {
-		if (!strncmp(line, "ip=10.99.0.50", 13)) seen_ip = 1;
+		if (!strncmp(line, "ip=192.0.2.50", 13)) seen_ip = 1;
 		if (!strncmp(line, "prefix=24", 9)) seen_prefix = 1;
-		if (!strncmp(line, "router=10.99.0.1", 16)) seen_gw = 1;
+		if (!strncmp(line, "router=192.0.2.1", 16)) seen_gw = 1;
 		if (!strncmp(line, "dns=8.8.8.8", 11)) seen_dns = 1;
 		if (!strncmp(line, "route=installed", 15)) seen_route = 1;
 	}

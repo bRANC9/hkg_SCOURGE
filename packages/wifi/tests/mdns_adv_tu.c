@@ -102,7 +102,7 @@ static void test_host_a(void)
 	uint16_t txid = 0xbeef;
 	const struct rec *a;
 
-	fill_ctx(&ctx, "scourge-ab", 0x0a630032u /* 10.99.0.50 */, 2222, 0);
+	fill_ctx(&ctx, "scourge-ab", 0xc0000232u /* 192.0.2.50, TEST-NET-1 */, 2222, 0);
 	qlen = build_query(query, sizeof query, 0x1234, 0, "scourge-ab.local",
 			   MDNS_TYPE_A, MDNS_CLASS_IN);
 	rlen = mdns_build_response(&ctx, query, qlen, reply, sizeof reply, &unicast,
@@ -119,9 +119,9 @@ static void test_host_a(void)
 	assert(a->rclass == (MDNS_CLASS_IN | MDNS_CLASS_FLUSH));
 	assert(a->ttl == MDNS_TTL_HOST);
 	assert(a->rdlen == 4);
-	assert(a->rdata[0] == 10 && a->rdata[1] == 99 && a->rdata[2] == 0 &&
+	assert(a->rdata[0] == 192 && a->rdata[1] == 0 && a->rdata[2] == 2 &&
 	       a->rdata[3] == 50);
-	printf("PASS: A %s -> 10.99.0.50 (class flush, ttl %d)\n", a->name,
+	printf("PASS: A %s -> 192.0.2.50 (class flush, ttl %d)\n", a->name,
 	       MDNS_TTL_HOST);
 }
 
