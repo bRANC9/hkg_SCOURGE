@@ -86,11 +86,12 @@ Design points that matter:
 ## On-car one-shot procedure
 
 1. Install the WiFi package; confirm `ap_bssid` is populated and the Android Auto AP is up and stable.
-2. Copy `libaa_bootstrap.so` to `/rw_data/wifi/bt/` (the WiFi stage already installs `libbttap.so` there).
+2. Select `aa` in `compose.sh` (interactive, or `sh packages/compose.sh /path/to/stick battery,wifi,aa`). It builds the target-ABI `libaa_bootstrap.so` and installs it dormant to `/rw_data/aa/bt/`; it does not restart vbtd.
 3. Park, and keep a recovery path: the adapter is opt-in and a failed start logs and leaves the vendor stack untouched.
-4. Start vbtd with `AA_BOOTSTRAP_RUN=1`, `AA_BOOTSTRAP_ENDPOINT=/rw_data/wifi/aa_endpoint.conf` and `AA_BOOTSTRAP_LOG=/rw_data/wifi/aa_bootstrap.log` under `LD_PRELOAD`.
-5. Read `aa_bootstrap.log`: it must show the SDP record, `rfcomm: create channel 8` and the WPP messages. If it shows `symbol missing`, nothing was registered.
+4. Start vbtd with `AA_BOOTSTRAP_RUN=1`, `AA_BOOTSTRAP_ENDPOINT=/rw_data/wifi/aa_endpoint.conf` and `AA_BOOTSTRAP_LOG=/rw_data/aa/aa_bootstrap.log` under `LD_PRELOAD=/rw_data/aa/bt/libaa_bootstrap.so`.
+5. Read `/rw_data/aa/aa_bootstrap.log`: it must show the SDP record, `rfcomm: create channel 8` and the WPP messages. If it shows `symbol missing`, nothing was registered.
 6. Pair an Android phone and start navigation; then a reboot restores stock Bluetooth (no marker, no preload = dormant).
+7. Restore with the AA package's `run_stuff_restore.sh`; it removes only `/rw_data/aa/bt/libaa_bootstrap.so` and leaves vbtd/WiFi untouched.
 
 **Do not run this while driving.** Restarting vbtd drops hands-free, media and BT CarPlay until it is back.
 

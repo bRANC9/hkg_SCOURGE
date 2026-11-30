@@ -31,7 +31,8 @@ once works on a wired and on a wireless session:
 - No firmware flash, updater, bootloader or partition change.
 - No claims about MFi/Google certification, and no synthesized authentication
   or identity.
-- Not a daemon, installer or QML page yet.
+- No production session daemon and no QML page yet.  The `aa` compose package
+  installs only the dormant bootstrap shim; it never restarts vbtd.
 
 ## 4. Wire facts this checkpoint implements
 
@@ -134,6 +135,7 @@ under ASan/UBSan:
 | AA7a | AP-to-bootstrap seam (`aa_ap`): turns the access-point readback (SSID, PSK, BSSID, IPv4, port) into the two RFCOMM messages, with the validation delegated to `aa_btboot` | Done offline against a Wifi1b-shaped readback (10.42.0.1); the AP layer still has to expose the BSSID and its address |
 | AA7 | Wireless bootstrap codec (aa_btboot): RFCOMM framing, the start/info/status messages, credential validation, five-stage state machine | Done offline for the codec half; the BlueZ SDP/HFP/RFCOMM plumbing and the TCP listener are the transport half |
 | AA7c | TCP transport (`transport/aa_tcp.c`): bind/listen, accept one peer, pump bytes between the socket and the session, drain the queued frames before the first read | Done, host-tested over a real loopback socket (`tests/test_tcp.py`) with the stand-in provider; the bind address and the firewall rule still depend on the unit probe |
+| AA-P | Compose payload (`scripts/build_payload.sh`, `run_stuff.sh`, `run_stuff_restore.sh`): builds the target-ABI `libaa_bootstrap.so` (glibc 2.25 ceiling, no RPATH) and installs it dormant to `/rw_data/aa/bt/`; restore removes it. Never restarts vbtd | Done, package-tested (`tests/test_package.py`); no arm on install |
 | AA-D | Debug daemon (`daemon/aa_daemon.c`): `GET /status`, `GET /ap-check`, `GET /saved` on 127.0.0.1:8095; a successful `/ap-check` pins the validated AP readback to a state file | Done, host-tested (`tests/test_daemon.py`); not installed, no service unit, no session behind it |
 | AA8 | Phone-role mirror (`aa_mirror`): version answer, discovery request, channel opens, sensor start, EV read-back | Done offline for the protocol half, driven by head-unit-side messages generated with `aa_control`/`aa_sensor`; needed only on the bridge fallback (`docs/22` §5e) |
 | BB1 | RFCOMM frame layer + head-unit multiplexer (`aa_rfcomm`): GSM 07.10 framing, the GSM CRC-8 FCS, SABM/UA/DM/DISC/UIH, the PN/MSC contract, credit flow, resynchronisation | Done offline: both canonical frames reproduce byte for byte (`03 3F 01 1C`, `03 73 01 D7`), the full phone-side handshake and byte-at-a-time feeding pass, the C/R and MTU byte-order doubts are exposed as knobs |

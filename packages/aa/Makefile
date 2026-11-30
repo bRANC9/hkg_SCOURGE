@@ -140,17 +140,24 @@ target-vbtd-api:
 	fi
 	$(TARGET_CC) $(TARGET_FLAGS) -o vbtd_api.target probes/vbtd_api.c
 
+# The LD_PRELOAD bootstrap is glibc-linked on purpose: it must resolve the
+# vendor stack's own libc/libdl, so it is built against the target rootfs.
+target-aa-bootstrap:
+	python3 ../../tools/aa/build_target.py \
+		--rootfs "$${SCOURGE_ROOTFS:-../../work/rootfs}" --out libaa_bootstrap.so
+
 bt-owner-selftest:
 	$(CC) $(CFLAGS) -DAA_BT_OWNER_SELFTEST -o bt_owner.selftest probes/bt_owner.c
 	./bt_owner.selftest
 
 check: bt-owner-selftest
 	python3 tests/test_aa.py
+	python3 tests/test_package.py
 
 clean:
 	rm -f $(OBJS) $(TRANSPORT_OBJS) aa_daemon aa_daemon.target \
 		bt-owner bt_owner.target bt_owner.selftest \
-		vbtd-api vbtd_api.target aa_dump.target
+		vbtd-api vbtd_api.target aa_dump.target libaa_bootstrap.so
 
 .PHONY: all check clean target-aa_daemon bt-owner target-bt-owner bt-owner-selftest \
-	target-vbtd-api vbtd-api target-aa-dump
+	target-vbtd-api vbtd-api target-aa-dump target-aa-bootstrap
