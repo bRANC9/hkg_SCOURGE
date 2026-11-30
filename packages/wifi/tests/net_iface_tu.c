@@ -35,9 +35,9 @@ int main(void)
 	assert(neti_up("0123456789abcdefgh") < 0);
 	assert(neti_default_route("0123456789abcdefgh", 1) < 0);
 
-	parsed = neti_ipv4_parse("10.99.0.50", &ok);
-	assert(ok == 1 && parsed == ((10u << 24) | (99u << 16) | 50u));
-	assert(neti_ipv4_parse("10.99.0", &ok) == 0 && ok == 0);
+	parsed = neti_ipv4_parse("192.0.2.50", &ok);
+	assert(ok == 1 && parsed == ((192u << 24) | (0u << 16) | (2u << 8) | 50u));
+	assert(neti_ipv4_parse("192.0.2", &ok) == 0 && ok == 0);
 	assert(neti_ipv4_parse(NULL, &ok) == 0 && ok == 0);
 
 	neti_ipv4_str((10u << 24) | (42u << 16) | 1u, text, sizeof text);

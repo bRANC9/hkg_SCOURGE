@@ -194,11 +194,17 @@ The checks:
   `/home/car`) and image-URI internals are fixtures, not leaks.
 - **`spdx`** — the header on every new in-scope file, per the exception
   list above; `policy_check.py spdx --staged --fix` offers to prepend it.
-- **`oem`** — no OEM-derived file added (path rules plus a sha256 match
-  against the local `input/` tree when it exists). Added QML/image
-  artifacts under `packages/` warn instead of blocking: the pre-existing
-  `packages/battery` stock-QML artifacts are grandfathered pending an
-  un-publish decision.
+- **`oem`** — no OEM-derived file added. Path rules: never-commit trees
+  (`input/`, `work/`, `out/`, `binroot/`, `third_party/`), OEM home-screen
+  QML filenames anywhere (`QHMI_HomeScreenMain_*`, `Screen_HomeScreen_*`,
+  `QCustomizedMenuList*`, `Q_ThemeImage`), captured base/stock/backup trees
+  under `packages/`, plus a sha256 match against the local `input/` tree.
+  An added QML/image artifact also has to carry our own SPDX header — the
+  same page without one is OEM bytes with a delta applied, so publish the
+  delta (`build_artifacts.py`), not the file. Full mode additionally warns
+  about tracked files still in the un-publish backlog
+  (`packages/battery/backup/` and the battery stock-QML artifacts);
+  docs/12 says what may ship.
 - **`refs`** — path-like values inside `tools/vm` scenario/profile JSON
   must resolve in-tree; dangling `NOTES.md`-style pointers block.
 - **`ignore`** — the ignore rules promised above (including

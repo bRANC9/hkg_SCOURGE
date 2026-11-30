@@ -365,7 +365,7 @@ research controller helper, but this is not yet stock-equivalent. Current gaps:
   these captures are local scratch artifacts, not part of this repo, so the
   frames are observation evidence rather than a reproducible stock build.
 
-TODO ledger (detailed in `docs/14-vm-lab-plan.md` P0.5 S5–S10): launcher
+TODO ledger (detailed in `docs/27-vm-lab-plan.md` P0.5 S5–S10): launcher
 boot-info shared memory, FG/input focus, menu-grid DB/SMACK, launcher-child
 QtQml crash, car-side theme PNGs / `new_gui` materialisation, and a stock UI
 WIP probe/scenario with placeholder provenance.
@@ -424,4 +424,4 @@ pinned, so the run confirmed them instead of changing them.
 
 `car-validated` · `VM-validated (vendor kernel)` · `VM-validated (compat
 kernel)` · `offline-validated` · `WIP`. The prioritized plan and acceptance
-criteria live in the VM lab master plan (`docs/14-vm-lab-plan.md`).
+criteria live in the VM lab master plan (`docs/27-vm-lab-plan.md`).
