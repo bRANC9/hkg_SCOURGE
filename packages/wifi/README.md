@@ -695,6 +695,43 @@ the prompt-driven agent flow without logging raw interactive transcripts.
 Rename `run_stuff_diag.sh` to `run_stuff.sh` on the stick and plug it in. It
 writes `wifi_diag.txt` to the stick root and `/rw_data/wifi/diag.txt`.
 
+### Screenshot of the home screen (SSH only)
+
+No app or daemon code is needed for this: the unit runs **Weston 1.10** and the
+firmware ships Weston's own screenshot client at
+`/usr/libexec/weston-screenshooter` (the same tool the
+`Fidel10/ioniq5-gen5w-car-tweaks` repository documents for its `docs/images`
+captures, on the same 1920x720 panel). Over SSH, as root:
+
+```sh
+ssh car@<head-unit-ip> -p 2222 \
+  'XDG_RUNTIME_DIR=/run/user/root WAYLAND_DISPLAY=wayland-0 \
+   /usr/libexec/weston-screenshooter /tmp/shot.png'
+```
+
+Then pull the file: `scp -P 2222 car@<head-unit-ip>:/tmp/shot.png .` (or
+`/rw_data/wifi/shot.png`, which survives a reboot).
+
+Details that cost time if unknown:
+
+- `weston` is started by `esinit` with `XDG_RUNTIME_DIR=/run/user/root`
+  (mode 0700, so only a root client can connect); without those two variables
+  the client prints `failed to create display` and exits.
+- The socket is `/run/user/root/wayland-0`; `ls /run/user/root/wayland-*`
+  if a second display ever shows up.
+- With no argument the client writes `wayland-screenshot.png` into the current
+  directory (`argc != 2` takes the built-in name); with one argument it writes
+  to that path.
+- It fails closed when the compositor does not expose the `screenshooter`
+  global.
+- The result is a **full-frame 1920x720** render: OEM theme, status bar, and
+  whatever the home screen shows. Treat it as sensitive (SSID, IP, avatar) —
+  blur before publishing, as that repository does (its captures were blurred,
+  downscaled to 1280x480 and re-encoded without metadata).
+- The stick install path deliberately does **not** capture anything: a capture
+  during an install costs time and leaves a PNG on the stick that nobody asked
+  for.
+
 ### AA route probe (SSH, not while the USB port is occupied)
 
 The WiFi installer stages a read-only helper at `/rw_data/wifi/bin/aa_route_probe.sh`;
