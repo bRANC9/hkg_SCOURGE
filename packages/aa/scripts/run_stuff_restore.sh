@@ -7,6 +7,7 @@ set -u
 PATH="${AA_PATH:-/bin:/sbin:/usr/bin:/usr/sbin}"
 USB_DIR="${USB_DIR:-/media/usb}"
 RW_DIR="${AA_RW_DIR:-/rw_data/aa}"
+ETC_DIR="${AA_ETC_DIR:-/etc}"
 LOG="$RW_DIR/restore.log"
 OUT="$USB_DIR/run_stuff_result.txt"
 
@@ -25,8 +26,28 @@ result() {
 fail() { log "FAIL: $*"; result "status=FAIL" "error=$*"; exit 1; }
 
 log "=== AA bootstrap restore start ==="
+boot_restored=no
+if [ -x "$RW_DIR/bin/aa-disarm.sh" ]; then
+    AA_RW_DIR="$RW_DIR" AA_ETC_DIR="$ETC_DIR" "$RW_DIR/bin/aa-disarm.sh" >> "$LOG" 2>&1 || fail "aa-disarm failed"
+    boot_restored=yes
+elif [ -f "$RW_DIR/backup/setup_bt_patchram.sh.orig" ]; then
+    if [ -f "$RW_DIR/lib/install_io.sh" ]; then
+        # shellcheck disable=SC1091
+        . "$RW_DIR/lib/install_io.sh"
+        trap 'io_restore_root' EXIT
+        io_init >/dev/null 2>&1 || true
+        io_settle_root >/dev/null 2>&1 || true
+        io_copy "$RW_DIR/backup/setup_bt_patchram.sh.orig" "$ETC_DIR/setup_bt_patchram.sh" || fail "cannot restore boot script"
+    else
+        cp -f "$RW_DIR/backup/setup_bt_patchram.sh.orig" "$ETC_DIR/setup_bt_patchram.sh" || fail "cannot restore boot script"
+    fi
+    boot_restored=yes
+fi
 rm -f "$RW_DIR/bt/libaa_bootstrap.so" || fail "cannot remove libaa_bootstrap.so"
+rm -f "$RW_DIR/bin/aa-vbtd-wrapper.sh" "$RW_DIR/bin/aa-disarm.sh" 2>/dev/null || true
+rm -f "$RW_DIR/ARMED" "$RW_DIR/tries" "$RW_DIR/vbtd_real" 2>/dev/null || true
 rm -f "$RW_DIR/ACTIVATION.txt" || true
 rmdir "$RW_DIR/bt" 2>/dev/null || true
-result "status=OK" "removed=$RW_DIR/bt/libaa_bootstrap.so" "vbtd=untouched"
+rmdir "$RW_DIR/bin" 2>/dev/null || true
+result "status=OK" "removed=$RW_DIR/bt/libaa_bootstrap.so" "boot_script=$boot_restored" "vbtd=untouched"
 log "=== AA bootstrap restore done ==="

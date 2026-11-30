@@ -86,12 +86,12 @@ Design points that matter:
 ## On-car one-shot procedure
 
 1. Install the WiFi package; confirm `ap_bssid` is populated and the Android Auto AP is up and stable.
-2. Select `aa` in `compose.sh` (interactive, or `sh packages/compose.sh /path/to/stick battery,wifi,aa`). It builds the target-ABI `libaa_bootstrap.so` and installs it dormant to `/rw_data/aa/bt/`; it does not restart vbtd.
+2. Select `aa` in `compose.sh` (interactive, or `sh packages/compose.sh /path/to/stick battery,wifi,aa`). It builds the target-ABI `libaa_bootstrap.so` and installs it dormant to `/rw_data/aa/bt/`; it does not restart vbtd.  For a no-SSH trial, put an empty `aa_arm` file at the stick root: the stage backs up and patches `/etc/setup_bt_patchram.sh`, and the wrapper/watchdog falls back to stock vbtd and disarms after two failed boots.
 3. Park, and keep a recovery path: the adapter is opt-in and a failed start logs and leaves the vendor stack untouched.
-4. Start vbtd with `AA_BOOTSTRAP_RUN=1`, `AA_BOOTSTRAP_ENDPOINT=/rw_data/wifi/aa_endpoint.conf` and `AA_BOOTSTRAP_LOG=/rw_data/aa/aa_bootstrap.log` under `LD_PRELOAD=/rw_data/aa/bt/libaa_bootstrap.so`.
+4. With no `aa_arm` marker, start vbtd manually with `AA_BOOTSTRAP_RUN=1`, `AA_BOOTSTRAP_ENDPOINT=/rw_data/wifi/aa_endpoint.conf` and `AA_BOOTSTRAP_LOG=/rw_data/aa/aa_bootstrap.log` under `LD_PRELOAD=/rw_data/aa/bt/libaa_bootstrap.so`.  With `aa_arm`, the boot wrapper sets these and starts vbtd; no manual step is needed.
 5. Read `/rw_data/aa/aa_bootstrap.log`: it must show the SDP record, `rfcomm: create channel 8` and the WPP messages. If it shows `symbol missing`, nothing was registered.
-6. Pair an Android phone and start navigation; then a reboot restores stock Bluetooth (no marker, no preload = dormant).
-7. Restore with the AA package's `run_stuff_restore.sh`; it removes only `/rw_data/aa/bt/libaa_bootstrap.so` and leaves vbtd/WiFi untouched.
+6. Pair an Android phone and start navigation.  A reboot does not disarm by itself: the `ARMED` marker lives in `/rw_data/aa`, so the trial stays active until restore or until two failed boots auto-disarm it.
+7. Restore with the AA package's `run_stuff_restore.sh`; it removes the shim, helpers, `ARMED`/tries state and restores the backed-up `/etc/setup_bt_patchram.sh`, leaving vbtd/WiFi untouched.
 
 **Do not run this while driving.** Restarting vbtd drops hands-free, media and BT CarPlay until it is back.
 
