@@ -75,6 +75,59 @@ braces() {
     echo $((_o - _c))
 }
 
+# Write $2 over $1 without ever leaving a half-written file behind: the new content
+# goes to a sibling temp inside the same directory and is renamed into place, then
+# read back and compared.  The old truncate-then-write (`cat "$TMP" > "$FILE"`) left
+# the live home screen file empty or partial when the root remount went read-only
+# mid-write (measured 2026-12-01 in the VM: qml_inject.sh:209, read-only
+# filesystem, AppHomeScreen then started against a broken home file - black
+# screen, no way back except the backup by hand).
+# The vendor firmware can remount / read-only at any moment (measured 2026-12-01:
+# a QML insertion after a successful io_settle_root still hit "Read-only file
+# system").  The injector used to assume the caller's writable window was still
+# open; it now opens its own, and the caller keeps owning the final remount back.
+ensure_writable() {
+    _lib=""
+    for _candidate in "${QML_INJECT_IO_LIB:-}" /rw_data/combo/lib/install_io.sh /rw_data/*/lib/install_io.sh; do
+        [ -n "$_candidate" ] && [ -f "$_candidate" ] && { _lib=$_candidate; break; }
+    done
+    [ -n "$_lib" ] || return 0
+    # install_io.sh CALLS log() but does not define it (every installer provides
+    # one), and this script runs under set -eu: without it the sourced helper died
+    # with "log: command not found" and ensure_writable reported "root did not
+    # settle writable" on a perfectly writable root (measured 2026-12-01, cand
+    # stage).  A separate process, so overriding here cannot leak to the caller.
+    LOG="${LOG:-/tmp/qml_inject_io.log}"
+    log() { echo "$(date -u 2>/dev/null) $*" >> "$LOG" 2>/dev/null; }
+    # shellcheck source=/dev/null
+    . "$_lib" 2>/dev/null || return 1
+    command -v io_init >/dev/null 2>&1 || return 0
+    io_init >/dev/null 2>&1 || return 1
+    io_settle_root >/dev/null 2>&1 || return 1
+    return 0
+}
+
+write_atomic() {
+    _target=$1
+    _source=$2
+    _label=$3
+    _stage=$(mktemp "$(dirname "$_target")/.qmlinject.XXXXXX" 2>/dev/null) || return 1
+    if ! cat "$_source" > "$_stage" 2>/dev/null; then
+        rm -f "$_stage"
+        return 1
+    fi
+    if ! cmp -s "$_source" "$_stage" 2>/dev/null; then
+        rm -f "$_stage"
+        return 1
+    fi
+    [ -z "$_label" ] || setfattr -n security.SMACK64 -v "$_label" "$_stage" 2>/dev/null || true
+    mv -f "$_stage" "$_target" 2>/dev/null || {
+        rm -f "$_stage"
+        return 1
+    }
+    return 0
+}
+
 line_delta() {
     _l=$1
     _l=${_l%%//*}
@@ -139,9 +192,18 @@ if [ -n "$REMOVE_MARKER" ]; then
     fi
     label=$(getfattr -n security.SMACK64 --only-values "$FILE" 2>/dev/null || true)
     [ -f "$BACKUP" ] || cp -f "$FILE" "$BACKUP"
-    cat "$TMP" > "$FILE"
+    if ! ensure_writable; then
+        rm -f "$TMP"
+        echo "root did not settle writable; $FILE left untouched" >&2
+        exit 6
+    fi
+    if ! write_atomic "$FILE" "$TMP" "$label"; then
+        cp -f "$BACKUP" "$FILE" 2>/dev/null || true
+        rm -f "$TMP"
+        echo "cannot write $FILE (read-only filesystem?); restored it from the backup" >&2
+        exit 5
+    fi
     rm -f "$TMP"
-    [ -n "$label" ] && setfattr -n security.SMACK64 -v "$label" "$FILE" 2>/dev/null || true
     echo "removed lines $start_line..$end_line ($REMOVE_MARKER) from $FILE"
     exit 0
 fi
@@ -206,7 +268,24 @@ fi
 
 label=$(getfattr -n security.SMACK64 --only-values "$FILE" 2>/dev/null || true)
 [ -f "$BACKUP" ] || cp -f "$FILE" "$BACKUP"
-cat "$TMP" > "$FILE"
+if ! ensure_writable; then
+    rm -f "$TMP"
+    echo "root did not settle writable; $FILE left untouched" >&2
+    exit 6
+fi
+if ! write_atomic "$FILE" "$TMP" "$label"; then
+    # The store must never be left half-written: the running AppHomeScreen would
+    # load a truncated home file on the next restart and show a black screen.
+    cp -f "$BACKUP" "$FILE" 2>/dev/null || true
+    rm -f "$TMP"
+    echo "cannot write $FILE (read-only filesystem?); restored it from the backup" >&2
+    exit 5
+fi
+if ! cmp -s "$TMP" "$FILE" 2>/dev/null; then
+    cp -f "$BACKUP" "$FILE" 2>/dev/null || true
+    rm -f "$TMP"
+    echo "read-back mismatch after writing $FILE; restored the backup" >&2
+    exit 5
+fi
 rm -f "$TMP"
-[ -n "$label" ] && setfattr -n security.SMACK64 -v "$label" "$FILE" 2>/dev/null || true
 echo "injected $(basename "$BLOCK") into $FILE (backup: $BACKUP)"

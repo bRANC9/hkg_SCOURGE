@@ -37,10 +37,14 @@ trap '[ -z "${BATTERY_BUILD:-}" ] || rm -rf "$BATTERY_BUILD"' EXIT
 [ "$TARGET" != "/" ] || { echo "refusing to deploy to /" >&2; exit 1; }
 
 # --- package selection -----------------------------------------------------------
-# Order = dependency order.  cand is first on purpose: it owns can0 and serves
-# /can on 127.0.0.1:8091, and the battery page, the AA stage and the CAN page all
-# read from it, so the bus owner has to be up before they are installed.
-AVAILABLE="cand battery wifi aa tweaks ambient fake-engine wifi1b migrate java button-gate applauncher dmclient-gate"
+# Order = dependency order, and it is the INSTALL order, not the daemon start
+# order.  cand cannot go first: the battery stage rewrites the live
+# QHMI_HomeScreenMain_Advanced.qml from its own variant and refuses a file it does
+# not know ("unknown QML version", measured in the VM on 2026-12-01 with cand
+# first - the combo died at stage 2 and every later page stayed uninstalled).
+# The bus ownership that made cand-first tempting is a systemd ordering concern
+# (cand.service before the battery/AA daemons), not a stick order.
+AVAILABLE="battery wifi aa tweaks ambient fake-engine wifi1b migrate java cand button-gate applauncher dmclient-gate"
 DEFAULT_ORDER="battery wifi tweaks"
 WIP_STAGES="button-gate applauncher dmclient-gate"
 

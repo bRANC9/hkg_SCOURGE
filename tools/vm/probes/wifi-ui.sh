@@ -51,6 +51,28 @@ tail -25 /media/host/run_stuff_result.txt 2>/dev/null || echo '(no run_stuff_res
 echo '=== INSTALL LOG (tail) ==='
 tail -25 /tmp/install.log 2>&1
 
+# A failed stage stops the combo at that stage, so the reason lives in the guest
+# log, not in the result file: the share can be read-only and the stage cannot
+# write its own result there.
+echo '=== GUEST LOGS ==='
+for f in /rw_data/combo/combo.log /rw_data/combo/stages.log /rw_data/combo.log /rw_data/stages.log; do
+    [ -f "$f" ] || continue
+    echo "--- $f (tail) ---"
+    tail -50 "$f"
+done
+echo '--- /rw_data tree ---'
+ls /rw_data 2>/dev/null | tr '\n' ' '; echo
+for f in /rw_data/*/install.log /rw_data/*/*.log; do
+    [ -f "$f" ] || continue
+    echo "--- $f (tail) ---"
+    tail -12 "$f"
+done
+for f in /rw_data/*/run_stuff_result.txt; do
+    [ -f "$f" ] || continue
+    echo "--- $f ---"
+    tail -6 "$f"
+done
+
 pages=""
 for f in "$QML_ROOT"/HomeScreen/*Page.qml; do
     [ -f "$f" ] || continue
