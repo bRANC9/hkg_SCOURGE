@@ -70,13 +70,13 @@ if [ -f "$STICK_ROOT/aa_select" ] || [ -f "$USB_DIR/aa_select" ]; then
     fi
     if AA_RW_DIR="$RW_DIR" AA_ETC_DIR="$ETC_DIR" "$RW_DIR/bin/aa-popup-choice.sh" apply; then
         select_patched=yes
-        # Report which screen was patched; the Phone Projection app uses this
-        # AA-init popup, not the generic USB notification typeA.qml.
+        # Report the actual AppProjection app surface patched. The DLT shows the
+        # app asserting SSOSD with no SystemPopup notification row (rowCount=0).
         popup_surface=$(sed -n 's/.*surface=\([^ ]*\).*/\1/p' "$RW_DIR/popup.state" 2>/dev/null)
         [ -n "$popup_surface" ] || popup_surface=-
         log "Phone Projection chooser patched (surface=$popup_surface)"
     else
-        fail "SystemPopup projection choice patch failed"
+        fail "Phone Projection app chooser patch failed"
     fi
 fi
 

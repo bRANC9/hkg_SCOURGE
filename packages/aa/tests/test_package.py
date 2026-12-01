@@ -20,28 +20,23 @@ RESTORE = ROOT / "scripts" / "run_stuff_restore.sh"
 COMPOSE = ROOT.parent / "compose.sh"
 
 
-def projection_popup_fixture(revision: int = 1) -> str:
-    """Minimal shape of SystemPopup type_AA_Init_New_First.qml."""
+def projection_app_fixture(revision: int = 1) -> str:
+    """Minimal AppProjection/qml/main.qml structure used by the app-level patch."""
     return (
-        "import QtQuick 2.2\n"
-        "Item {\n"
-        "    id: root\n"
-        "    focus: true\n"
+        "import QtQuick 2.0\n"
+        "Rectangle {\n"
+        "    id: idRoot\n"
+        "    property bool isViewShow: false\n"
         "    property int firmwareRevision: %d\n"
-        "    PopupItem {\n"
-        "        id: rec_parent\n"
-        "        property int btnResponse: -1\n"
-        "        Item {\n"
-        "            id: rec_Contain\n"
-        "            Flickable {\n"
-        "                id: flickable\n"
-        "                QText { id: textNotice; text: qsTr(notiBody) }\n"
+        "    Connections {\n"
+        "        target: EngineListenerMain\n"
+        "        onChangeViewShow: {\n"
+        "            if (screen === 1) {\n"
+        "                isViewShow = status;\n"
         "            }\n"
         "        }\n"
-        "        Scrollbar { id: scrollID }\n"
-        "        Item { id: buttonOk }\n"
-        "        Item { id: btnB }\n"
         "    }\n"
+        "    function touchAreaResize(tWidth, tLeftMargin) { return 1 }\n"
         "}\n"
     ) % revision
 
@@ -220,12 +215,12 @@ class PackageTests(unittest.TestCase):
             self.assertFalse((rw / "bin" / "aa-disarm.sh").exists())
             self.assertFalse((rw / "reboot_requested").exists())
 
-    def test_projection_app_popup_patch_and_revert(self) -> None:
-        """The Phone Projection app uses type_AA_Init_New_First, not typeA.qml."""
-        with tempfile.TemporaryDirectory(prefix="aa-popup-") as temp:
+    def test_phone_projection_app_chooser_patch_and_revert(self) -> None:
+        """The app itself must show the chooser; no SystemPopup event is emitted."""
+        with tempfile.TemporaryDirectory(prefix="aa-appchooser-") as temp:
             tempdir = Path(temp)
-            qml = tempdir / "type_AA_Init_New_First.qml"
-            original = projection_popup_fixture()
+            qml = tempdir / "main.qml"
+            original = projection_app_fixture()
             qml.write_text(original)
             rw = tempdir / "rw"
             env = dict(os.environ, AA_RW_DIR=str(rw), AA_PROJECTION_POPUP_QML=str(qml))
@@ -233,50 +228,46 @@ class PackageTests(unittest.TestCase):
             subprocess.run(["sh", str(script), "apply"], check=True, env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             patched = qml.read_text()
-            self.assertIn("SCOURGE AA projection choice", patched)
-            self.assertIn("Choose wireless projection", patched)
+            self.assertIn("SCOURGE AA projection app chooser", patched)
+            self.assertIn("Choose Wireless Projection", patched)
             self.assertIn("Android Auto", patched)
             self.assertIn("CarPlay", patched)
-            self.assertIn("root.projectionChooser", patched)
+            self.assertIn("idRoot.isViewShow && idRoot.projectionChoiceVisible", patched)
+            self.assertIn("projectionChoiceVisible = true", patched)
             self.assertIn("ap/start?method=static&purpose=", patched)
-            self.assertIn("popup=patched surface=phone_projection_init", (rw / "popup.state").read_text())
-            # The chooser is a sibling of the Flickable/QText body, over the actual
-            # AA init modal, not a child of the generic USB notification's QText.
-            chooser = patched.index("Choose wireless projection")
-            scroll = patched.index("id: scrollID")
-            self.assertGreater(chooser, scroll)
-            self.assertIn("visible: false // replaced by the explicit projection chooser", patched)
+            self.assertIn("popup=patched surface=phone_projection_app", (rw / "popup.state").read_text())
             self.assertEqual(patched.count("{"), patched.count("}"))
+            self.assertLess(patched.index("Choose Wireless Projection"), patched.index("function touchAreaResize"))
             subprocess.run(["sh", str(script), "revert"], check=True, env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             self.assertEqual(qml.read_text(), original)
 
     def test_revert_leaves_a_repaved_vendor_file_alone(self) -> None:
-        """A firmware update that removed our marker must not get an old backup."""
-        with tempfile.TemporaryDirectory(prefix="aa-popup-") as temp:
+        """An OTA that rewrote AppProjection/QML must not receive the stale backup."""
+        with tempfile.TemporaryDirectory(prefix="aa-appchooser-") as temp:
             tempdir = Path(temp)
-            qml = tempdir / "type_AA_Init_New_First.qml"
-            qml.write_text(projection_popup_fixture())
+            qml = tempdir / "main.qml"
+            qml.write_text(projection_app_fixture())
             rw = tempdir / "rw"
             env = dict(os.environ, AA_RW_DIR=str(rw), AA_PROJECTION_POPUP_QML=str(qml))
             script = ROOT / "scripts" / "aa-popup-choice.sh"
             subprocess.run(["sh", str(script), "apply"], check=True, env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            updated = "import QtQuick 2.2\nItem { /* new firmware, no patch */ }\n"
+            updated = "import QtQuick 2.0\nRectangle { /* new firmware, no patch */ }\n"
             qml.write_text(updated)
             subprocess.run(["sh", str(script), "revert"], check=True, env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             self.assertEqual(qml.read_text(), updated)
             self.assertIn("popup=absent", (rw / "popup.state").read_text())
 
-    def test_popup_backup_rotates_after_vendor_update(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="aa-popup-") as temp:
+    def test_app_chooser_backup_rotates_after_vendor_update(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aa-appchooser-") as temp:
             tempdir = Path(temp)
-            qml = tempdir / "type_AA_Init_New_First.qml"
-            v1 = projection_popup_fixture(1)
+            qml = tempdir / "main.qml"
+            v1 = projection_app_fixture(1)
             qml.write_text(v1)
             rw = tempdir / "rw"
-            backup = rw / "backup" / "type_AA_Init_New_First.qml.orig"
+            backup = rw / "backup" / "AppProjection-main.qml.orig"
             env = dict(os.environ, AA_RW_DIR=str(rw), AA_PROJECTION_POPUP_QML=str(qml))
             script = ROOT / "scripts" / "aa-popup-choice.sh"
             run = lambda action: subprocess.run(
@@ -284,14 +275,14 @@ class PackageTests(unittest.TestCase):
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             run("apply")
             self.assertEqual(backup.read_text(), v1)
-            self.assertIn("surface=phone_projection_init", (rw / "popup.state").read_text())
-            v2 = projection_popup_fixture(2)
+            self.assertIn("surface=phone_projection_app", (rw / "popup.state").read_text())
+            v2 = projection_app_fixture(2)
             qml.write_text(v2)
             run("apply")
-            self.assertIn("SCOURGE AA projection choice", qml.read_text())
+            self.assertIn("SCOURGE AA projection app chooser", qml.read_text())
             self.assertEqual(backup.read_text(), v2)
             kept = backup.with_name(backup.name + "." + hashlib.md5(v1.encode()).hexdigest())
-            self.assertTrue(kept.exists(), "the pre-update original has to be kept")
+            self.assertTrue(kept.exists(), "the pre-update AppProjection source must be retained")
             self.assertEqual(kept.read_text(), v1)
             run("revert")
             self.assertEqual(qml.read_text(), v2)
