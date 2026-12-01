@@ -961,10 +961,32 @@ fi
       ui_restart="no-app"
       return 1
   }
-  if [ -f "$STICK_DIR/no_ui_restart" ]; then
+  # ---- never restart into a broken home file ------------------------------
+  # The pages are injected INTO the live Advanced file, so a truncated or
+  # half-written injection (a read-only remount at the wrong moment, a full disk)
+  # makes the WHOLE home screen fail to load: a black screen that only a manual
+  # restore or a reboot fixes.  Check the store first - an unbalanced file means
+  # the restart is skipped and the already running UI stays up, which is always
+  # better than a black screen on a car.
+  _qml_broken=0
+  _adv="${COMBO_QML_DIR:-/app/share/AppHomeScreen/qml_eco3.0}/HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
+  if [ -f "$_adv" ]; then
+      _braces_open=$(tr -cd '{' < "$_adv" 2>/dev/null | wc -c)
+      _braces_close=$(tr -cd '}' < "$_adv" 2>/dev/null | wc -c)
+      if [ "$_braces_open" != "$_braces_close" ]; then
+          _qml_broken=1
+          ui_restart="skipped-broken-qml(open=$_braces_open close=$_braces_close; restore /rw_data/<pkg>/qml-backup and reboot)"
+          log "restart_ui_once: SKIPPED - the Advanced file is unbalanced (open=$_braces_open close=$_braces_close); the running UI stays up"
+      fi
+  fi
+  if [ "$_qml_broken" = 0 ] && [ -f "$STICK_DIR/no_ui_restart" ]; then
       ui_restart="skipped-flag"
       log "restart_ui_once: skipped (no_ui_restart on the stick)"
-  else
+  elif [ "$_qml_broken" = 0 ]; then
+      # Stale compiled QML and shader caches can resurrect the previous home
+      # screen (or crash the engine) after the sources changed.  The WiFi stage
+      # clears them; the master now does it for every run.
+      rm -rf /root/.cache/AppHomeScreen /root/.cache/qtshadercache /tmp/qmlcache /tmp/qt-qml-cache 2>/dev/null || true
       restart_ui_once || true
   fi
 

@@ -45,7 +45,12 @@ SMACK_SELF="${BATTERY_SMACK_SELF:-}"
 ADV="HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
 NEW_FILES="HomeScreen/BatteryPage.qml
 component/BatterySwitch.qml
-component/BatteryTile.qml"
+component/BatteryTile.qml
+component/STheme.qml
+component/SCard.qml
+component/SButton.qml
+component/SLabel.qml
+component/SStatusLine.qml"
 
 mkdir -p "$RW_DIR" 2>/dev/null
 mkdir -p "$RW_DIR/backup" 2>/dev/null
