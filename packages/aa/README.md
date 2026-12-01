@@ -7,15 +7,27 @@ anything implemented above the transport — EV energy data, navigation
 turn-by-turn, video, input — only has to be written once.
 
 **Status: research-quality, host-tested source plus a dormant compose payload.**
+
+OpenSSL TLS client/server providers, the phone-facing `aa_sessiond` runner and
+the car-facing `aa_mirror_session` wrapper are host-tested against fake peers.
+The bridge core is transport-neutral so AOA-USB and wireless-TCP adapters can use
+the same session/router behavior. AOA USB is not implemented yet; host tests only
+prove forwarding of non-control channels already opened on both session legs. Both roles require externally provisioned CA/identity files; production
+credentials are never generated or bundled. Tests use disposable certificates.
+Target OpenSSL 1.0.2 headers/ABI and legitimate AA identities/trust remain
+activation gates. Default listener bind is loopback-only.
 The debug daemon is not installed or activated. The `aa` compose package builds
 the target-ABI `libaa_bootstrap.so` and installs it under `/rw_data/aa/bt/`
-without arming it or restarting vbtd. There is no production bridge daemon, live
-transport or car validation. aa_session can observe phone-originated, decrypted
-NAVIGATION messages; aa_bridge decodes pinned fields and queues measured cluster
-CAN frames / TP text payloads. Its API can accept a validated Battery snapshot
-for the request-gated EV SENSOR path, but no live Battery provider is wired yet.
-Tests use a scripted phone and run normally plus ASan/UBSan; passing them is not
-proof of on-car behavior.
+without arming it or restarting vbtd. There is no deployed production bridge or car validation. `aa_sessiond` reads
+`/rw_data/battery/status.json` only when `--vehicle-profile` names a registered
+vehicle and `--profile-verified` is explicitly supplied; unset, unknown or
+unverified profiles suppress EV output. The only current profile is
+`ioniq5-2021-lr-rwd` (2021 Ioniq 5 Long Range RWD). Profile identity is separate
+from live SoC/capacity and never invents pack telemetry. Missing/stale `ev_valid`
+clears the snapshot; range, charge/discharge limits and regen remain unknown. aa_session also exposes
+decrypted NAVIGATION messages to aa_bridge, which queues measured cluster CAN
+frames / TP text payloads, but no sender is wired. Tests are host-side proofs only,
+not on-car validation.
 
 ## Why this exists
 
@@ -43,33 +55,43 @@ proof of on-car behavior.
 | `src/aa_aoap.h`, `src/aa_aoap.c` | AOA accessory-mode responder: the vendor control requests a head-unit host sends (protocol query, six identification strings, START), the string table, the START gate and the descriptor values a platform layer needs. |
 | `src/aa_sensor.h`, `src/aa_sensor.c` | Sensor channel: repeated channel open, start handshake, the five simple value events and the EV energy model toward the phone. Encodes only the model fields with real-car evidence. |
 | `transport/aa_tcp.c`, `transport/aa_tcp.h` | The wireless pipe: listener, accept, and a byte pump between a socket and the session (queued frames leave before the first read). The engine stays socket-free. |
-| `scripts/build_payload.sh`, `scripts/run_stuff.sh`, `scripts/run_stuff_restore.sh`, `scripts/aa-vbtd-wrapper.sh`, `scripts/aa-disarm.sh`, `scripts/aa-arm-now.sh`, `scripts/aa-popup-choice.sh` | The `aa` compose payload: builds and installs the target-ABI `libaa_bootstrap.so` dormant under `/rw_data/aa/bt/`; `aa_arm` patches the vendor boot script for a trial boot, with wrapper/watchdog fallback and automatic disarm after two failed boots; `aa_reboot` arms immediately and only asks for a reboot on failure; `aa_select` patches the factory SystemPopup USB dialog into a **Wireless Projection** chooser (Android Auto / CarPlay, BT/AP line). The backup is keyed to the vendor file's md5: an update that rewrites `typeA.qml` rotates the old original away instead of leaving a stale one to restore, `revert` refuses to touch a file that carries no marker, and a firmware that reworded the icon-row binding is reported as `vendor_row=visible` (the chooser works, the stock icons stay beside it) instead of a silent clean patch. Restore removes all of it. |
+| `transport/aa_tls_openssl.c`, `transport/aa_tls_openssl.h` | TLS 1.2 client and phone-role server providers using memory BIOs, explicit CA + peer-name verification, and caller-supplied cert/key. Host-tested only; no credentials included or installed. |
+| `scripts/build_payload.sh`, `scripts/run_stuff.sh`, `scripts/run_stuff_restore.sh`, `scripts/aa-vbtd-wrapper.sh`, `scripts/aa-disarm.sh`, `scripts/aa-arm-now.sh`, `scripts/aa-popup-choice.sh` | The `aa` compose payload: builds and installs the target-ABI `libaa_bootstrap.so` dormant under `/rw_data/aa/bt/`; `aa_arm` patches the vendor boot script for a trial boot, with wrapper/watchdog fallback and automatic disarm after two failed boots; `aa_reboot` arms immediately and only asks for a reboot on failure; `aa_select` patches the **Phone Projection app's actual init modal**, `SystemPopup/qml_eco3.0/type_AA_Init_New_First.qml` (PopupGenerator maps popup types 10–13 and 32135/32136 there), into a **Wireless Projection** chooser with Android Auto / CarPlay actions. The generic USB-notification `typeA.qml` is not that surface and remains untouched. The patch keeps a byte-exact, md5-rotated backup after firmware changes; `revert` refuses to overwrite a file with no patch marker. The stage reports `popup_surface=phone_projection_init` when the correct app surface is installed. Restore removes the patch. |
 | `daemon/aa_daemon.c` | Debug daemon: `/status`, `/ap-check` (validates an AP readback with the bootstrap rules and pins it) and `/saved`. The WiFi app ships its own Android Auto tab (`/aa/check` in `wifi_daemon`, commit `8744dec`), so this daemon carries no page snippet any more: what it adds is the validation and the pinned AP readback. |
+| `daemon/aa_session_daemon.c` | Manually launched, host-tested TCP/TLS AA session runner. Requires explicit CA, peer name and client identity; defaults to `127.0.0.1`. Battery EV output also requires a registered `--vehicle-profile` and explicit `--profile-verified`; otherwise it clears/suppresses EV state. Not installed or auto-started. |
 | `src/aa_wireless.h`, `src/aa_wireless.c` | The wireless path as one object: AP readback in, bootstrap packets out, and once the phone joins the AP a live head-unit-role session. No sockets, no Bluetooth, no clocks — a transport only moves bytes. |
-| `src/aa_mirror.h`, `src/aa_mirror.c` | The same protocol as a *phone*: answers the version request, sends the discovery request, opens the wanted channels, starts the EV sensor and reports the energy model it receives. This is what a bridge needs toward the car, and what an in-car sniff test can use on its own. |
+| `src/aa_mirror.h`, `src/aa_mirror.c` | Phone-role protocol state machine: answers the version request, sends discovery, opens wanted channels, starts the EV sensor and reports the energy model it receives. |
+| `src/aa_mirror_session.h`, `src/aa_mirror_session.c` | Car-facing phone-role protocol wrapper: AAP framing, TLS-server handshake, encrypted mirror replies and decrypted channel observers. No USB/AOA I/O. |
+| `src/aa_bridge_router.h`, `src/aa_bridge_router.c` | Transport-neutral opened-channel router between session objects. AOA-USB and wireless-TCP adapters can use the same routing policy; SENSOR stays local and NAVIGATION remains observable. No control negotiation or CAN/MICOM sender. |
 | `src/aa_rfcomm.h`, `src/aa_rfcomm.c` | RFCOMM (GSM 07.10) frame layer and the head-unit multiplexer: framing, the GSM CRC-8 FCS, SABM/UA/DM/DISC/UIH, the PN and MSC commands a phone sends, credit-based flow, and a one-byte-at-a-time resynchroniser. This is the transport `aa_btboot` runs on. |
 | `src/aa_sdp.h`, `src/aa_sdp.c` | SDP: the service record that makes a phone find us (the AA UUID alone, L2CAP PSM 3, our RFCOMM channel) and a responder for the three request kinds a phone sends. Without this record there is no wireless session at all. |
 | `src/aa_nav.h`, `src/aa_nav.c` | NAVIGATION capture decoders: 0x8003 state, 0x8004 flat turn, 0x8005 legacy distance/time (preserving distance when time is -1), 0x8006 first-step maneuver/road and first destination name, 0x8007 step/final-destination distance, local ETA and remaining seconds. The 0x8006 decoder is intentionally partial; lanes, icons and lookahead are not decoded. |
 | `src/aa_cluster.h`, `src/aa_cluster.c` | Pure byte builders for measured Gen5W MICOM envelope frames 0x115/0x123/0x1E7 and the UTF-16LE 0x049B text application payload. No D-Bus, CAN, MICOM or TP segmentation/sending. Actual writes remain parked-car gated. |
 | `src/aa_bridge.h`, `src/aa_bridge.c` | Host-only session observer: decrypted NAVIGATION events become a bounded queue of those cluster outputs; Battery-owned aa_sensor_vehicle snapshots go through the existing session EV SENSOR encoder. No sender or Battery I/O. |
-| `src/aa_vehicle_status.h`, `src/aa_vehicle_status.c` | Flat Battery `/status` → `aa_sensor_vehicle` seam: reads the validated EV SoC (with a legacy `soc_pct` fallback) and requires a real pack capacity, refuses a missing/invalid EV block or missing capacity, and leaves range/powers/regen at the sensor encoder's unknown values because the daemon does not publish them yet. |
-| `src/aa_session.h`, `src/aa_session.c` | Session glue: frames in, frames out. Decodes frames, decrypts encrypted payloads, drives `aa_control` and `aa_sensor`, encrypts everything that leaves after the handshake, and queues complete frames for a transport. An optional observer receives decrypted NAVIGATION message bodies. |
+| `src/aa_vehicle_status.h`, `src/aa_vehicle_status.c` | Flat Battery `/status` → `aa_sensor_vehicle` seam: reads validated EV SoC (with legacy `soc_pct` fallback) and pack capacity, refuses missing/invalid EV data, and leaves range/powers/regen unknown. `aa_sessiond` uses it only after profile gating. |
+| `src/aa_vehicle_profile.h`, `src/aa_vehicle_profile.c` | Separate static identity registry (currently only 2021 Ioniq 5 Long Range RWD); publishing also requires an explicit verified-profile flag. Live telemetry is never stored in the profile. |
+| `src/aa_session.h`, `src/aa_session.c` | Session glue: frames in, frames out. Decodes frames, decrypts encrypted payloads, drives `aa_control` and `aa_sensor`, encrypts everything that leaves after the handshake, and queues complete frames for a transport. Exposes decrypted NAVIGATION and generic opened-channel relay hooks. |
 | `tests/aa_wire_test.c` | Fixed external byte vectors, round-trips, byte-at-a-time streaming, malformed corpus, deterministic pseudo-random round-trips. |
 | `tests/aa_proto_test.c` | Varint vectors and errors, field iteration and skipping, UTF-8 and string bounds, nested writer including its overflow mode. |
 | `tests/aa_control_test.c` | The happy path to READY, fixed message vectors, channel-open accept/refuse, ping echo, shutdown, and the error policy. |
 | `tests/aa_tls_test.c` | Provider contract and guards: establishment gate, handshake rounds, blob bound, provider errors, `take()` buffer handling. |
+| `tests/aa_tls_openssl_test.c`, `tests/test_tls_openssl.py` | Fake-phone TLS 1.2 integration: mutual certificate exchange, chain/name verification, encrypted request/reply, and wrong-CA/hostname refusal. Ephemeral cert/key are generated and deleted in a temporary directory. |
+| `tests/test_session_daemon.py` | Full loopback integration with a Python TLS MemoryBIO phone: version negotiation, TLS 1.2, discovery, sensor open/start, initial EV SoC/capacity push, updated Battery snapshot push, READY state, and clean peer close. Test credentials/status file live only in a temporary directory. |
 | `tests/aa_nav_test.c` | Fixed vectors for 0x8003/0x8004/0x8005/0x8006/0x8007, including 0x8006 road fallback, unknown fields and truncated nested-message refusal, plus the -1 optional-time regression. |
 | `tests/aa_cluster_test.c` | Exact 11-byte frames for supported maneuvers, near/far and 400 m boundary, bar ceiling, destination/ETA, UTF-16LE (including surrogate pairs), invalid UTF-8, unsupported maneuvers and missing ETA. |
 | `tests/aa_rfcomm_test.c` | Both canonical frames, the GSM FCS and its residue, one- and two-octet lengths, the whole phone-side handshake (SABM, PN, SABM N, MSC), credit flow, byte-at-a-time feeding, DM/NSC refusals and resynchronisation after noise. |
 | `tests/aa_sdp_test.c` | The AA UUID, the record checked field by field against real-record encodings, and all three request kinds including the foreign-UUID and unknown-handle answers. |
 | `tests/aa_sensor_test.c` | Repeated channel open, start handshake, value-event vectors, range gates and the EV model parsed back field by field. |
 | `tests/aa_vehicle_status_test.c` | The Battery status seam: published EV SoC/capacity, legacy SoC fallback, missing EV data, missing SoC, capacity overflow/bounds, malformed input and empty input. |
+| `tests/aa_vehicle_profile_test.c` | Exact 2021 Ioniq 5 LR RWD identity lookup; unsupported IDs and known-but-unverified profiles are EV-denied. |
 | `tests/aa_aoap_test.c` | The exact host request sequence, the stored string table, START gating and the refusal paths. |
 | `tests/test_tcp.py` | A scripted phone over a real loopback socket: version, handshake, auth, discovery, sensor open and start, ending in `state=ready`, `ev=yes`. |
 | `tests/test_daemon.py` | Starts the daemon on an ephemeral port, checks `/status`, a good `/ap-check` (pins and saves), a lowercase BSSID and a public address refused, and that the saved endpoint survives a restart. |
 | `tests/aa_wireless_test.c` | The full path with the real Wifi1b numbers: readback, five RFCOMM stages, then version → handshake → auth → discovery → sensor → EV push. |
 | `tests/aa_ap_test.c` | A Wifi1b-shaped readback through the codec into the first packet, and every refusal the seam must make. |
 | `tests/aa_mirror_test.c` | The phone-side conversation with head-unit messages generated by the head-unit code, a refused channel, a sensor-only unit and the EV read-back. |
+| `tests/aa_mirror_session_test.c` | Host-only framed phone-role flow: version, TLS server handshake, discovery, channel opens, EV event and decrypted NAVIGATION callback; strict and ASan/UBSan. |
+| `tests/aa_bridge_router_test.c` | Fake-TLS routing checks for already-open audio/video/NAVIGATION channels in both directions, local SENSOR handling, unopened-channel refusal and NAVIGATION observer preservation. |
 | `tests/aa_btboot_test.c` | Framing vectors in both readings, BSSID canonical text, credential and address validation, the full handshake, refusal and out-of-order paths. |
 | `tests/aa_session_test.c` | A scripted phone through version, handshake, auth, discovery, channel open, ping, shutdown, EV SENSOR injection and encrypted NAVIGATION-to-cluster queueing, plus early-encryption, flood, oversized-handshake, partial-frame and foreign-channel paths. |
 | `tests/proto/aa_differential.proto`, `tests/aa_dump.c` | Second opinion from the official protobuf tooling: `protoc` decodes what our encoders produced, and our decoder parses what `protoc` encoded, so the two independent statements of the same wire facts are cross-checked. |

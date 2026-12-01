@@ -61,7 +61,7 @@ if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
 fi
 
 select_patched=no
-popup_row=-
+popup_surface=-
 if [ -f "$STICK_ROOT/aa_select" ] || [ -f "$USB_DIR/aa_select" ]; then
     [ -x "$RW_DIR/bin/aa-popup-choice.sh" ] || fail "aa_select requested but aa-popup-choice.sh is missing"
     if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
@@ -70,12 +70,11 @@ if [ -f "$STICK_ROOT/aa_select" ] || [ -f "$USB_DIR/aa_select" ]; then
     fi
     if AA_RW_DIR="$RW_DIR" AA_ETC_DIR="$ETC_DIR" "$RW_DIR/bin/aa-popup-choice.sh" apply; then
         select_patched=yes
-        # The patch reports whether it could hide the stock icon row; a firmware
-        # that rewrote that binding leaves the vendor icons beside our chooser and
-        # used to be invisible in the result file.
-        popup_row=$(sed -n 's/.*vendor_row=\([a-z]*\).*/\1/p' "$RW_DIR/popup.state" 2>/dev/null)
-        popup_row=${popup_row:--}
-        log "SystemPopup USB projection choice patched (vendor_row=$popup_row)"
+        # Report which screen was patched; the Phone Projection app uses this
+        # AA-init popup, not the generic USB notification typeA.qml.
+        popup_surface=$(sed -n 's/.*surface=\([^ ]*\).*/\1/p' "$RW_DIR/popup.state" 2>/dev/null)
+        [ -n "$popup_surface" ] || popup_surface=-
+        log "Phone Projection chooser patched (surface=$popup_surface)"
     else
         fail "SystemPopup projection choice patch failed"
     fi
@@ -178,7 +177,7 @@ for f in aa_guard.log aa_bootstrap.log aa_arm_now.log; do
 done
 
 log "installed: $RW_DIR/bt/libaa_bootstrap.so md5=$md5_after previous=${md5_before:-none} armed=$armed"
-result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=$armed" "select=$select_patched" "popup_row=$popup_row"
+result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=$armed" "select=$select_patched" "popup_surface=$popup_surface"
 
 reboot_requested=no
 armed_now=no
