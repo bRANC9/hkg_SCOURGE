@@ -4,6 +4,7 @@
 """Package-level checks for the dormant AA bootstrap payload."""
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -192,6 +193,116 @@ class PackageTests(unittest.TestCase):
             self.assertFalse((rw / "bt" / "libaa_bootstrap.so").exists())
             self.assertFalse((rw / "bin" / "aa-disarm.sh").exists())
             self.assertFalse((rw / "reboot_requested").exists())
+
+    def test_projection_popup_patch_and_revert(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aa-popup-") as temp:
+            tempdir = Path(temp)
+            qml = tempdir / "typeA.qml"
+            original = (
+                "import QtQuick 2.2\n"
+                "Item {\n"
+                "    id: root\n"
+                "    property bool closePopupWhenPressOut: false\n"
+                "    QThemeImage { visible: iconType === 1 || iconType === 2 || iconType === 4 }\n"
+                "    QText {\n"
+                "        id : textDeviceName\n"
+                "    }\n"
+                "}\n"
+            )
+            qml.write_text(original)
+            rw = tempdir / "rw"
+            env = dict(os.environ, AA_RW_DIR=str(rw), AA_PROJECTION_POPUP_QML=str(qml))
+            script = ROOT / "scripts" / "aa-popup-choice.sh"
+            subprocess.run(["sh", str(script), "apply"], check=True, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            patched = qml.read_text()
+            self.assertIn("SCOURGE AA projection choice", patched)
+            self.assertIn("Android Auto", patched)
+            self.assertIn("CarPlay", patched)
+            self.assertIn("root.projectionUsbChoice", patched)
+            self.assertIn("ap/start?method=static&purpose=", patched)
+            subprocess.run(["sh", str(script), "revert"], check=True, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.assertEqual(qml.read_text(), original)
+
+    def test_revert_leaves_a_repaved_vendor_file_alone(self) -> None:
+        """A vendor update must never be undone by our stale backup.
+
+        /app is rewritten by an infotainment update, which also removes the patch.
+        Copying the pre-update backup over the fresh vendor file would put an old
+        popup on a newer unit, so revert has to notice that nothing of ours is in
+        the file and leave it alone.
+        """
+        with tempfile.TemporaryDirectory(prefix="aa-popup-") as temp:
+            tempdir = Path(temp)
+            qml = tempdir / "typeA.qml"
+            qml.write_text(
+                "import QtQuick 2.2\n"
+                "Item {\n"
+                "    property bool closePopupWhenPressOut: false\n"
+                "    QThemeImage { visible: iconType === 1 || iconType === 2 || iconType === 4 }\n"
+                "    QText { id : textDeviceName }\n"
+                "}\n"
+            )
+            rw = tempdir / "rw"
+            env = dict(os.environ, AA_RW_DIR=str(rw), AA_PROJECTION_POPUP_QML=str(qml))
+            script = ROOT / "scripts" / "aa-popup-choice.sh"
+            subprocess.run(["sh", str(script), "apply"], check=True, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            updated = "import QtQuick 2.2\nItem { /* new firmware, no patch */ }\n"
+            qml.write_text(updated)                     # the update rewrote the file
+            subprocess.run(["sh", str(script), "revert"], check=True, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.assertEqual(qml.read_text(), updated)
+            self.assertIn("popup=absent", (rw / "popup.state").read_text())
+
+    def test_popup_backup_rotates_and_a_lost_binding_is_reported(self) -> None:
+        """Re-apply after a firmware change: fresh backup, honest row report."""
+        with tempfile.TemporaryDirectory(prefix="aa-popup-") as temp:
+            tempdir = Path(temp)
+            qml = tempdir / "typeA.qml"
+            v1 = (
+                "import QtQuick 2.2\n"
+                "Item {\n"
+                "    property bool closePopupWhenPressOut: false\n"
+                "    QThemeImage { visible: iconType === 1 || iconType === 2 || iconType === 4 }\n"
+                "    QText { id : textDeviceName }\n"
+                "}\n"
+            )
+            qml.write_text(v1)
+            rw = tempdir / "rw"
+            backup = rw / "backup" / "SystemPopup-typeA.qml.orig"
+            env = dict(os.environ, AA_RW_DIR=str(rw), AA_PROJECTION_POPUP_QML=str(qml))
+            script = ROOT / "scripts" / "aa-popup-choice.sh"
+            run = lambda action, e=env: subprocess.run(
+                ["sh", str(script), action], check=True, env=e,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            run("apply")
+            self.assertEqual(backup.read_text(), v1)
+            self.assertIn("vendor_row=hidden", (rw / "popup.state").read_text())
+
+            # The update rewrites the popup and rewords the icon row binding.
+            v2 = (
+                "import QtQuick 2.2\n"
+                "Item {\n"
+                "    property bool closePopupWhenPressOut: false\n"
+                "    QThemeImage { visible: iconType !== 0 }\n"
+                "    QText { id : textDeviceName }\n"
+                "}\n"
+            )
+            qml.write_text(v2)
+            run("apply")
+            state = (rw / "popup.state").read_text()
+            self.assertIn("vendor_row=visible", state)
+            self.assertIn("SCOURGE AA projection choice", qml.read_text())
+            self.assertEqual(backup.read_text(), v2)
+            kept = backup.with_name(backup.name + "." + hashlib.md5(v1.encode()).hexdigest())
+            self.assertTrue(kept.exists(), "the pre-update original has to be kept")
+            self.assertEqual(kept.read_text(), v1)
+
+            # Revert now restores the CURRENT vendor file, not the 2026 one.
+            run("revert")
+            self.assertEqual(qml.read_text(), v2)
 
     def test_build_target_verifies_target_glibc(self) -> None:
         text = (REPO / "tools" / "aa" / "build_target.py").read_text()

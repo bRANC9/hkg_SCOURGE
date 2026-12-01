@@ -51,13 +51,34 @@ md5_after=$(md5sum "$RW_DIR/bt/libaa_bootstrap.so" 2>/dev/null | cut -d' ' -f1)
 [ -n "$md5_after" ] || fail "installed shim is unreadable"
 
 [ -f "$PAYLOAD/docs/README.txt" ] && cp -f "$PAYLOAD/docs/README.txt" "$RW_DIR/README.txt" 2>/dev/null || true
-for helper in aa-vbtd-wrapper.sh aa-disarm.sh aa-arm-now.sh; do
+for helper in aa-vbtd-wrapper.sh aa-disarm.sh aa-arm-now.sh aa-popup-choice.sh; do
     [ -f "$PAYLOAD/bin/$helper" ] || fail "payload missing bin/$helper"
     cp -f "$PAYLOAD/bin/$helper" "$RW_DIR/bin/$helper" || fail "cannot copy $helper"
     chmod 755 "$RW_DIR/bin/$helper" 2>/dev/null || true
 done
 if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
     cp -f "$PAYLOAD/lib/install_io.sh" "$RW_DIR/lib/install_io.sh" 2>/dev/null || true
+fi
+
+select_patched=no
+popup_row=-
+if [ -f "$STICK_ROOT/aa_select" ] || [ -f "$USB_DIR/aa_select" ]; then
+    [ -x "$RW_DIR/bin/aa-popup-choice.sh" ] || fail "aa_select requested but aa-popup-choice.sh is missing"
+    if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
+        io_init || fail "cannot inspect the root mount for the popup patch"
+        io_settle_root || fail "root did not become writable for the popup patch"
+    fi
+    if AA_RW_DIR="$RW_DIR" AA_ETC_DIR="$ETC_DIR" "$RW_DIR/bin/aa-popup-choice.sh" apply; then
+        select_patched=yes
+        # The patch reports whether it could hide the stock icon row; a firmware
+        # that rewrote that binding leaves the vendor icons beside our chooser and
+        # used to be invisible in the result file.
+        popup_row=$(sed -n 's/.*vendor_row=\([a-z]*\).*/\1/p' "$RW_DIR/popup.state" 2>/dev/null)
+        popup_row=${popup_row:--}
+        log "SystemPopup USB projection choice patched (vendor_row=$popup_row)"
+    else
+        fail "SystemPopup projection choice patch failed"
+    fi
 fi
 
 armed=no
@@ -152,8 +173,12 @@ root.  Manual activation environment (parked car only):
 EOF
 fi
 
+for f in aa_guard.log aa_bootstrap.log aa_arm_now.log; do
+    [ ! -f "$RW_DIR/$f" ] || cp -f "$RW_DIR/$f" "$USB_DIR/$f" 2>/dev/null || true
+done
+
 log "installed: $RW_DIR/bt/libaa_bootstrap.so md5=$md5_after previous=${md5_before:-none} armed=$armed"
-result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=$armed"
+result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=$armed" "select=$select_patched" "popup_row=$popup_row"
 
 reboot_requested=no
 armed_now=no
