@@ -221,6 +221,15 @@ class PackageTests(unittest.TestCase):
             self.assertIn("CarPlay", patched)
             self.assertIn("root.projectionUsbChoice", patched)
             self.assertIn("ap/start?method=static&purpose=", patched)
+            # The chooser has to be a SIBLING of the vendor QText that owns
+            # textDeviceName: nested inside it, it lays out in the text box and never
+            # shows (measured on the unit 2026-12-01).
+            chooser = patched.index("Wireless Projection")
+            qtext = patched.rfind("QText {", 0, patched.index("id : textDeviceName"))
+            self.assertGreaterEqual(qtext, 0, "fixture lost its QText wrapper")
+            self.assertLess(chooser, qtext, "chooser nested inside the QText element")
+            qtext_indent = len(patched[:qtext].rsplit("\n", 1)[-1])
+            chooser_line = patched[:chooser].rsplit("\n", 2)[-2]
             subprocess.run(["sh", str(script), "revert"], check=True, env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             self.assertEqual(qml.read_text(), original)

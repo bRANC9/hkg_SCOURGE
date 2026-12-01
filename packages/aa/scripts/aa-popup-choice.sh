@@ -60,9 +60,17 @@ apply_patch() {
     cat > "$prop" <<'EOF'
     // SCOURGE AA projection choice
     property bool projectionUsbChoice: {
-        var t = qsTr(notiBody)
-        return t.indexOf("USB") >= 0 &&
-               (t.indexOf("Android Auto") >= 0 || t.indexOf("CarPlay") >= 0)
+        // The body arrives already localised (Hungarian unit: "csatlakoztassa a
+        // telefont USB-vel"), so a literal "USB" + "Android Auto" match silently
+        // never fires and the chooser never shows.  Compare lowercase and accept
+        // the plausible spellings of the device and of the projection brand.
+        var t = ("" + qsTr(notiBody)).toLowerCase()
+        var device = t.indexOf("usb") >= 0 || t.indexOf("telefon") >= 0 ||
+                     t.indexOf("phone") >= 0 || t.indexOf("kabel") >= 0 || t.indexOf("káb") >= 0
+        var proj = t.indexOf("android") >= 0 || t.indexOf("carplay") >= 0 ||
+                   t.indexOf("car play") >= 0 || t.indexOf("projection") >= 0 ||
+                   t.indexOf("projek") >= 0
+        return device && proj
     }
     property string projectionAp: "SCOURGE-AA"
     property string projectionBt: "SCOURGE-AA"
@@ -129,9 +137,13 @@ EOF
         }
 EOF
 
-    awk -v block="$prop" '
-        { if ($0 ~ /property bool closePopupWhenPressOut/) { print; while ((getline line < block) > 0) print line; close(block); next } print }
-    ' "$QML" > "$one"
+    # The unit's BusyBox awk aborts on this getline pattern (core dump, rc=134).
+    # Use the shell's own head/tail so the patch does not depend on awk at all.
+    anchor=$(grep -n 'property bool closePopupWhenPressOut' "$QML" 2>/dev/null | head -n 1 | cut -d: -f1)
+    [ -n "$anchor" ] || { log "cannot find the root property anchor in $QML"; exit 1; }
+    head -n "$anchor" "$QML" > "$one" || exit 1
+    cat "$prop" >> "$one" || exit 1
+    tail -n +$((anchor + 1)) "$QML" >> "$one" || exit 1
 
     # Hide the stock projection icons while our chooser is on screen.  The vendor
     # rewording this line used to be a silent no-op: the stage still logged a clean
@@ -145,9 +157,24 @@ EOF
         log "WARN: vendor icon-row binding not found; the stock projection icons stay visible"
     fi
 
-    awk -v block="$row" '
-        { if (!done && $0 ~ /^[[:space:]]*id : textDeviceName$/) { while ((getline line < block) > 0) print line; close(block); done=1 } print }
-    ' "$two" > "$one"
+    anchor=$(grep -n 'id : textDeviceName' "$two" 2>/dev/null | head -n 1 | cut -d: -f1)
+    [ -n "$anchor" ] || { log "cannot find the textDeviceName anchor in $QML"; exit 1; }
+    # Sibling, NOT child: `id : textDeviceName` lives inside the vendor's
+    # `QText {` element.  Inserting before the id line nested the whole chooser
+    # inside that text item, where it is laid out in the text's own box and never
+    # seen (measured on the unit 2026-12-01: popup=patched vendor_row=hidden, no
+    # chooser on screen).  Anchor on the line that OPENS the element instead.
+    # BusyBox awk 1.23 (the unit's only awk) aborts with "free(): invalid pointer"
+    # on that scan, so the opener is found with grep over the prefix instead: the
+    # last line before the anchor that ends with an opening brace.
+    open=$(head -n $((anchor - 1)) "$two" 2>/dev/null | \
+        grep -n -E '^[[:space:]]*[A-Za-z_][A-Za-z0-9_.]*[[:space:]]*\{[[:space:]]*$' | \
+        tail -n 1 | cut -d: -f1)
+    [ "${open:-0}" -gt 0 ] || { log "cannot find the element opening the textDeviceName anchor in $QML"; exit 1; }
+    head -n $((open - 1)) "$two" > "$one" || exit 1
+    cat "$row" >> "$one" || exit 1
+    tail -n +"$open" "$two" >> "$one" || exit 1
+    [ -s "$one" ] || { log "cannot place the chooser in $QML"; exit 1; }
 
     cp -f "$one" "$QML" || { log "cannot write $QML"; exit 1; }
     printf 'popup=patched vendor_row=%s base=%s\n' "$vendor_row" "$(md5of "$BACKUP")" \
