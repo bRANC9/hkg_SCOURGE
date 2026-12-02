@@ -35,6 +35,11 @@ mkdir -p "$OUT/payload/qml" "$OUT/payload/assets" "$OUT/payload/bin" \
          "$OUT/payload/systemd" "$OUT/backup" "$OUT/backup_current" "$OUT/docs"
 mkdir -p "$OUT/payload/lib"
 cp "$HERE/../common/install_io.sh" "$OUT/payload/lib/"
+cp "$HERE/../common/components.sh" "$OUT/payload/lib/"
+# The launcher app registration (docs/33): one manifest, no menu-file tile.
+cp "$HERE/../common/apps.sh" "$OUT/payload/lib/"
+mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps"
+cp "$HERE"/apps/*.app "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps/"
 
 cp -a "$HERE/artifacts/qml/AppHomeScreen" "$OUT/payload/qml/"
 cp -a "$HERE/artifacts/assets/battery" "$OUT/payload/assets/"

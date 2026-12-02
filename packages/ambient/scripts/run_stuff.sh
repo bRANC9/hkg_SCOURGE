@@ -468,6 +468,15 @@ else
     [ -z "$label" ] || setfattr -n security.SMACK64 -v "$label" "$cur" 2>/dev/null || true
 fi
 log "inject=$inject_state"
+# The launcher lists this app from a manifest (docs/33): no menu-file tile needed.
+if [ -f "$PAYLOAD/lib/apps.sh" ]; then
+    . "$PAYLOAD/lib/apps.sh"
+    if apps_install_bundle "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0" "$QML_DIR"; then
+        log "apps: launcher catalog regenerated (app_bundle_registered registered, $app_registry_count listed)"
+    else
+        log "WARNING: launcher catalog regeneration failed"
+    fi
+fi
 # Layout evidence.  Where the tile resolves is decided by the live file's own
 # grid constants, and those differ per SKU: the 23:52 run left a tile hanging
 # off the edge and nothing on the stick could say which constant did it.  Copy

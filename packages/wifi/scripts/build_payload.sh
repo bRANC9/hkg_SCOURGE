@@ -88,6 +88,11 @@ else
 fi
 [ -f "$HERE/artifacts/facts/hwinfo.txt" ] && cp -f "$HERE/artifacts/facts/hwinfo.txt" "$OUT/payload/facts/hwinfo.txt" || true
 cp "$ROOT/../common/install_io.sh" "$OUT/payload/lib/"
+cp "$ROOT/../common/components.sh" "$OUT/payload/lib/"
+# The launcher app registration (docs/33): one manifest per app, no menu-file tile.
+cp "$ROOT/../common/apps.sh" "$OUT/payload/lib/"
+mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps"
+cp "$ROOT"/apps/*.app "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps/"
 
 cp src/wifi_daemon "$OUT/payload/bin/wifi_daemon"
 # CRDA stand-in: 4.1 asks userspace for the regdomain and this image has no
@@ -106,7 +111,8 @@ cp artifacts/assets/wifi/*.png "$OUT/payload/assets/wifi/"
 # them (2026-11-24: unified mint/glow set).
 cp artifacts/systemd/wifi-daemon.service "$OUT/payload/systemd/"
 cp artifacts/systemd/regd.service "$OUT/payload/systemd/"
-cp artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/WifiPage.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/HomeScreen/"
+cp artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/WifiPage.qml \
+   artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ProjectionPage.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/HomeScreen/"
 cp artifacts/qml/AppHomeScreen/qml_eco3.0/component/WifiTile.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/"
 cp artifacts/qml/AppHomeScreen/qml_eco3.0/component/WifiSwitch.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/"
 cp artifacts/qml/AppHomeScreen/qml_eco3.0/component/WifiButton.qml "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/"

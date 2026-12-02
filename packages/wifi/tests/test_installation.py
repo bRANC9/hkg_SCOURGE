@@ -18,6 +18,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 KIND = sys.argv[1] if len(sys.argv) > 1 else "stock"
+PAYLOAD_USB = Path(os.environ.get("WIFI_TEST_PAYLOAD", ROOT / "out/usb"))
 COMMAND = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
 root=pathlib.Path(os.environ['FIXTURE'])
@@ -127,7 +128,7 @@ class Fixture:
         for relative in ("HomeScreen/QHMI_HomeScreenMain_Wide.qml", "HomeScreen/Screen_HomeScreen_AllMenus.qml",
                          "HomeScreen/Screen_HomeScreen_Submenu_Setup.qml", "component/QCustomizedMenuListAllowEmpty.qml"):
             names[relative] = ROOT / "base" / other_base / relative
-        theme = ROOT / "out/usb/backup/AppHomeScreen/qml_eco3.0/component/common/Q_ThemeImage.qml"
+        theme = PAYLOAD_USB / "backup/AppHomeScreen/qml_eco3.0/component/common/Q_ThemeImage.qml"
         names["component/common/Q_ThemeImage.qml"] = theme
         self.original_qml = {}
         for relative, source in names.items():
@@ -135,7 +136,7 @@ class Fixture:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
             self.original_qml[relative] = target.read_bytes()
-        shutil.copytree(ROOT / "out/usb", self.usb)
+        shutil.copytree(PAYLOAD_USB, self.usb)
         daemon = self.usb / "payload/bin/wifi_daemon"
         daemon.write_text("#!/bin/sh\nexit 0\n")
         daemon.chmod(0o755)
@@ -257,7 +258,7 @@ class Fixture:
             assert (self.qml / relative).read_bytes() == contents, relative
 
 
-with tempfile.TemporaryDirectory(prefix="wifi-install-", dir="/tmp/opencode") as directory:
+with tempfile.TemporaryDirectory(prefix="wifi-install-") as directory:
     if KIND == "vendor-dump":
         fixture = Fixture(directory)
         fixture.run_vendor_dump()
@@ -294,7 +295,7 @@ with tempfile.TemporaryDirectory(prefix="wifi-install-", dir="/tmp/opencode") as
         assert not (fixture.usb / "nvram_hu_trial").exists()
         print("PASS: NVRAM HU trial backs up, stages, then restores when 5 GHz power is absent")
 
-        with tempfile.TemporaryDirectory(prefix="wifi-nvram-pass-", dir="/tmp/opencode") as passed_dir:
+        with tempfile.TemporaryDirectory(prefix="wifi-nvram-pass-") as passed_dir:
             passed = Fixture(passed_dir)
             arm(passed)
             original = passed.nvram.read_bytes()
@@ -353,7 +354,9 @@ with tempfile.TemporaryDirectory(prefix="wifi-install-", dir="/tmp/opencode") as
         print("PASS: retention keeps the restore point and bounds the snapshots")
     else:
         fixture = Fixture(directory, KIND)
+        projection = fixture.qml / "HomeScreen/ProjectionPage.qml"
         fixture.run()
+        assert projection.read_bytes() == (ROOT / "artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ProjectionPage.qml").read_bytes()
         baseline = (fixture.rw / "backup/latest").resolve()
         fixture.run()  # reinstall must retain the original restore point
         assert (fixture.rw / "backup/latest").resolve() == baseline
@@ -371,6 +374,7 @@ with tempfile.TemporaryDirectory(prefix="wifi-install-", dir="/tmp/opencode") as
         (fixture.rw / "ap.station-ip").write_text("192.0.2.10")
         fixture.run(restore=True)
         fixture.assert_qml_original()
+        assert not projection.exists()
         for relative in ("etc/passwd", "etc/passwd.legacy", "etc/passwd.secure", "etc/shadow.Global"):
             assert "car:" not in (fixture.root / relative).read_text(), relative
         assert (fixture.root / "etc/passwd").is_symlink() and (fixture.root / "etc/shadow").is_symlink()
@@ -383,7 +387,7 @@ with tempfile.TemporaryDirectory(prefix="wifi-install-", dir="/tmp/opencode") as
 
 if KIND == "stock":
     for owner_dropin in (False, True):
-        with tempfile.TemporaryDirectory(prefix="wifi-mdns-rollback-", dir="/tmp/opencode") as directory:
+        with tempfile.TemporaryDirectory(prefix="wifi-mdns-rollback-") as directory:
             fixture = Fixture(directory)
             stock, rooted = b"stock-mdns-fixture\n", b"rooted-mdns-fixture\n"
             target = fixture.root / "app/bin/mdnsd"
@@ -412,7 +416,7 @@ if KIND == "stock":
                 assert not dropin.exists()
             print("PASS: armed mdns rollback preserves binary inode and independent drop-ins")
     for failure in ("icons", "copy-race"):
-        with tempfile.TemporaryDirectory(prefix="wifi-resilience-", dir="/tmp/opencode") as directory:
+        with tempfile.TemporaryDirectory(prefix="wifi-resilience-") as directory:
             fixture = Fixture(directory)
             fixture.run(failure=failure)
             report = (fixture.usb / "run_stuff_result.txt").read_text()
@@ -420,7 +424,7 @@ if KIND == "stock":
                 assert re.search(r"asset_warnings=[1-9]", report), report
             assert (fixture.qml / "HomeScreen/WifiPage.qml").exists()
             print(f"PASS: install tolerates {failure}; core files verified")
-    with tempfile.TemporaryDirectory(prefix="wifi-rollback-ro-", dir="/tmp/opencode") as directory:
+    with tempfile.TemporaryDirectory(prefix="wifi-rollback-ro-") as directory:
         fixture = Fixture(directory, existing=True)
         original_passwd = (fixture.root / "tmp/passwd").read_bytes()
         fixture.run(failure="rollback-race", success=False)
@@ -430,7 +434,7 @@ if KIND == "stock":
         assert "ROLLBACK FAILED" not in (fixture.rw / "install.log").read_text()
         print("PASS: rollback recovers read-only root without deleting account symlinks")
     for failure in ("qml", "daemon", "label", "manifest"):
-        with tempfile.TemporaryDirectory(prefix="wifi-rollback-", dir="/tmp/opencode") as directory:
+        with tempfile.TemporaryDirectory(prefix="wifi-rollback-") as directory:
             fixture = Fixture(directory)
             if failure == "manifest": (fixture.usb / "payload/build-id.txt").write_text("corrupted\n")
             fixture.run(failure=failure, success=False)
@@ -451,7 +455,7 @@ if KIND == "stock":
     # state.  When the inherited label already equals the target label the
     # installer continues silently; when it differs and is the floor label
     # it warns and keeps it.
-    with tempfile.TemporaryDirectory(prefix="wifi-onlycap-", dir="/tmp/opencode") as directory:
+    with tempfile.TemporaryDirectory(prefix="wifi-onlycap-") as directory:
         fixture = Fixture(directory)
         fixture.run(failure="qml-label")
         result = (fixture.usb / "run_stuff_result.txt").read_text()
@@ -462,3 +466,31 @@ if KIND == "stock":
         fixture.run(restore=True, failure="qml-label")
         fixture.assert_qml_original()
         print("PASS: onlycap setfattr failure keeps install/restore working")
+
+    # 2026-12-02: a MODE=all run replaced the whole Advanced file and deleted the
+    # blocks the wifi bundle does not carry - the SCOURGE launcher card
+    # (SCOURGE_APPS_CAROUSEL_260128), the ambient and the engine-sound tiles - and
+    # nothing re-injected them.  The verdict is data-driven now: a live file that
+    # owns a block this bundle cannot re-inject is kept, and the result says why.
+    # force_menu still overrides, but reports what it dropped.
+    with tempfile.TemporaryDirectory(prefix="wifi-foreign-menu-") as directory:
+        fixture = Fixture(directory)
+        fixture.run()
+        advanced = fixture.qml / "HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
+        assert "WIFI_PAYLOAD_260128" in advanced.read_text()
+        with advanced.open("a", encoding="utf-8") as handle:
+            handle.write("\n// SCOURGE_APPS_CAROUSEL_260128\n// AMBIENT_TILE_V2\n")
+        before = advanced.read_bytes()
+        fixture.run()
+        report = (fixture.usb / "run_stuff_result.txt").read_text()
+        assert "menus=0" in report and "menus_reason=foreign" in report, report
+        assert advanced.read_bytes() == before, "the foreign home-screen blocks were deleted"
+        assert (fixture.qml / "HomeScreen/WifiPage.qml").exists()
+        (fixture.usb / "force_menu").write_text("")
+        fixture.run()
+        report = (fixture.usb / "run_stuff_result.txt").read_text()
+        assert "menus=1" in report and "menus_reason=force_menu" in report, report
+        assert "menus_dropped=AMBIENT_TILE_V2,SCOURGE_APPS_CAROUSEL_260128" in report, report
+        assert "SCOURGE_APPS_CAROUSEL_260128" not in advanced.read_text()
+        (fixture.usb / "force_menu").unlink()
+        print("PASS: a foreign block keeps the live menus; force_menu overrides and reports the loss")

@@ -154,20 +154,39 @@ service churn, and the evidence-gated removed-WiFi cleanup stays off (it is `all
 It also **keeps the home-screen menu files already on the unit** — those five files
 (`QHMI_HomeScreenMain_Advanced`, `_Wide`, `Screen_HomeScreen_AllMenus`,
 `Submenu_Setup`, `QCustomizedMenuListAllowEmpty`) are shared by every package and each
-bundle carries only the tile set it was built for, which is why `MODE=wifi` used to
-replace the home screen with a battery+WiFi grid and the Tweaks, Ambient and
-engine-sound tiles "disappeared" (2026-11-26). A subset run therefore keeps the menus
-it finds **when the live home screen already carries a SCOURGE tile** (`BATTERY_…`,
-`WIFI_…`, `HELLO_…`, `TWEAKS_PAYLOAD_260128`, `AMBIENT_TILE_V2`); over a stock screen it
-installs them, since there is nothing to lose. The Ambient package injects its tile into
-the live file and is unaffected either way. Drop a file named `force_menu` on the stick
-(or run `MODE=all`) when the menus really should be replaced. The WiFi stage reports the
-choice as `menus=0|1` in its `run_stuff_result.txt`.
+bundle carries only the tile set it was built for. `battery`, `wifi` and `tweaks`
+install a whole prebuilt variant; `ambient`, `fake-engine` and `cand` inject a block
+into the live file, so a variant swap deletes what it does not carry (2026-11-26 for a
+subset run, 2026-12-02 for a `MODE=all` run that dropped the SCOURGE launcher card, the
+ambient and the engine-sound tiles).
+
+The decision is **data-driven and MODE-independent** (`payload/lib/components.sh`,
+`menu_swap_verdict`): the installer diffs the blocks the live file carries against the
+blocks the staged file carries, and keeps the live file when it owns something the
+staged one cannot re-inject. Over a stock screen — or when the live file lacks this
+package's own tile, so a swap is required — it installs the variant and reports what
+was dropped. Drop a file named `force_menu` on the stick to replace the menus anyway.
+The result line carries `menus=0|1`, `menus_reason=force_menu|subset|foreign|own_missing|clean`
+and `menus_dropped=MARKER,…`. The registry and the block ownership are in
+`docs/33`.
 
 ## Combo sticks
 
 `packages/compose.sh` assembles several packages onto one stick with a
 master `run_stuff.sh` (MODE= line) that runs the per-package installers in
-dependency-safe order — battery → wifi → tweaks, since each installer
-detects the current QML base — and a reverse-order restore mode. See
-docs/07.
+dependency-safe order and a reverse-order restore mode. See docs/07.
+
+The order is **derived**, not hardcoded: `packages/common/components.sh` is the one
+registry of components, their requirements (hard = must be in the bundle, `?` = the
+unit must have it) and the home-screen blocks each one owns.
+`components_order` puts dependencies first, keeps the canonical order
+(`battery → wifi → aa → tweaks → ambient → fake-engine → wifi1b …`) as the
+tie-break, and runs `cand` and `launcher` last because they inject into the live
+file. `compose.sh` refuses a selection with a missing hard requirement and prints a
+note for a runtime-only one (aa and carplay need the WiFi/BT stack; wifi1b can be
+installed standalone beside an existing WiFi app).
+
+The launcher (`docs/33`) is the reason a feature package no longer needs a menu
+tile: an app ships its page plus `apps/<id>.app`, its installer calls
+`apps_install_bundle` (`packages/common/apps.sh`) and the launcher regenerates
+`HomeScreen/ScourgeAppsInstalled.qml` from every manifest on the unit.

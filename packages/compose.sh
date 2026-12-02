@@ -36,15 +36,25 @@ trap '[ -z "${BATTERY_BUILD:-}" ] || rm -rf "$BATTERY_BUILD"' EXIT
 [ -d "$TARGET" ] || { echo "not a directory: $TARGET" >&2; exit 1; }
 [ "$TARGET" != "/" ] || { echo "refusing to deploy to /" >&2; exit 1; }
 
+# Private AA input is an explicit build override; normal package outputs and order stay unchanged.
+AA_PAYLOAD_OVERRIDE=""
+if [ -n "${SCOURGE_AA_PAYLOAD_DIR:-}" ]; then
+    AA_PAYLOAD_OVERRIDE=$(CDPATH= cd -- "$SCOURGE_AA_PAYLOAD_DIR" && pwd) || {
+        echo "invalid SCOURGE_AA_PAYLOAD_DIR: $SCOURGE_AA_PAYLOAD_DIR" >&2; exit 1; }
+    for required in payload manifest.md5 run_stuff.sh run_stuff_restore.sh; do
+        [ -e "$AA_PAYLOAD_OVERRIDE/$required" ] || {
+            echo "private AA payload is missing $required" >&2; exit 1; }
+    done
+fi
 # --- package selection -----------------------------------------------------------
 # Order = dependency order, and it is the INSTALL order, not the daemon start
-# order.  cand cannot go first: the battery stage rewrites the live
-# QHMI_HomeScreenMain_Advanced.qml from its own variant and refuses a file it does
-# not know ("unknown QML version", measured in the VM on 2026-12-01 with cand
-# first - the combo died at stage 2 and every later page stayed uninstalled).
-# The bus ownership that made cand-first tempting is a systemd ordering concern
-# (cand.service before the battery/AA daemons), not a stick order.
-AVAILABLE="battery wifi aa tweaks ambient fake-engine wifi1b migrate java cand button-gate applauncher dmclient-gate"
+# order.  It is derived from packages/common/components.sh, the one registry of
+# components, their requirements and the home-screen blocks they own.  cand goes
+# last: battery/wifi/tweaks replace the shared menu files with their own variant,
+# and cand injects a block into the live file (docs/33).  The bus ownership that
+# made cand-first tempting is a systemd ordering concern (cand.service before the
+# battery/AA daemons), not a stick order.
+AVAILABLE="battery wifi aa tweaks ambient fake-engine wifi1b migrate java cand launcher button-gate applauncher dmclient-gate"
 DEFAULT_ORDER="battery wifi tweaks"
 WIP_STAGES="button-gate applauncher dmclient-gate"
 
@@ -59,7 +69,8 @@ if [ -z "$SELECTION" ]; then
     echo "  wifi1b  — separate CarPlay AP/client app beside WiFi (or standalone)"
     echo "  migrate — one-way: remove WiFi, keep Battery/Tweaks and rebase Wifi1b"
     echo "  java    — headless Temurin 25 runtime for JAR apps/daemons (WIP, VM-validated, car-pending)"
-    echo "  cand    — CAN bus owner: decodes the whole known I-CAN map, serves all pages (RX only, 127.0.0.1:8091)"
+    echo "  cand    — CAN bus owner: decodes the whole known I-CAN map, serves all pages (RX only, 127.0.0.1:8092)"
+  echo "  launcher — the SCOURGE app hub: one carousel card, one tile per installed apps/<id>.app"
     echo "  [WIP, signatureless-update research — docs/08; VM-validated, car-pending]"
     echo "  button-gate   — AppScomoDM stubs + drive wrapper + watcher (tools/update-debug)"
     echo "  applauncher   — AppLauncher .sign stubs"
@@ -76,12 +87,24 @@ for pkg in $(echo "$SELECTION" | tr ',' ' '); do
     [ -n "$SELECTED" ] && SELECTED="$SELECTED "
     SELECTED="$SELECTED$pkg"
 done
-# Always preserve dependency order, regardless of the user's selection order.
-REQUESTED="$SELECTED"
-SELECTED=""
-for pkg in $AVAILABLE; do
-    case " $REQUESTED " in *" $pkg "*) SELECTED="${SELECTED:+$SELECTED }$pkg" ;; esac
-done
+# The install order comes from the component registry (common/components.sh), not
+# from a hardcoded list: dependencies first, and the packages that inject a block
+# into the live home screen last, so a whole-file menu swap cannot drop them.  A
+# missing hard requirement stops the composition; a runtime-only one is a note.
+. "$HERE/common/components.sh"
+SELECTED=$(components_order $(echo "$SELECTION" | tr ',' ' ') | tr '\n' ' ')
+SELECTED=${SELECTED% }
+[ -n "$SELECTED" ] || { echo "empty selection" >&2; exit 1; }
+_missing=$(components_missing $SELECTED)
+[ -z "$_missing" ] || {
+    echo "missing dependency:" >&2
+    printf '  %s\n' $_missing >&2
+    echo "add the package that provides it to the selection" >&2
+    exit 1; }
+_soft_missing=$(components_soft_missing $SELECTED)
+[ -z "$_soft_missing" ] || {
+    echo "note: these components need a capability this bundle does not carry (runtime dependency, unit must already have it):"
+    printf '  %s\n' $_soft_missing; }
 
 # A Wifi1b-only selection beside Battery/Tweaks is the standalone layout: it
 # never reinstalls WiFi and has no one-way migration stage.  build_flat.sh
@@ -112,13 +135,15 @@ fi
 if [ "${SCOURGE_SKIP_BUILD:-0}" != "1" ]; then
     for pkg in $SELECTED; do
         case "$pkg" in
-        battery|wifi|aa|tweaks|wifi1b|migrate|ambient|fake-engine|java|cand)
+        battery|wifi|aa|tweaks|wifi1b|migrate|ambient|fake-engine|java|cand|launcher)
             echo "== building package: $pkg"
-            if [ "$pkg" = battery ]; then
+            if [ "$pkg" = aa ] && [ -n "$AA_PAYLOAD_OVERRIDE" ]; then
+                echo "== using private AA payload: $AA_PAYLOAD_OVERRIDE"
+            elif [ "$pkg" = battery ]; then
                 mkdir -p "$HERE/battery/out"
                 BATTERY_BUILD=$(mktemp -d "$HERE/battery/out/compose.XXXXXX")
                 sh "$HERE/battery/scripts/build_payload.sh" "$BATTERY_BUILD"
-            elif [ "$pkg" = ambient ] || [ "$pkg" = fake-engine ] || [ "$pkg" = cand ]; then
+            elif [ "$pkg" = ambient ] || [ "$pkg" = fake-engine ] || [ "$pkg" = cand ] || [ "$pkg" = launcher ]; then
                 rm -rf "$HERE/$pkg/out/usb"
                 sh "$HERE/$pkg/scripts/build_payload.sh" "$HERE/$pkg/out/usb"
             else
@@ -212,8 +237,12 @@ esac
 
 stage_pkg() {
     name="$1"
-    src="$HERE/$name/out/usb"
-    [ -d "$src" ] || src="$HERE/$name/out/battery_usb"
+    if [ "$name" = aa ] && [ -n "$AA_PAYLOAD_OVERRIDE" ]; then
+        src="$AA_PAYLOAD_OVERRIDE"
+    else
+        src="$HERE/$name/out/usb"
+        [ -d "$src" ] || src="$HERE/$name/out/battery_usb"
+    fi
     if [ "$name" = battery ] && [ -n "${BATTERY_BUILD:-}" ]; then src=$BATTERY_BUILD; fi
     dst="$STAGE/combo/$name"
     mkdir -p "$dst"
@@ -234,6 +263,11 @@ stage_pkg() {
         [ ! -f "$HERE/$name/$extra" ] || cp -f "$HERE/$name/$extra" "$dst/$extra"
     done
     (cd "$dst" && md5sum -c manifest.md5 >/dev/null) || exit 1
+    if [ "$name" = aa ] && [ -n "$AA_PAYLOAD_OVERRIDE" ]; then
+        for marker in aa_arm aa_aasdk_compat aa_select; do
+            [ ! -f "$src/$marker" ] || cp -f "$src/$marker" "$STAGE/$marker"
+        done
+    fi
     if [ "$name" = tweaks ]; then
         # The layout check wanted one specific variant, which only exists when the
         # base matrix was generated for that combination. Check the richest
@@ -280,7 +314,7 @@ stage_wip() {
 
 for pkg in $SELECTED; do
     case "$pkg" in
-    battery|wifi|aa|tweaks|wifi1b|migrate|ambient|fake-engine|java|cand) stage_pkg "$pkg" ;;
+    battery|wifi|aa|tweaks|wifi1b|migrate|ambient|fake-engine|java|cand|launcher) stage_pkg "$pkg" ;;
     *) stage_wip "$pkg" ;;
     esac
 done
@@ -373,11 +407,12 @@ attribution terms in the project LICENSE). Firmware: Ioniq 5 Gen5W_L 260128.
 5. To re-run a single package: write its name into MODE, replug.
 6. To install or update only some packages, put their names in the MODE file at
    the stick root, comma or space separated: "wifi,tweaks".  The packages left
-   out are not run at all - no reinstall, no deletion.  A subset run also keeps
-   the home-screen menu files already on the unit, so the tiles of the packages
-   you did not include stay on screen.  Drop a file named force_menu next to
-   MODE to install the bundle's own menus anyway.  MODE=all installs everything
-   and rewrites the menus from the bundle.
+   out are not run at all - no reinstall, no deletion.  Every menu install keeps
+   the home-screen files already on the unit when they own a block this bundle
+   cannot re-inject (the SCOURGE launcher card, the ambient and the engine-sound
+   tiles), so nothing disappears from the grid; run_stuff_result.txt reports it
+   as menus=0|1 menus_reason=... menus_dropped=....  Drop a file named force_menu
+   next to MODE to install the bundle's own menus anyway.
 
 Stick flags (drop the file at the root to change one run):
   no_ui_restart  skip the AppHomeScreen restart - honoured only when the QML
