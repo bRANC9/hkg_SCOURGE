@@ -115,6 +115,15 @@ if [ -d "$QML_DIR" ]; then
             sh "$PAYLOAD/lib/qml_inject.sh" --file "$_cur" --append \
                 --block "$PAYLOAD/qml/FakeEnginePage.instance.qml" >> "$LOG" 2>&1 \
                 && echo "qml: page injected" >> "$LOG" || echo "qml: page injection failed" >> "$LOG"
+            # The launcher lists this app from a manifest (docs/33): no menu-file tile.
+            if [ -f "$PAYLOAD/lib/apps.sh" ]; then
+                . "$PAYLOAD/lib/apps.sh"
+                if apps_install_bundle "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0" "$QML_DIR"; then
+                    echo "apps: launcher catalog regenerated (app_bundle_registered registered, $app_registry_count listed)" >> "$LOG"
+                else
+                    echo "WARNING: launcher catalog regeneration failed" >> "$LOG"
+                fi
+            fi
             fe_inject="pages=$fe_pages slot=$fe_slot"
         fi
     fi

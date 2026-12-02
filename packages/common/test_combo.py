@@ -40,6 +40,8 @@ with tempfile.TemporaryDirectory(prefix="combo-regression-") as d:
     shutil.copyfile(PACKAGES / "common/boot_profile.sh", packages / "common/boot_profile.sh")
     shutil.copyfile(PACKAGES / "common/perf_snapshot.sh", packages / "common/perf_snapshot.sh")
     shutil.copyfile(PACKAGES / "common/combo_master.sh.in", packages / "common/combo_master.sh.in")
+    # compose.sh derives the stage order and the dependency check from the registry.
+    shutil.copyfile(PACKAGES / "common/components.sh", packages / "common/components.sh")
     bin_dir = root / "bin"
     bin_dir.mkdir()
     for name in ("sleep", "chsmack", "chown", "sync"):

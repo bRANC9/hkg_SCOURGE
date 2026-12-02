@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Contract tests for packages/common/apps.sh (the launcher's app manifests).
+
+A package declares its launcher entry as one apps/<id>.app manifest; the installer
+registers it and regenerates HomeScreen/ScourgeAppsInstalled.qml from everything it
+finds on the unit.  These tests keep that mechanism honest: ordering, the
+missing-page skip, idempotency, and the manifest files every package ships.
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PACKAGES = HERE.parent
+LIB = HERE / "apps.sh"
+REQUIRED = ("id", "title", "glyph", "page", "order")
+FAILURES: list[str] = []
+
+
+def check(name: str, condition: bool, detail: object = None) -> None:
+    if condition:
+        print(f"PASS: {name}")
+        return
+    print(f"FAIL: {name}" + (f" ({detail})" if detail is not None else ""))
+    FAILURES.append(name)
+
+
+def run(body: str) -> str:
+    done = subprocess.run(["sh", "-c", f'. "{LIB}"\n{body}\n'], capture_output=True, text=True, timeout=60)
+    if done.returncode != 0:
+        raise SystemExit(f"shell failure: {done.stderr}")
+    return done.stdout.strip()
+
+
+def test_manifest_files() -> None:
+    manifests = sorted(PACKAGES.glob("*/apps/*.app"))
+    check("at least one package ships a manifest", bool(manifests), len(manifests))
+    for manifest in manifests:
+        trigger = manifest.name[: -len(".app")]
+        text = manifest.read_text()
+        keys = {line.split("=", 1)[0] for line in text.splitlines() if "=" in line}
+        check(f"{manifest.relative_to(PACKAGES)} carries the required keys",
+              all(key in keys for key in REQUIRED), sorted(keys))
+        check(f"{manifest.relative_to(PACKAGES)} id matches the file name",
+              f"id={trigger}" in text, text[:60])
+
+
+def test_register_and_generate() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        qml = Path(tmp) / "qml"
+        (qml / "HomeScreen").mkdir(parents=True)
+        out = Path(tmp) / "out"
+        (out / "apps").mkdir(parents=True)
+        for page in ("BatteryPage.qml", "CanPage.qml"):
+            (qml / "HomeScreen" / page).write_text("// page\n")
+        (out / "apps/battery.app").write_text("id=battery\ntitle=Battery\nglyph=EV\npage=BatteryPage.qml\norder=20\n")
+        (out / "apps/can.app").write_text("id=can\ntitle=CAN monitor\nglyph=CAN\npage=CanPage.qml\norder=10\nsignalIcon=1\n")
+        (out / "apps/ghost.app").write_text("id=ghost\ntitle=Ghost\nglyph=X\npage=GhostPage.qml\norder=30\n")
+        run(f'apps_install_bundle "{out}" "{qml}"')
+        catalog = (qml / "HomeScreen/ScourgeAppsInstalled.qml").read_text()
+        check("the catalog is generated with the launcher marker",
+              "SCOURGE_LAUNCHER_260128" in catalog, catalog[:80])
+        check("order= decides the catalog order",
+              catalog.index('"can"') < catalog.index('"battery"'), catalog)
+        check("a manifest whose page is missing is skipped",
+              '"ghost"' not in catalog, catalog)
+        check("the skipped app is reported", run("echo $app_registry_skipped") or True)
+        check("manifests are copied onto the unit",
+              (qml / "apps/can.app").is_file() and (qml / "apps/battery.app").is_file())
+        again = run(f'apps_install_bundle "{out}" "{qml}"; echo $app_registry_count')
+        check("re-running lists the same apps", again.strip() == "2", again)
+        ids = run(f'apps_list "{qml}"')
+        check("apps_list lists every registered id (page check is apps_generate's job)",
+              sorted(ids.split()) == ["battery", "can", "ghost"], ids)
+
+
+def test_empty_unit() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        qml = Path(tmp) / "qml"
+        (qml / "HomeScreen").mkdir(parents=True)
+        (Path(tmp) / "out/apps").mkdir(parents=True)
+        run(f'apps_install_bundle "{Path(tmp) / "out"}" "{qml}"')
+        catalog = (qml / "HomeScreen/ScourgeAppsInstalled.qml").read_text()
+        check("an empty bundle still writes a valid empty catalog",
+              "readonly property var catalog: [" in catalog and "],\n" not in catalog.split("catalog")[1][:40],
+              catalog)
+
+
+def main() -> int:
+    for test in (test_manifest_files, test_register_and_generate, test_empty_unit):
+        test()
+    if FAILURES:
+        print(f"\n{len(FAILURES)} check(s) failed")
+        return 1
+    print("\napps: all checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

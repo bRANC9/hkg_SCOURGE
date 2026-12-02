@@ -974,7 +974,7 @@ log "variants: adv=$adv_variant wide=$wide_variant all=$all_variant setup=$setup
 # build only carries the ones somebody had a base for: a missing variant must not
 # fail the stage (that would leave the daemon uninstalled), it ships the page and
 # reports the tile as skipped, exactly like the store installer does.
-for selected in HomeScreen/WifiPage.qml component/WifiTile.qml component/WifiSwitch.qml component/WifiButton.qml; do
+for selected in HomeScreen/WifiPage.qml HomeScreen/ProjectionPage.qml component/WifiTile.qml component/WifiSwitch.qml component/WifiButton.qml; do
     [ -f "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0/$selected" ] || fail "selected QML missing: $selected"
 done
 variant_missing=""
@@ -1062,6 +1062,9 @@ log "HU backup: $BACKUP_HU"
 
 # ---- rootfs rw ---------------------------------------------------------
 . "$PAYLOAD/lib/install_io.sh"
+# components.sh owns the shared-menu block registry and the swap verdict.
+[ -f "$PAYLOAD/lib/components.sh" ] || fail "component registry missing from the payload"
+. "$PAYLOAD/lib/components.sh"
 io_capture_qml "$QML_DIR" "$USB_DIR/qml_before" || log "WARNING: QML before-snapshot unavailable"
 io_init && io_settle_root || fail "root filesystem is not stably writable"
 
@@ -1080,7 +1083,7 @@ for destination in "$RW_DIR/wifi_daemon" "$RW_DIR/bin/dropbearmulti" "$RW_DIR/bi
 done
 for f in passwd passwd.legacy passwd.secure shadow shadow.Global; do remember "$RW_DIR/backup/accounts/$f"; done
 for f in "$ADV" "$WIDE" "$ALL" "$SETUP" "$CUSTOM" "$THEME" \
-    HomeScreen/WifiPage.qml component/WifiTile.qml component/WifiSwitch.qml component/WifiButton.qml \
+    HomeScreen/WifiPage.qml HomeScreen/ProjectionPage.qml component/WifiTile.qml component/WifiSwitch.qml component/WifiButton.qml \
     component/HelloTile.qml component/BatteryTile.qml; do remember "$QML_DIR/$f"; done
 daemon_was_active=0
 systemctl is-active --quiet wifi-daemon.service 2>/dev/null && daemon_was_active=1
@@ -1721,18 +1724,25 @@ install_variant() {   # install_variant <src> <dst> <label>
 # The five MENU files are shared by every package: each one carries the tile set of
 # the bundle that built it.  Installing them from a subset run (MODE=wifi) therefore
 # replaced the home screen with battery+wifi only and the tweaks/ambient/engine-sound
-# tiles "disappeared" (2026-11-26).  A subset run keeps the existing menus and only
-# refreshes its own pages/components; force it with a "force_menu" file on the stick,
-# or run MODE=all where every tile is in the bundle again.
-# A stock home screen has no SCOURGE tile, so installing the menus over it loses
-# nothing; one that already carries a tile of any package is kept.
-install_menus=1
-if [ "${SCOURGE_SUBSET_RUN:-0}" = 1 ] && [ ! -f "$STICK_ROOT/force_menu" ] &&
-   grep -q -e BATTERY_PAYLOAD_260128 -e HELLO_PAYLOAD_260128 -e TWEAKS_PAYLOAD_260128 \
-           -e AMBIENT_TILE_V2 -e WIFI_PAYLOAD_260128 "$cur_adv" 2>/dev/null; then
-    install_menus=0
-    log "menus kept: subset run (SCOURGE_SUBSET_RUN=1) - the other packages' tiles stay on screen (drop force_menu on the stick, or run MODE=all, to install this bundle's menus)"
-fi
+# tiles "disappeared" (2026-11-26).  On 2026-12-02 the same swap hit a MODE=all run:
+# it dropped the SCOURGE launcher card, the ambient and the engine-sound tiles,
+# because those packages were not in that bundle.  The verdict is therefore
+# data-driven, not MODE-driven (payload/lib/components.sh): a live file that owns a
+# block this package's variant cannot re-inject is kept, and the result line says so
+# instead of deleting it silently.
+_force_menu=0
+[ -f "$STICK_ROOT/force_menu" ] && _force_menu=1
+_staged_adv="$Q/HomeScreen/QHMI_HomeScreenMain_Advanced.$adv_variant.qml"
+_lost_blocks=$(menu_markers_lost "$cur_adv" "$_staged_adv")
+_swap_verdict=$(menu_swap_verdict "$cur_adv" "$_staged_adv" WIFI_PAYLOAD_260128 \
+    "$_force_menu" "${SCOURGE_SUBSET_RUN:-0}")
+case "$_swap_verdict" in keep:*) install_menus=0 ;; *) install_menus=1 ;; esac
+menus_reason=${_swap_verdict#*:}
+case "$menus_reason" in
+    subset) log "menus kept: subset run over a home screen that already carries the WiFi tile (drop force_menu on the stick to replace the menus)" ;;
+    foreign) log "menus kept: the live home screen owns blocks this bundle cannot re-inject ($_lost_blocks) - drop force_menu on the stick to replace them anyway" ;;
+    own_missing) log "WARNING: replacing the home screen drops blocks this bundle cannot re-inject ($_lost_blocks); the packages that own them have to run again after this stage" ;;
+esac
 if [ "$install_menus" = 1 ]; then
     install_variant "$Q/HomeScreen/QHMI_HomeScreenMain_Advanced.$adv_variant.qml" "$cur_adv" "$cur_adv"
     install_variant "$Q/HomeScreen/QHMI_HomeScreenMain_Wide.$wide_variant.qml" "$cur_wide" "$cur_wide"
@@ -1745,10 +1755,20 @@ if ! grep -q 'indexOf("file://")' "$cur_theme" 2>/dev/null; then
     install_qml "$Q/component/common/Q_ThemeImage.qml" "$cur_theme" "$cur_theme"
 fi
 
-for f in HomeScreen/WifiPage.qml component/WifiTile.qml component/WifiSwitch.qml component/WifiButton.qml component/HelloTile.qml component/BatteryTile.qml; do
+for f in HomeScreen/WifiPage.qml HomeScreen/ProjectionPage.qml component/WifiTile.qml component/WifiSwitch.qml component/WifiButton.qml component/HelloTile.qml component/BatteryTile.qml; do
     [ -f "$Q/$f" ] || continue
     install_qml "$Q/$f" "$QML_DIR/$f" "$cur_adv"
 done
+
+# The launcher lists this app from a manifest (docs/33): no menu-file tile needed.
+if [ -f "$PAYLOAD/lib/apps.sh" ]; then
+    . "$PAYLOAD/lib/apps.sh"
+    if apps_install_bundle "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0" "$QML_DIR"; then
+        log "apps: launcher catalog regenerated (app_bundle_registered registered, $app_registry_count listed)"
+    else
+        log "WARNING: launcher catalog regeneration failed"
+    fi
+fi
 
 # Clear QML caches (including the Qt5 QML disk cache, which may hold
 # compiled bytecode of the previous WifiPage).
@@ -2401,7 +2421,8 @@ result "status=$final_status" "variant=$adv_variant/$wide_variant/$all_variant/$
        "backup=$BACKUP_HU" "daemon=$daemon_status" "daemon_verify=$daemon_verify" \
        "oem_mask=$oem_mask" "regd=$regd_status" \
        "wifi_import=$wifi_import" "wifi_import_fix=${wifi_import_fix:-none}" "restart=$restart" \
-       "menus=${menus_installed:-1}" \
+       "menus=${menus_installed:-1}" "menus_reason=${menus_reason:-clean}" \
+       "menus_dropped=$(printf '%s' "${_lost_blocks:-none}" | sed 's/ /,/g')" \
        "mdnsd_patch=$mdnsd_patch" "asset_warnings=$ASSET_WARNINGS" "nvram_test=${nvram_trial_status:-not-armed}" "log=$LOG"
 log "=== wifi payload done ==="
 exit 0

@@ -9,6 +9,7 @@ packages under active development, not finished products.**
 
 | Package | Feature | Status |
 |---|---|---|
+| Launcher | **The SCOURGE app hub** — one carousel card, one tile per installed app; tiles are the launcher's job, an app ships only a page + `apps/<id>.app` manifest | WIP — offline-validated (installer + manifest contract tests); car pending |
 | Tweaks | **Safety-disclaimer auto-accept** (1–10 s delay, touch cancels, confirms last driver) | **Working reliably** |
 | Tweaks | Cluster + infotainment amber/night-mode fixes (follow the vehicle's blue-light setting, Hyundai's own gamma table) | WIP — almost working |
 | Tweaks | Automatic DST (IANA zone → `APP_SETTING_CLOCK_DAYLIGHTSAVETIME`) | WIP — almost working |
@@ -34,6 +35,7 @@ packages under active development, not finished products.**
 | Projection+ | Native-style HUD Nav settings/status page, tile and transactional installer; fetched upstream UI with SCOURGE target/profile patches | Offline-tested WIP; daemon API + fake-root installer/restore green, real car base/UI/compose validation pending |
 | All | Install/restore/diag through the failsafe, base detection, coexistence | Proven pattern (combo v4 flow: install order battery → wifi → tweaks, reverse restore; Wifi1b standalone is battery → tweaks → wifi1b) |
 | Java | **Headless Temurin 25 runtime** for JAR apps/daemons; `/rw_data/java`, app JARs in `/rw_data/java-apps`, no GUI, no `javac` default | WIP — VM-validated (vendor + compat kernel); car-pending — `packages/java/` |
+| CAN | **`cand` gateway + SCOURGE app hub** — one process owns the I-CAN socket: named decode on `/can`, raw seq stream on `/can/raw(.txt)?since=`, bounded TX gate on `POST /can/tx` (off by default); Battery can consume the raw stream instead of opening a socket. The installer adds one vertically scrollable AppHomeScreen carousel page with a CAN monitor tile; future package tiles extend that same hub instead of adding carousel pages. It migrates the former direct-CAN card safely and restores byte-exactly. | Offline-validated — gateway, battery source, card patch migration, scrollable launcher render, installer round-trip; static musl build; **car-pending** — `packages/cand/` |
 
 Per-package detail: `packages/<pkg>/README.md` + `SPEC.md` + `docs/`.
 
@@ -92,7 +94,17 @@ battery, ambient, fake-engine, tweaks and the standby-clock disclaimer
 installer all go through the helper, and `SCOURGE_BACKUP_KEEP` tunes how
 many snapshots survive (default 2). fake-engine keeps a restore point of the
 live Advanced file before its first injection; its revert still goes through
-`qml_inject.sh --revert`, the backup is the fallback for a manual recovery. A stick left in the car re-runs on every power-on (the
+`qml_inject.sh --revert`, the backup is the fallback for a manual recovery.
+
+The same "one rule, one file" pattern covers the shared home-screen menus:
+`packages/common/components.sh` is the registry of components, their
+requirements and the menu blocks they own. Every payload that installs or swaps
+a menu variant carries it as `payload/lib/components.sh` and asks
+`menu_swap_verdict` instead of deciding from `MODE` (docs/33). A marker used by
+an installer or an artifact but missing from that registry fails
+`packages/common/test_components.py`, so a block cannot be forgotten silently.
+
+A stick left in the car re-runs on every power-on (the
 loader's md5 gate lives in `/run`), so this bound is what keeps `/rw_data`
 from filling up. The Wi-Fi daemons likewise cap `daemon.log` and
 `wpa_supplicant.log` at 1 MiB each. Retention and the log caps are

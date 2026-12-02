@@ -11,12 +11,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def build_id():
     paths = [ROOT / "src/Makefile", ROOT.parent / "common/install_io.sh",
+             ROOT.parent / "common/components.sh",
              ROOT.parent / "common/qml_layout.py", ROOT.parent / "common/radio_owner.h"]
     for directory, suffixes in [("src", {".c", ".h"}), ("scripts", {".py", ".sh"}),
                                 ("artifacts/systemd", {".service"})]:
         paths.extend(p for p in (ROOT / directory).rglob("*") if p.suffix in suffixes)
     qml = ROOT / "artifacts/qml/AppHomeScreen/qml_eco3.0"
-    paths.append(qml / "HomeScreen/WifiPage.qml")
+    paths.extend(qml / "HomeScreen" / page for page in ("WifiPage.qml", "ProjectionPage.qml"))
     paths.extend((qml / "component").glob("Wifi*.qml"))
     digest = hashlib.sha256()
     for path in sorted(set(paths)):

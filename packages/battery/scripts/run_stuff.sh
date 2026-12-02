@@ -183,6 +183,9 @@ log "variant=$variant already_patched=$already hello_mismatch=$hello_mismatch"
 # every power-on, so an unpruned history fills /rw_data (docs/11).
 [ -f "$PAYLOAD/lib/install_io.sh" ] || fail "io helper missing from the payload"
 . "$PAYLOAD/lib/install_io.sh"
+# components.sh owns the shared-menu block registry and the swap verdict.
+[ -f "$PAYLOAD/lib/components.sh" ] || fail "component registry missing from the payload"
+. "$PAYLOAD/lib/components.sh"
 io_backup_begin "$RW_DIR/backup" || fail "cannot allocate a backup snapshot"
 BACKUP_HU="$IO_BACKUP_DIR"
 mkdir -p "$BACKUP_HU/HomeScreen" 2>/dev/null || fail "cannot create $BACKUP_HU"
@@ -465,15 +468,24 @@ esac
 # The Advanced file is shared by every package, and this payload's variants carry
 # only the battery/hello/wifi tiles.  A subset run (MODE=battery) over a unit that
 # already has the battery tile must not replace it: the tweaks/ambient tiles would
-# go with it (2026-11-26).  "force_menu" on the stick, or MODE=all, replaces it.
+# go with it (2026-11-26).  A MODE=all run has the same problem when the bundle does
+# not carry every installed package (2026-12-02), so the verdict is data-driven, not
+# MODE-driven (payload/lib/components.sh).
+_force_menu=0
+[ -f "${SCOURGE_STICK_DIR:-$USB_DIR}/force_menu" ] && _force_menu=1
+_lost_blocks=$(menu_markers_lost "$cur" "$src")
+_swap_verdict=$(menu_swap_verdict "$cur" "$src" BATTERY_PAYLOAD_260128 \
+    "$_force_menu" "${SCOURGE_SUBSET_RUN:-0}")
 adv_keep=0
-if [ "${SCOURGE_SUBSET_RUN:-0}" = 1 ] && [ ! -f "${SCOURGE_STICK_DIR:-$USB_DIR}/force_menu" ] &&
-   grep -q -e BATTERY_PAYLOAD_260128 "$cur" 2>/dev/null; then
-    adv_keep=1
-    log "menus kept: subset run over a home screen that already carries the battery tile (drop force_menu on the stick, or run MODE=all, to replace it)"
-fi
+case "$_swap_verdict" in keep:*) adv_keep=1 ;; esac
+menus_reason=${_swap_verdict#*:}
+case "$menus_reason" in
+    subset) log "menus kept: subset run over a home screen that already carries the battery tile (drop force_menu on the stick to replace the menus)" ;;
+    foreign) log "menus kept: the live home screen owns blocks this bundle cannot re-inject ($_lost_blocks) - drop force_menu on the stick to replace them anyway" ;;
+    own_missing) log "WARNING: replacing the home screen drops blocks this bundle cannot re-inject ($_lost_blocks); the packages that own them have to run again after this stage" ;;
+esac
 if [ "$adv_keep" = 1 ]; then
-    installed="$installed $ADV(kept: subset run)"
+    installed="$installed $ADV(kept: $menus_reason)"
 else
 label=$(getfattr -n security.SMACK64 --only-values "$cur" 2>/dev/null || true)
 copy_qml_file "$src" "$cur" "$ADV" || fail "copy failed: $ADV (see $LOG)"
@@ -493,6 +505,16 @@ for f in $NEW_FILES; do
     chown root:root "$dst" 2>/dev/null || true
     installed="$installed $f"
 done
+# The launcher lists this app from a manifest (docs/33): no menu-file tile needed.
+if [ -f "$PAYLOAD/lib/apps.sh" ]; then
+    . "$PAYLOAD/lib/apps.sh"
+    if apps_install_bundle "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0" "$QML_DIR"; then
+        log "apps: launcher catalog regenerated (app_bundle_registered registered, $app_registry_count listed)"
+    else
+        log "WARNING: launcher catalog regeneration failed"
+    fi
+fi
+
 log "installed:$installed"
 
 # Clear QML caches.
@@ -785,7 +807,9 @@ result "status=$final_status" "already_patched=$already" "variant=$variant" \
        "daemon_fresh=$daemon_fresh" \
        "daemon_smack=${daemon_smack:-none}" \
        "smack_check=$smack_check" "micom=CANService" \
-       "restart=$restart" "asset_warnings=$ASSET_WARNINGS" "can_probe=$can_probe" "uds_probe=$uds_probe" "log=$LOG"
+       "restart=$restart" "menus_reason=${menus_reason:-clean}" \
+       "menus_dropped=$(printf '%s' "${_lost_blocks:-none}" | sed 's/ /,/g')" \
+       "asset_warnings=$ASSET_WARNINGS" "can_probe=$can_probe" "uds_probe=$uds_probe" "log=$LOG"
 log "=== battery payload done ==="
 [ "$final_status" = "OK" ] || exit 1
 exit 0

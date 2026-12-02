@@ -318,6 +318,9 @@ fi
 # fill /rw_data (docs/11).
 [ -f "$PAYLOAD/lib/install_io.sh" ] || fail "io helper missing from the payload"
 . "$PAYLOAD/lib/install_io.sh"
+# components.sh owns the shared-menu block registry and the swap verdict.
+[ -f "$PAYLOAD/lib/components.sh" ] || fail "component registry missing from the payload"
+. "$PAYLOAD/lib/components.sh"
 # TWEAKS_SKIP_STANDBY (or a "no-standby" file in the stage dir) installs the tile,
 # the pages and the daemon but leaves the boot safety-disclaimer QML alone. That
 # QML is what crashed AppHomeScreen into a reboot loop on 2026-11-22; the tile is
@@ -677,18 +680,23 @@ install_variant() {
 }
 # The five menu files are shared by every package: each one carries the tile set of
 # the bundle that built it, so installing them from a subset run (MODE=tweaks)
-# would drop the other packages' tiles.  A subset run keeps the menus on the unit
-# and only refreshes this package's own pages/components; "force_menu" on the
-# stick, or MODE=all, installs them anyway (2026-11-26).
-# A stock home screen has no SCOURGE tile, so installing the menus over it loses
-# nothing; one that already carries a tile of any package is kept.
-install_menus=1
-if [ "${SCOURGE_SUBSET_RUN:-0}" = 1 ] && [ ! -f "${SCOURGE_STICK_DIR:-$USB_DIR}/force_menu" ] &&
-   grep -q -e BATTERY_PAYLOAD_260128 -e HELLO_PAYLOAD_260128 -e WIFI_PAYLOAD_260128 \
-           -e AMBIENT_TILE_V2 -e TWEAKS_PAYLOAD_260128 "$cur_adv" 2>/dev/null; then
-    install_menus=0
-    log "menus kept: subset run (SCOURGE_SUBSET_RUN=1) - the other packages' tiles stay on screen (drop force_menu on the stick, or run MODE=all, to install this bundle's menus)"
-fi
+# would drop the other packages' tiles (2026-11-26), and a MODE=all run drops every
+# block the bundle does not carry (2026-12-02: the SCOURGE launcher card, ambient
+# and engine-sound tiles).  The verdict is data-driven, not MODE-driven
+# (payload/lib/components.sh); the result line reports it either way.
+_force_menu=0
+[ -f "${SCOURGE_STICK_DIR:-$USB_DIR}/force_menu" ] && _force_menu=1
+_staged_adv="$Q/HomeScreen/QHMI_HomeScreenMain_Advanced.$adv_variant.qml"
+_lost_blocks=$(menu_markers_lost "$cur_adv" "$_staged_adv")
+_swap_verdict=$(menu_swap_verdict "$cur_adv" "$_staged_adv" TWEAKS_PAYLOAD_260128 \
+    "$_force_menu" "${SCOURGE_SUBSET_RUN:-0}")
+case "$_swap_verdict" in keep:*) install_menus=0 ;; *) install_menus=1 ;; esac
+menus_reason=${_swap_verdict#*:}
+case "$menus_reason" in
+    subset) log "menus kept: subset run over a home screen that already carries the Tweaks tile (drop force_menu on the stick to replace the menus)" ;;
+    foreign) log "menus kept: the live home screen owns blocks this bundle cannot re-inject ($_lost_blocks) - drop force_menu on the stick to replace them anyway" ;;
+    own_missing) log "WARNING: replacing the home screen drops blocks this bundle cannot re-inject ($_lost_blocks); the packages that own them have to run again after this stage" ;;
+esac
 if [ "$install_menus" = 1 ]; then
 install_variant "$Q/HomeScreen/QHMI_HomeScreenMain_Advanced.$adv_variant.qml" "$cur_adv" "$cur_adv"
 install_variant "$Q/HomeScreen/QHMI_HomeScreenMain_Wide.$wide_variant.qml" "$cur_wide" "$cur_wide"
@@ -919,7 +927,8 @@ result "status=$final_status" "variant=$adv_variant/$wide_variant/$all_variant/$
        "can_service=${CAN_SERVICE:-unset}" "can_source=$CAN_SOURCE" \
        "disclaimer=next-boot" "tzdata=$(cat "$RW_DIR/tzdata_version" 2>/dev/null | head -n 1)" \
        "ota_block=$(cfg_value ota_block 0)" "asset_warnings=$ASSET_WARNINGS" \
-       "ui_after=${ui_after:-unknown}" "trace=$USB_DIR/tweaks_trace.log" "log=$LOG"
+       "ui_after=${ui_after:-unknown}" "menus=${install_menus}" "menus_reason=${menus_reason:-clean}" \
+       "menus_dropped=$(printf '%s' "${_lost_blocks:-none}" | sed 's/ /,/g')" "trace=$USB_DIR/tweaks_trace.log" "log=$LOG"
 log "=== tweaks payload done ==="
 # DAEMON_UNVERIFIED is deferred, not failed: the master re-checks the daemon at
 # the end of the run. Exiting 1 here is what produced the two-beep stop.
