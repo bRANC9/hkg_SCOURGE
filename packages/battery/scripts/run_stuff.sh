@@ -162,7 +162,28 @@ elif grep -q 'HELLO_PAYLOAD_260128' "$cur" 2>/dev/null; then
 elif [ "$cur_md5" = "$ref_md5" ]; then
     variant=plain
 else
-    fail "unknown QML version for $ADV (current=$cur_md5 ref=$ref_md5)"
+    # A file that carries another package's block is not "unknown": the hub, the
+    # ambient tiles and the cand page are injected into this same file, so a unit
+    # that has been installed for a while never matches a build-time variant.  That
+    # used to abort the stage (2026-12-03: "unknown QML version" after a clean run
+    # left the file with foreign blocks), which stopped the whole combo at stage 2.
+    # Keep the live menus and install only this package's own page and components -
+    # the shared menu verdict then reports menus=0 menus_reason=foreign.
+    _foreign=""
+    for _m in BATTERY_PAYLOAD_260128 HELLO_PAYLOAD_260128 WIFI_PAYLOAD_260128 \
+              TWEAKS_PAYLOAD_260128 AMBIENT_TILE_V2 AMBIENT_PAYLOAD_260128 \
+              FAKE_ENGINE_TILE_V2 FAKE_ENGINE_PAYLOAD_260128 \
+              CAND_PAYLOAD_260128 CAND_PAGE_260128 SCOURGE_LAUNCHER_260128 \
+              SCOURGE_LAUNCHER_CARD_260128; do
+        grep -q -F -- "$_m" "$cur" 2>/dev/null && _foreign="$_foreign $_m"
+    done
+    if [ -n "$_foreign" ]; then
+        variant=plain
+        already=0
+        log "menus kept: the live home screen carries blocks this payload cannot re-inject ($_foreign); installing only the battery page and components"
+    else
+        fail "unknown QML version for $ADV (current=$cur_md5 ref=$ref_md5)"
+    fi
 fi
 # The Hello base check only means something on a FIRST install over a
 # Hello-patched file.  On reinstall the current file is battery+hello patched

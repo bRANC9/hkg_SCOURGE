@@ -159,7 +159,7 @@ for f in "$ADV" "$WIDE" "$ALL" "$SETUP" "$CUSTOM" "$THEME"; do
 done
 
 # Remove new files/assets.
-for f in HomeScreen/WifiPage.qml component/WifiTile.qml component/WifiSwitch.qml component/WifiButton.qml; do
+for f in HomeScreen/WifiPage.qml HomeScreen/ProjectionPage.qml component/WifiTile.qml component/WifiSwitch.qml component/WifiButton.qml; do
     if cmp -s "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0/$f" "$QML_DIR/$f"; then
         rm -f "$QML_DIR/$f" 2>/dev/null || true
     else
@@ -195,9 +195,16 @@ restore_vbt() {
         sed "s/\(\"ENABLE_WIRELESS_CARPLAY\"[[:space:]]*:[[:space:]]*\)\(true\|false\)/\1$original/" "$vbt" > "$tmp" || fail "cannot restore VBT flag"
     elif cmp -s "$vbt" "$applied"; then
         cat "$bak" > "$tmp" || fail "cannot restore absent VBT flag"
+    elif [ -f "${SCOURGE_STICK_DIR:-$USB_DIR}/force_vbt_restore" ]; then
+        # The baseline never carried the flag and the live file changed on its own
+        # (a phone paired, the vendor rewrote it).  Restoring the backup verbatim is
+        # the only way to undo the installer's change, but it can drop paired-device
+        # state, so it stays behind an explicit stick marker.
+        log "WARNING: force_vbt_restore set; restoring $vbt from its baseline anyway (paired-device state may change)"
+        cat "$bak" > "$tmp" || fail "cannot restore VBT baseline: $vbt"
     else
         rm -f "$tmp"
-        fail "VBT baseline lacked flag and file changed independently; manual restore required: $vbt"
+        fail "VBT baseline lacked flag and file changed independently; manual restore required: $vbt (drop force_vbt_restore on the stick to restore the baseline anyway)"
     fi
     label=$(getfattr -n security.SMACK64 --only-values "$vbt" 2>/dev/null || true)
     if [ -n "$label" ]; then
