@@ -647,13 +647,15 @@ if [ -n "$payload_daemon_md5" ] && command -v md5sum >/dev/null 2>&1; then
     daemon_fresh=$(daemon_check_fresh)
     if [ "$daemon_fresh" = "stale" ]; then
         log "running daemon is stale; forcing restart"
+        _amb_killed=0
         for p in /proc/[0-9]*; do
             [ -r "$p/comm" ] || continue
             if [ "$(cat "$p/comm" 2>/dev/null)" = "ambient_daemon" ]; then
-                kill -TERM "${p#/proc/}" 2>/dev/null || true
+                kill -TERM "${p#/proc/}" 2>/dev/null && _amb_killed=1
             fi
         done
-        sleep 1
+        # Only pay the settle when a process was actually signalled.
+        [ "$_amb_killed" = 0 ] || sleep 1
         command -v systemctl >/dev/null 2>&1 && systemctl restart ambient-daemon.service >> "$LOG" 2>&1 || true
         pidof ambient_daemon >/dev/null 2>&1 || start_daemon_manual
         daemon_fresh=$(daemon_check_fresh)
