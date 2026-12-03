@@ -179,10 +179,14 @@ dependency-safe order and a reverse-order restore mode. See docs/07.
 The order is **derived**, not hardcoded: `packages/common/components.sh` is the one
 registry of components, their requirements (hard = must be in the bundle, `?` = the
 unit must have it) and the home-screen blocks each one owns.
-`components_order` puts dependencies first, keeps the canonical order
-(`battery → wifi → aa → tweaks → ambient → fake-engine → wifi1b …`) as the
-tie-break, and runs `cand` and `launcher` last because they inject into the live
-file. `compose.sh` refuses a selection with a missing hard requirement and prints a
+`components_order` puts dependencies first and keeps the canonical order as the
+tie-break: `launcher → battery → wifi → aa → tweaks → ambient → fake-engine …
+→ cand`. The **launcher runs first** because it installs the app host every package
+registers into; `cand` runs last because it injects into the live menu file. The
+launcher's own carousel card is the exception: it is re-ensured by a separate step
+(`combo/launcher/card.sh`) **after the last stage**, because a first install has no
+SCOURGE marker yet for `menu_swap_verdict` to protect and the menu variant swap
+drops it. The master logs it as `launcher_card=status=…` in the stages log. `compose.sh` refuses a selection with a missing hard requirement and prints a
 note for a runtime-only one (aa and carplay need the WiFi/BT stack; wifi1b can be
 installed standalone beside an existing WiFi app).
 

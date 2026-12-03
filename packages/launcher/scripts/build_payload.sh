@@ -41,11 +41,16 @@ cp -f "$HERE/../common/components.sh" "$OUT/payload/lib/"
 cp -f "$HERE/../common/install_io.sh" "$OUT/payload/lib/"
 cp -f "$HERE/scripts/run_stuff.sh" "$OUT/run_stuff.sh"
 cp -f "$HERE/scripts/run_stuff_restore.sh" "$OUT/run_stuff_restore.sh"
+# The card re-ensure step the combo master calls after the last stage.
+cp -f "$HERE/scripts/card.sh" "$OUT/card.sh"
 printf '%s\n' "SCOURGE launcher — the app hub: one carousel card, one tile per installed app." \
     "Run it from a combo stick (MODE=all or MODE=launcher). It reads every" \
     "apps/*.app manifest the other packages installed and regenerates" \
     "HomeScreen/ScourgeAppsInstalled.qml. Restore reverses the card patch." > "$OUT/README.txt"
 
-( cd "$OUT" && find payload -type f | LC_ALL=C sort | xargs md5sum > manifest.md5 )
+# The manifest covers what the stick keeps verbatim.  run_stuff.sh is renamed to
+# stage.sh by the combo stager, so it is not listed here; card.sh is copied as is.
+( cd "$OUT" && { find payload -type f; printf '%s\n' card.sh; } \
+    | LC_ALL=C sort | xargs md5sum > manifest.md5 )
 ( cd "$OUT" && md5sum -c manifest.md5 >/dev/null )
 echo "payload built at: $OUT"

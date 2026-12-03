@@ -104,13 +104,19 @@ package_blocks() {
     done
 }
 
-# Packages that must run after every menu-swapping stage of the same run, even
-# when nothing requires them: they inject a block into the live file and a later
-# whole-file swap would drop it.  menu_swap_verdict() already protects the block,
-# but running last keeps the result identical to a hand-run install.  The launcher
-# is here for the same reason: its carousel card is an injected block.
-SCOURGE_ORDER_BASE="battery wifi aa tweaks ambient fake-engine wifi1b migrate java cand launcher hudnav projection button-gate applauncher dmclient-gate"
-SCOURGE_ORDER_TAIL="cand launcher"
+# The launcher runs FIRST: it installs the app host (the hub page, the registry and
+# an empty catalog), and every app package after it only registers a manifest and
+# regenerates the catalog (packages/common/apps.sh).  Its carousel card is the one
+# thing that must survive the menu swaps, so the card is re-ensured by a separate
+# step after the last stage (combo master -> combo/launcher/card.sh), not by the
+# install order.
+#
+# Packages here must run after every menu-swapping stage, even when nothing
+# requires them: they inject a block into the live file and a later whole-file swap
+# would drop it.  menu_swap_verdict() already protects the block, but running last
+# keeps the result identical to a hand-run install.
+SCOURGE_ORDER_BASE="launcher battery wifi aa tweaks ambient fake-engine wifi1b migrate java cand hudnav projection button-gate applauncher dmclient-gate"
+SCOURGE_ORDER_TAIL="cand"
 
 # components_order <package>... -> install order: dependencies first, canonical
 # order otherwise, tail last.  The canonical order is the tie-break between

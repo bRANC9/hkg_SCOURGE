@@ -257,6 +257,11 @@ stage_pkg() {
     # then catches it before the stick leaves the desk (3rd corruption, 2026-11-23).
     ( cd "$dst" && md5sum stage.sh >> manifest.md5 )
     cp -f "$src/run_stuff_restore.sh" "$dst/restore.sh" 2>/dev/null || true
+    # The launcher's card re-ensure step: the master runs it after the last stage,
+    # so a whole-file menu variant swap cannot leave the hub without its card.
+    if [ -f "$src/card.sh" ]; then
+        cp -f "$src/card.sh" "$dst/card.sh"   # already covered by payload manifest.md5
+    fi
     # Unchanged-stage skip data (see the master's stage_skippable) allows a
     # rebuilt bundle to leave already-installed packages untouched.
     for extra in skip.map skip.services; do

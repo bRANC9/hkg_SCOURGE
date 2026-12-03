@@ -790,6 +790,32 @@ case "$MODE" in
       fi ;;
 esac
 
+# The launcher runs FIRST: it installs the app host every package registers into.
+# Its carousel card, however, is an injected block in the shared menu file, and
+# battery/wifi/tweaks replace that file as a whole prebuilt variant.  On a first
+# install the live file carries no SCOURGE marker yet, so menu_swap_verdict() has
+# nothing to protect and the variant swap drops the card.  Re-ensure it here, after
+# the last stage and before the deferred UI restart, so one run is enough.
+ensure_launcher_card(){
+    [ -f "$COMBO/launcher/card.sh" ] || return 0
+    case " $STAGE_ORDER " in
+        *" launcher "*) ;;
+        *) return 0 ;;
+    esac
+    if USB_DIR="$COMBO/launcher" SCOURGE_STICK_DIR="$STICK_DIR" STICK_ROOT="$STICK_DIR" \
+        sh "$COMBO/launcher/card.sh" >> "$LOG" 2>&1; then
+        echo "launcher_card=status=OK" >> "$STAGES_LOG"
+    else
+        echo "launcher_card=status=FAIL (no hub card; re-run MODE=launcher)" >> "$STAGES_LOG"
+        log "WARNING: the launcher card could not be re-ensured"
+    fi
+    return 0
+}
+case "$MODE" in
+    restore) : ;;
+    *) ensure_launcher_card ;;
+esac
+
 # Deferred WiFi verification. The radio registers wlan0 ~110 s after boot, so the
 # WiFi stage reports DAEMON_UNVERIFIED and moves on instead of blocking the run in
 # front of the tweaks install. Come back to it here: wait out the rest of the

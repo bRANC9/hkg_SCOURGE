@@ -133,6 +133,9 @@ def test_dependencies() -> None:
     order = run("components_order battery wifi aa tweaks ambient fake-engine cand").split()
     check("wifi sorts before aa", order.index("wifi") < order.index("aa"), order)
     check("cand runs last (it injects into the live file)", order[-1] == "cand", order)
+    with_launcher = run("components_order battery wifi launcher tweaks").split()
+    check("the launcher runs first: it is the app host every package registers into",
+          with_launcher[0] == "launcher", with_launcher)
     check("aa and wifi1b are both ordered after wifi",
           run("components_order wifi1b aa wifi").split()[0] == "wifi",
           run("components_order wifi1b aa wifi"))
