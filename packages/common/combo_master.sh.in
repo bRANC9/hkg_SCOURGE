@@ -384,10 +384,14 @@ finalize_run(){
     cp -f "$USB_DIR/run_stuff_result.txt" "$RW_DIR/result.txt" 2>/dev/null || true
     log "finalize: status=$_final_status rc=$_final_rc"
     log "beep: final five-tone completion signal"
+    # The audible signal goes FIRST: publish_logs and sync write to the stick, and a
+    # medium that is pulled (or turns read-only) in that window used to swallow the
+    # five tones entirely - the 2026-12-03 16:26 run logged the completion line and
+    # then never reached beep_n.  Data still lands afterwards; the tones are the part
+    # the driver notices.
+    beep_n 5 || true
     publish_logs
     sync
-    # Publish and flush everything before the audible completion signal.
-    beep_n 5 || true
     rm -rf "$RUN_LOCK" 2>/dev/null || true
     # AA trial reboot request: only after every stage, diagnostic, export and
     # completion tone.  The request file is one-shot and removed before reboot.
