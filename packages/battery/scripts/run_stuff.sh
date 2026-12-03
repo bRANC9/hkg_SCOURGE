@@ -765,6 +765,21 @@ sync
 # The daemon only decodes the four frames we have names for (0x2FC SoC/min-temp,
 # 0x326 charge connector, 0x25D BMS_04, 0x036 gear); whether the pack BMS
 # publishes anything more is unknown, and the unit has no candump/cansend.
+# micom_tap listens only on the micom UART (it never writes a byte) and decodes the
+# cluster/HUD wire forms, so a drive with the factory navigation becomes the field
+# layout we are missing (docs/34).  Opt in with a "hud_tap" marker on the stick root;
+# HUD_TAP_SECS caps the run (default 120 s).
+_micom_tap_run() {
+    [ -x "$PAYLOAD/bin/micom_tap" ] || return 0
+    [ -f "${SCOURGE_STICK_DIR:-$USB_DIR}/hud_tap" ] || return 0
+    _mt_secs=${HUD_TAP_SECS:-120}
+    case "$_mt_secs" in ''|*[!0-9]*) _mt_secs=120 ;; esac
+    log "hud_tap: listening on the micom UART for ${_mt_secs}s (read only)"
+    "$PAYLOAD/bin/micom_tap" --tty "${BATTERY_MICOM_TTY:-/dev/ttyS1}" --seconds "$_mt_secs" \
+        --log "${SCOURGE_STICK_DIR:-$USB_DIR}/hud_tap.txt" >> "$LOG" 2>&1 \
+        && log "hud_tap: log on the stick (hud_tap.txt)" \
+        || log "hud_tap: run failed (the port may be owned by another reader)"
+}
 # can_sniff listens only (it never transmits), aggregates per CAN id and writes
 # the report to the stick, so the answer travels home without SSH.
 can_probe="skipped"
@@ -830,6 +845,9 @@ if [ -f "$_ud_marker" ]; then
 else
     log "uds probe: skipped (drop a file named uds_probe on the stick root)"
 fi
+
+# HUD capture (docs/34): read-only micom tap, only when the stick asks for it.
+_micom_tap_run
 
 final_status=OK
 [ "$smack_check" = "mismatch" ] && final_status=FAIL

@@ -17,7 +17,7 @@ MUSL_CC := $(firstword $(wildcard $(CURDIR)/../../../work/x86_64-linux-musl-cros
 CFLAGS := -O2 -Wall -Wextra -Werror -march=x86-64 -mtune=generic $(EXTRA_CFLAGS)
 LDFLAGS ?= -static
 
-all: battery_daemon can_sniff can_uds
+all: battery_daemon can_sniff can_uds micom_tap
 
 battery_daemon: battery_daemon.c
 	$(MUSL_CC) $(CFLAGS) $(LDFLAGS) -o $@ $<
@@ -33,7 +33,12 @@ can_sniff: can_sniff.c
 can_uds: can_uds.c
 	$(MUSL_CC) $(CFLAGS) $(LDFLAGS) -o $@ $<
 
+# Passive micom-UART sniffer (docs/34): read-only, decodes the cluster/HUD wire
+# forms.  Ships dormant; the hud_tap marker is what runs it.
+micom_tap: micom_tap.c
+	$(MUSL_CC) $(CFLAGS) $(LDFLAGS) -o $@ $<
+
 clean:
-	rm -f battery_daemon can_sniff can_uds
+	rm -f battery_daemon can_sniff can_uds micom_tap
 
 .PHONY: all clean

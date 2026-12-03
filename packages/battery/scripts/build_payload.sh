@@ -52,6 +52,8 @@ cp -a "$HERE/src/battery_daemon" "$OUT/payload/bin/battery_daemon"
 # The passive CAN probe travels with the daemon: dormant, run only when the
 # stick root carries a can_probe marker (see scripts/run_stuff.sh).
 cp -a "$HERE/src/can_sniff" "$OUT/payload/bin/can_sniff"
+# Passive micom-UART sniffer (docs/34): dormant unless the stick carries hud_tap.
+[ -f "$HERE/src/micom_tap" ] && cp -a "$HERE/src/micom_tap" "$OUT/payload/bin/micom_tap" || true
 cp -a "$HERE/src/can_uds" "$OUT/payload/bin/can_uds"
 cp -a "$HERE/backup/AppHomeScreen" "$OUT/backup/"
 cp -a "$HERE/docs/README_STICK.txt" "$OUT/README.txt"
