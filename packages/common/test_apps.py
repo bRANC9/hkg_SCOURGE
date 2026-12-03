@@ -64,6 +64,9 @@ def test_register_and_generate() -> None:
             (qml / "HomeScreen" / page).write_text("// page\n")
         (out / "apps/battery.app").write_text("id=battery\ntitle=Battery\nglyph=EV\npage=BatteryPage.qml\norder=20\n")
         (out / "apps/can.app").write_text("id=can\ntitle=CAN monitor\nglyph=CAN\npage=CanPage.qml\norder=10\nsignalIcon=1\n")
+        (out / "apps/battery.app").write_text(
+            "id=battery\ntitle=Battery\nglyph=EV\nicon=battery_icon_n.png\n"
+            "page=BatteryPage.qml\norder=20\n")
         (out / "apps/ghost.app").write_text("id=ghost\ntitle=Ghost\nglyph=X\npage=GhostPage.qml\norder=30\n")
         run(f'apps_install_bundle "{out}" "{qml}"')
         catalog = (qml / "HomeScreen/ScourgeAppsRegistry.qml").read_text()
@@ -85,6 +88,9 @@ def test_register_and_generate() -> None:
               [entry["id"] for entry in parsed] == ["can", "battery"], parsed)
         check("apps.json carries what a tile needs",
               all(key in parsed[0] for key in ("id", "title", "glyph", "page")), parsed[:1])
+        check("the package icon reaches both artefacts",
+              any(entry.get("icon") == "battery_icon_n.png" for entry in parsed)
+              and 'icon: "battery_icon_n.png"' in catalog, (parsed, "battery_icon_n.png" in catalog))
         check("apps.json skips the app whose page is missing",
               "ghost" not in [entry["id"] for entry in parsed], parsed)
         again = run(f'apps_install_bundle "{out}" "{qml}"; echo $app_registry_count')

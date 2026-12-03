@@ -40,6 +40,10 @@ cp "$HERE/../common/components.sh" "$OUT/payload/lib/"
 cp "$HERE/../common/apps.sh" "$OUT/payload/lib/"
 mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps"
 cp "$HERE"/apps/*.app "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps/"
+# The hub tile shows the same icon as the factory tile: one PNG, both places.
+mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component"
+cp -f "$HERE/artifacts/assets/battery/battery_icon_n.png" \
+    "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/"
 
 cp -a "$HERE/artifacts/qml/AppHomeScreen" "$OUT/payload/qml/"
 cp -a "$HERE/artifacts/assets/battery" "$OUT/payload/assets/"

@@ -109,12 +109,15 @@ apps_generate() {
                 _ag_glyph=$(app_field "$_ag_file" glyph)
                 _ag_page=$(app_field "$_ag_file" page)
                 _ag_signal=$(app_field "$_ag_file" signalIcon)
+                _ag_icon=$(app_field "$_ag_file" icon)
                 _ag_line="        { id: \"$_ag_id\", title: \"$_ag_title\", glyph: \"$_ag_glyph\", page: \"$_ag_page\""
                 [ -z "$_ag_detail" ] || _ag_line="$_ag_line, detail: \"$_ag_detail\""
+                [ -z "$_ag_icon" ] || _ag_line="$_ag_line, icon: \"$_ag_icon\""
                 [ "$_ag_signal" = "1" ] && _ag_line="$_ag_line, signalIcon: true"
                 printf '%s },%s\n' "$_ag_line" ""
                 _ag_json_line="  {\"id\":\"$_ag_id\",\"title\":\"$_ag_title\",\"glyph\":\"$_ag_glyph\",\"page\":\"$_ag_page\""
                 [ -z "$_ag_detail" ] || _ag_json_line="$_ag_json_line,\"detail\":\"$_ag_detail\""
+                [ -z "$_ag_icon" ] || _ag_json_line="$_ag_json_line,\"icon\":\"$_ag_icon\""
                 [ "$_ag_signal" = "1" ] && _ag_json_line="$_ag_json_line,\"signalIcon\":true"
                 printf '%s}\n' "$_ag_json_line" >> "$_ag_entries"
             done

@@ -93,6 +93,9 @@ cp "$ROOT/../common/components.sh" "$OUT/payload/lib/"
 cp "$ROOT/../common/apps.sh" "$OUT/payload/lib/"
 mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps"
 cp "$ROOT"/apps/*.app "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps/"
+mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component"
+cp -f "$ROOT/artifacts/assets/wifi/wifi_icon_n.png" \
+    "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/"
 
 cp src/wifi_daemon "$OUT/payload/bin/wifi_daemon"
 # CRDA stand-in: 4.1 asks userspace for the regdomain and this image has no

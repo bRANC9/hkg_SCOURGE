@@ -18,6 +18,9 @@ Item {
     property bool pressActive: false
     property string tileTitle: ""
     property string tileGlyph: ""
+    // The package's own icon (the same PNG the factory tile uses), when the manifest
+    // names one.  Empty means "draw the glyph" - the launcher never invents art.
+    property string tileIcon: ""
     // Optional bus-style illustration for signal/monitor apps.
     property bool signalIcon: false
     signal clicked()
@@ -56,10 +59,19 @@ Item {
         }
         Rectangle { visible: root.signalIcon; x: 12; y: 52; width: 75; height: 2; color: theme.panelBorder }
 
+        Image {
+            anchors.fill: parent
+            anchors.margins: 4
+            visible: root.tileIcon !== ""
+            source: root.tileIcon
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+        }
         SLabel {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 6
+            visible: root.tileIcon === ""
             text: root.tileGlyph
             fontSize: 22
             textColor: theme.textPrimary
