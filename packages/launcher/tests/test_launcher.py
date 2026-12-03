@@ -81,9 +81,12 @@ class Fixture:
                         INSTALL_IO_ROOT=str(self.root),
                         INSTALL_IO_MOUNTS=str(self.root / "proc/mounts"))
 
-    def run(self, restore: bool = False) -> tuple[int, str]:
+    def run(self, restore: bool = False, card_only: bool = False) -> tuple[int, str]:
         script = self.path / ("run_stuff_restore.sh" if restore else "run_stuff.sh")
-        done = subprocess.run(["sh", str(self.usb / script.name)], env=self.env,
+        env = dict(self.env)
+        if card_only:
+            env["LAUNCHER_MODE"] = "card"
+        done = subprocess.run(["sh", str(self.usb / script.name)], env=env,
                               capture_output=True, text=True, timeout=90)
         report = (self.usb / "run_stuff_result.txt").read_text()
         return done.returncode, report
@@ -124,6 +127,20 @@ def main() -> int:
         check("re-running is idempotent (card=already)", "card=already" in report, report)
         check("re-running does not duplicate the card",
               fixture.advanced.read_text().count("SCOURGE_LAUNCHER_CARD_260128") == 1)
+
+        # A whole-file menu variant swap (wifi/tweaks) legitimately replaces the
+        # home screen on a first install; the combo master re-ensures the card with
+        # card.sh afterwards.  Card mode must touch nothing else.
+        before_card = fixture.catalog()
+        (fixture.qml / "HomeScreen/QHMI_HomeScreenMain_Advanced.qml").write_bytes(fixture.original)
+        rc, report = fixture.run(card_only=True)
+        check("card mode puts the card back", rc == 0 and "card=added" in report, report)
+        check("card mode re-adds the marker once",
+              fixture.advanced.read_text().count("SCOURGE_LAUNCHER_CARD_260128") == 1)
+        check("card mode does not touch the app catalog",
+              fixture.catalog() == before_card)
+        card_sh = fixture.usb / "card.sh"
+        check("the payload ships the card step the master calls", card_sh.is_file())
 
         rc, report = fixture.run(restore=True)
         check("restore exits 0 with status=OK", rc == 0 and "status=OK" in report, report)

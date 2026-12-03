@@ -46,8 +46,17 @@ io_init || fail io_init
 trap 'io_restore_root || true' EXIT
 io_settle_root || fail root_read_only
 
+# LAUNCHER_MODE=card -> only re-ensure the carousel card.  The combo master runs
+# this after the last stage, because battery/wifi/tweaks replace the shared menu
+# file with their own variant and a first install has no marker for the guard to
+# protect yet.  Card-only mode touches nothing else.
+LAUNCHER_MODE=${LAUNCHER_MODE:-install}
+
 # --- files -------------------------------------------------------------------
-if [ -d "$QML_DIR" ]; then
+if [ "$LAUNCHER_MODE" = card ]; then
+    qml_state=skipped
+    log "card-only run: host files and the app catalog left untouched"
+elif [ -d "$QML_DIR" ]; then
     io_mkdir "$QML_DIR/HomeScreen" || fail qml_mkdir
     for _f in $NEW_FILES; do
         _src="$PAYLOAD/qml/AppHomeScreen/qml_eco3.0/$_f"

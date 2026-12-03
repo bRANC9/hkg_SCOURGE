@@ -87,6 +87,11 @@ the OEM menu files:
    manifest-driven `ScourgeAppsRegistry`, the one tile face (`component/STile.qml`),
    `apps_generate` (`packages/common/apps.sh`) and the only injected block,
    `SCOURGE_LAUNCHER_CARD_260128` (it migrates the three cand-era markers).
+   The launcher runs **first** in a combo (it is the host every package registers
+   into), and its card is re-ensured **after the last stage** by
+   `combo/launcher/card.sh`: on a first install the live file carries no SCOURGE
+   marker yet, so the wifi/tweaks variant swap legitimately replaces it and the card
+   would otherwise be gone until a second run.
 2. **Done:** an app ships `apps/<id>.app` (id, title, detail, glyph, page, component,
    order, signalIcon). `battery`, `wifi` (two apps), `ambient`, `fake-engine` and
    `cand` ship one; their installers call `apps_install_bundle`, which registers the

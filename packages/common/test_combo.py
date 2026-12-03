@@ -155,7 +155,11 @@ exit 0
                CLEANUP_PROC_ROOT=str(root / "proc"),
                md5sum=shutil.which("md5sum") or "md5sum")
     subprocess.run(["sh", str(packages / "compose.sh"), str(tree), "wifi1b,tweaks,wifi,battery"], env=env, check=True, capture_output=True)
-    assert 'STOPS_WIFI_BAKED="1"' in (tree / "run_stuff.sh").read_text()
+    master_text = (tree / "run_stuff.sh").read_text()
+    assert 'STOPS_WIFI_BAKED="1"' in master_text
+    # The launcher runs first (app host); its card is re-ensured after the stages.
+    assert "ensure_launcher_card" in master_text, "the master lost the launcher card step"
+    assert "launcher_card=status=" in master_text
     # A battery,tweaks-only bundle must leave a working WiFi app alone.
     tree_bt = root / "tree-bt"
     tree_bt.mkdir()
