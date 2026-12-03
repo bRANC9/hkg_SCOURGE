@@ -142,6 +142,24 @@ def main() -> int:
         card_sh = fixture.usb / "card.sh"
         check("the payload ships the card step the master calls", card_sh.is_file())
 
+        # A unit installed with the cand-era block carries the old marker INSIDE the
+        # block that has to be replaced; the count check used to reject every such
+        # migration ("unexpected old marker count", 2026-12-03 in the car).
+        legacy = (fixture.advanced.read_text()
+                  .replace("SCOURGE_LAUNCHER_CARD_260128", "SCOURGE_APPS_CAROUSEL_260128"))
+        legacy = legacy.replace("SCOURGE_APPS_CAROUSEL_260128",
+                                "CAND_CARD_260128 SCOURGE_APPS_CAROUSEL_260128", 1)
+        (fixture.qml / "HomeScreen/QHMI_HomeScreenMain_Advanced.qml").write_text(legacy)
+        rc, report = fixture.run(card_only=True)
+        migrated = (fixture.qml / "HomeScreen/QHMI_HomeScreenMain_Advanced.qml").read_text()
+        check("a predecessor block migrates instead of failing",
+              rc == 0 and "card=added" in report, report)
+        check("the migration leaves exactly one hub block",
+              migrated.count("ScourgeAppsPage") == migrated.count("ScourgeAppsPage")
+              and migrated.count("SCOURGE_LAUNCHER_CARD_260128") == 1, migrated.count("SCOURGE_LAUNCHER_CARD_260128"))
+        check("the migration keeps the braces balanced",
+              migrated.count("{") == migrated.count("}"))
+
         rc, report = fixture.run(restore=True)
         check("restore exits 0 with status=OK", rc == 0 and "status=OK" in report, report)
         check("restore reverts the card", fixture.advanced.read_bytes() == fixture.original,

@@ -85,12 +85,24 @@ Item {
     // launcher: installers only register a manifest, never a dispatch branch.
     Loader {
         id: appLoader
-        anchors.fill: parent
+        // The OEM overlay slot, and every SCOURGE page is written for it:
+        //   y: MENU_BAR_Y, height: DEVICE_HEIGHT - MENU_BAR_Y
+        // (see the WifiPage/BatteryPage roots, and the block the installers inject
+        // into the Advanced file).  Filling from y=0 put the app's own header band
+        // under the factory menu bar - "a képernyő tetején a header belelóg"
+        // (2026-12-03, in the car).
+        y: ConstantModel.MENU_BAR_Y
+        width: parent.width
+        height: parent.height - ConstantModel.MENU_BAR_Y
         z: 10
         active: root.activeApp !== null
         source: root.activeApp ? root.activeApp.page : ""
         onLoaded: {
             if (!item) return
+            // The launcher owns the header band: a hosted page must not draw its own
+            // back row / header (WifiPage and BatteryPage key their own header on
+            // this property).
+            if (typeof item.launcherManaged !== "undefined") item.launcherManaged = true
             if (typeof item.open === "function") item.open()
             else item.visible = true // Compatibility with pages that open themselves.
         }

@@ -125,9 +125,19 @@ if grep -q "$OLD_MARKER" "$FILE" 2>/dev/null ||
     grep -q -F "ScourgeAppsPage" "$TMP" || { rm -f "$TMP"; echo "launcher component missing" >&2; exit 4; }
     grep -q -F "scourgeHubPageCount" "$TMP" || { rm -f "$TMP"; echo "dynamic page count missing" >&2; exit 4; }
     grep -q -F "appendScourgePages" "$TMP" || { rm -f "$TMP"; echo "page-list wiring missing" >&2; exit 4; }
-    _old=$(grep -c -F "$OLD_MARKER" "$FILE" 2>/dev/null || true)
+    # The old marker usually lives INSIDE the block being replaced (the block's own
+    # header comment carries it), so comparing the whole-file counts rejects every
+    # real migration - it failed exactly this way in the car on 2026-12-03
+    # ("unexpected old marker count").  Compare what survives outside the replaced
+    # range instead.
+    _old_total=$(grep -c -F "$OLD_MARKER" "$FILE" 2>/dev/null || true)
+    _old_inside=$({ head -n "$end_line" "$FILE" | tail -n +"$start_line"; } 2>/dev/null | grep -c -F "$OLD_MARKER" || true)
+    case "$_old_total" in ''|*[!0-9]*) _old_total=0 ;; esac
+    case "$_old_inside" in ''|*[!0-9]*) _old_inside=0 ;; esac
     _new=$(grep -c -F "$OLD_MARKER" "$TMP" 2>/dev/null || true)
-    [ "$_old" -eq "$_new" ] || { rm -f "$TMP"; echo "unexpected old marker count" >&2; exit 4; }
+    case "$_new" in ''|*[!0-9]*) _new=0 ;; esac
+    [ $((_old_total - _old_inside)) -eq "$_new" ] || {
+        rm -f "$TMP"; echo "unexpected old marker count (outside the block: $((_old_total - _old_inside)), new: $_new)" >&2; exit 4; }
     delta() {
         _o=$(sed -e 's://.*$::' -e 's:"[^"]*"::g' "$1" | grep -o '{' | wc -l | tr -d ' ')
         _c=$(sed -e 's://.*$::' -e 's:"[^"]*"::g' "$1" | grep -o '}' | wc -l | tr -d ' ')

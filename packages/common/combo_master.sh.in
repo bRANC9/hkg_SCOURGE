@@ -18,6 +18,16 @@ INSTALL_IO_MD5="@@INSTALL_IO_MD5@@"
 BOOT_PROFILE_MD5="@@BOOT_PROFILE_MD5@@"
 STANDALONE_MARKER_MD5="@@STANDALONE_MD5@@"
 STAGE_ORDER="@@ORDER_SPACES@@"
+# The launcher owns the app hub and its carousel card.  A package that carries its
+# own predecessor of that card must stand down when the launcher is part of this
+# bundle: otherwise a card lands before the launcher's own card step, which then
+# takes its migration path and fails with "anchors missing" (2026-12-03, in the
+# car).  Exported once so every stage sees the same answer.
+case " $STAGE_ORDER " in
+    *" launcher "*) SCOURGE_LAUNCHER_IN_BUNDLE=1 ;;
+    *) SCOURGE_LAUNCHER_IN_BUNDLE=0 ;;
+esac
+export SCOURGE_LAUNCHER_IN_BUNDLE
 # <md5> <relative path>, one per installer: the bytes this master expects.
 STAGE_DIGESTS="
 @@STAGE_DIGESTS@@
@@ -802,13 +812,17 @@ ensure_launcher_card(){
         *" launcher "*) ;;
         *) return 0 ;;
     esac
-    if USB_DIR="$COMBO/launcher" SCOURGE_STICK_DIR="$STICK_DIR" STICK_ROOT="$STICK_DIR" \
-        sh "$COMBO/launcher/card.sh" >> "$LOG" 2>&1; then
-        echo "launcher_card=status=OK" >> "$STAGES_LOG"
-    else
-        echo "launcher_card=status=FAIL (no hub card; re-run MODE=launcher)" >> "$STAGES_LOG"
-        log "WARNING: the launcher card could not be re-ensured"
-    fi
+    USB_DIR="$COMBO/launcher" SCOURGE_STICK_DIR="$STICK_DIR" STICK_ROOT="$STICK_DIR" \
+        sh "$COMBO/launcher/card.sh" >> "$LOG" 2>&1
+    # exit 0 is not the verdict: the stage reports card=added|already|unavailable|...
+    # "unavailable" means this firmware's home file has different anchors and nothing
+    # was written, which must not pass as success (2026-12-03, in the car).
+    _lc_state=$(sed -n 's/.*card=\([a-z_]*\).*/\1/p' "$COMBO/launcher/run_stuff_result.txt" 2>/dev/null | tail -n 1)
+    case "${_lc_state:-none}" in
+        added|already|skipped) echo "launcher_card=status=OK state=${_lc_state}" >> "$STAGES_LOG" ;;
+        *) echo "launcher_card=status=FAIL state=${_lc_state:-none} (see $COMBO/launcher/run_stuff_result.txt)" >> "$STAGES_LOG"
+           log "WARNING: the launcher card was not added (state=${_lc_state:-none})" ;;
+    esac
     return 0
 }
 case "$MODE" in

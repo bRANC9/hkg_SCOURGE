@@ -113,7 +113,9 @@ else
         card_state=already
         log "card: already present"
     else
-        io_backup_begin "$RW_DIR/backup" || fail backup_alloc
+        # The stage before us may have restored the root read-only again.
+        io_ensure_rw >> "$LOG" 2>&1 || true
+        io_backup_begin "$RW_DIR/backup" || log "card: backup alloc failed (the patcher keeps its own)"
         io_copy "$_cur" "$IO_BACKUP_DIR/HomeScreen/QHMI_HomeScreenMain_Advanced.qml" \
             || log "card: pre-injection backup failed (continuing, the patcher keeps its own)"
         io_backup_ensure_latest "$RW_DIR/backup" "$IO_BACKUP_DIR" || true
