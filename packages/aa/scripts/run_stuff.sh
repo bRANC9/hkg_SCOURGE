@@ -43,12 +43,80 @@ fi
 log "=== AA bootstrap install start ==="
 [ -f "$PAYLOAD/bin/libaa_bootstrap.so" ] || fail "payload missing bin/libaa_bootstrap.so"
 
+tls_identity=none
+tls_source="$PAYLOAD/aa/tls"
+if [ -e "$tls_source/headunit.crt" ] || [ -e "$tls_source/headunit.key" ]; then
+    [ -s "$tls_source/headunit.crt" ] && [ -s "$tls_source/headunit.key" ] || fail "incomplete TLS identity payload"
+    mkdir -p "$RW_DIR/tls" || fail "cannot create TLS identity directory"
+    tls_cert_tmp="$RW_DIR/tls/.headunit.crt.$$"
+    tls_key_tmp="$RW_DIR/tls/.headunit.key.$$"
+    cp -f "$tls_source/headunit.crt" "$tls_cert_tmp" || fail "cannot stage TLS certificate"
+    cp -f "$tls_source/headunit.key" "$tls_key_tmp" || fail "cannot stage TLS private key"
+    chmod 644 "$tls_cert_tmp" || fail "cannot set TLS certificate mode"
+    chmod 600 "$tls_key_tmp" || fail "cannot protect TLS private key"
+    mv -f "$tls_cert_tmp" "$RW_DIR/tls/headunit.crt" || fail "cannot install TLS certificate"
+    mv -f "$tls_key_tmp" "$RW_DIR/tls/headunit.key" || fail "cannot install TLS private key"
+    tls_identity=installed
+    log "installed external head-unit TLS identity; key permissions=600"
+fi
+
+tls_compat=disabled
+tls_compat_marker="$RW_DIR/AASDK_COMPAT"
+tls_compat_installed="$RW_DIR/AASDK_COMPAT_INSTALLED"
+if [ -f "$STICK_ROOT/aa_aasdk_compat" ] || [ -f "$USB_DIR/aa_aasdk_compat" ]; then
+    if [ ! -f "$tls_compat_marker" ]; then
+        : > "$tls_compat_marker" || fail "cannot enable AASDK TLS compatibility marker"
+        chmod 600 "$tls_compat_marker" 2>/dev/null || true
+        : > "$tls_compat_installed" || fail "cannot record AASDK marker ownership"
+    fi
+    tls_compat=enabled
+elif [ -f "$tls_compat_marker" ]; then
+    tls_compat=preexisting
+fi
+
+sessiond=none
+if [ -e "$PAYLOAD/bin/aa_sessiond" ]; then
+    # The HU may mount USB media with noexec; the daemon is copied to /rw_data and chmodded there.
+    [ -f "$PAYLOAD/bin/aa_sessiond" ] && [ -s "$PAYLOAD/bin/aa_sessiond" ] || fail "target aa_sessiond payload missing or empty"
+    sessiond_tmp="$RW_DIR/bin/.aa_sessiond.$$"
+    cp -f "$PAYLOAD/bin/aa_sessiond" "$sessiond_tmp" || fail "cannot stage target aa_sessiond"
+    chmod 755 "$sessiond_tmp" || fail "cannot set target aa_sessiond mode"
+    mv -f "$sessiond_tmp" "$RW_DIR/bin/aa_sessiond" || fail "cannot install target aa_sessiond"
+    sessiond=installed
+    log "installed target aa_sessiond dormant; no process started"
+elif [ -x "$RW_DIR/bin/aa_sessiond" ]; then
+    sessiond=preserved
+fi
+
+# An armed unit may already have the shim mapped by running processes.
+# Never truncate that inode; publish a verified new file in the same directory.
+shim_payload="$PAYLOAD/bin/libaa_bootstrap.so"
+shim_path="$RW_DIR/bt/libaa_bootstrap.so"
+shim_digest() (
+    digest=$(md5sum "$1") || exit 1
+    printf '%s\n' "${digest%% *}"
+)
+replace_shim() (
+    staged=$(mktemp "$RW_DIR/bt/.libaa_bootstrap.XXXXXX") || exit 1
+    trap 'rm -f "$staged"' EXIT
+    cp -f "$shim_payload" "$staged" &&
+        [ "$(shim_digest "$staged")" = "$md5_after" ] &&
+        chmod 755 "$staged" &&
+        mv -f "$staged" "$shim_path"
+)
+[ ! -d "$shim_path" ] || fail "libaa_bootstrap.so destination is a directory"
+md5_after=$(shim_digest "$shim_payload") || fail "cannot read payload libaa_bootstrap.so"
 md5_before=""
-[ -f "$RW_DIR/bt/libaa_bootstrap.so" ] && md5_before=$(md5sum "$RW_DIR/bt/libaa_bootstrap.so" 2>/dev/null | cut -d' ' -f1)
-cp -f "$PAYLOAD/bin/libaa_bootstrap.so" "$RW_DIR/bt/libaa_bootstrap.so" || fail "cannot copy libaa_bootstrap.so"
-chmod 755 "$RW_DIR/bt/libaa_bootstrap.so" 2>/dev/null || true
-md5_after=$(md5sum "$RW_DIR/bt/libaa_bootstrap.so" 2>/dev/null | cut -d' ' -f1)
-[ -n "$md5_after" ] || fail "installed shim is unreadable"
+if [ -f "$shim_path" ]; then
+    md5_before=$(shim_digest "$shim_path") || fail "cannot read installed libaa_bootstrap.so"
+fi
+if [ "$md5_before" = "$md5_after" ]; then
+    chmod 755 "$shim_path" || fail "cannot set installed libaa_bootstrap.so mode"
+    log "shim unchanged; keeping the installed file"
+else
+    replace_shim || fail "cannot stage and replace libaa_bootstrap.so"
+    log "shim verified and replaced atomically"
+fi
 
 [ -f "$PAYLOAD/docs/README.txt" ] && cp -f "$PAYLOAD/docs/README.txt" "$RW_DIR/README.txt" 2>/dev/null || true
 for helper in aa-vbtd-wrapper.sh aa-disarm.sh aa-arm-now.sh aa-popup-choice.sh; do
@@ -56,6 +124,15 @@ for helper in aa-vbtd-wrapper.sh aa-disarm.sh aa-arm-now.sh aa-popup-choice.sh; 
     cp -f "$PAYLOAD/bin/$helper" "$RW_DIR/bin/$helper" || fail "cannot copy $helper"
     chmod 755 "$RW_DIR/bin/$helper" 2>/dev/null || true
 done
+# The wireless probe is a diagnostic, not part of the install contract: an older
+# payload without it must not fail the stage.
+if [ -f "$PAYLOAD/bin/aa_wireless_probe.sh" ]; then
+    cp -f "$PAYLOAD/bin/aa_wireless_probe.sh" "$RW_DIR/bin/aa_wireless_probe.sh" \
+        && chmod 755 "$RW_DIR/bin/aa_wireless_probe.sh" 2>/dev/null || true
+    log "aa_wireless_probe.sh installed to $RW_DIR/bin"
+else
+    log "aa_wireless_probe.sh not in the payload (diagnostic skipped)"
+fi
 if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
     cp -f "$PAYLOAD/lib/install_io.sh" "$RW_DIR/lib/install_io.sh" 2>/dev/null || true
 fi
@@ -85,7 +162,8 @@ if [ -f "$STICK_ROOT/aa_arm" ] || [ -f "$USB_DIR/aa_arm" ] || [ -f "$RW_DIR/ARME
     boot_script="$ETC_DIR/setup_bt_patchram.sh"
     [ -f "$boot_script" ] || fail "aa_arm requested but $boot_script is missing"
     if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
-        io_init || fail "cannot inspect the root mount"
+        # Reuse the initial mount state if the chooser already opened root RW.
+        [ "${IO_ACTIVE:-0}" = 1 ] || io_init || fail "cannot inspect the root mount"
         io_settle_root || fail "root did not become writable"
     fi
     ld_preload="$ETC_DIR/ld.so.preload"
@@ -171,13 +249,19 @@ root.  Manual activation environment (parked car only):
   LD_PRELOAD=/rw_data/aa/bt/libaa_bootstrap.so
 EOF
 fi
+if [ "$sessiond" = installed ]; then
+    printf '\nThe target aa_sessiond was installed; it starts only after phone WPP and a ready AP.\n' >> "$RW_DIR/ACTIVATION.txt"
+fi
+if [ "$tls_compat" = enabled ]; then
+    printf 'AASDK compatibility is explicitly enabled; phone-server certificate verification is disabled.\n' >> "$RW_DIR/ACTIVATION.txt"
+fi
 
 for f in aa_guard.log aa_bootstrap.log aa_arm_now.log; do
     [ ! -f "$RW_DIR/$f" ] || cp -f "$RW_DIR/$f" "$USB_DIR/$f" 2>/dev/null || true
 done
 
 log "installed: $RW_DIR/bt/libaa_bootstrap.so md5=$md5_after previous=${md5_before:-none} armed=$armed"
-result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=$armed" "select=$select_patched" "popup_surface=$popup_surface"
+result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=$armed" "select=$select_patched" "popup_surface=$popup_surface" "tls_identity=$tls_identity" "tls_compat=$tls_compat" "sessiond=$sessiond"
 
 reboot_requested=no
 armed_now=no
