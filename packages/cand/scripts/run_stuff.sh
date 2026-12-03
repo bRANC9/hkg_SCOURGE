@@ -93,7 +93,13 @@ cand_inject() {
   }
 
 launcher_owned=0
-if [ -f "$QML_DIR/$ADV" ] && grep -q "SCOURGE_LAUNCHER_CARD_260128" "$QML_DIR/$ADV" 2>/dev/null; then
+if [ "${SCOURGE_LAUNCHER_IN_BUNDLE:-0}" = 1 ]; then
+    # The launcher package is part of this bundle: it installs the hub files and its
+    # own card after the stages.  Adding the cand-era card here would send the
+    # launcher's card step into its migration path (and fail), so stand down.
+    launcher_owned=1
+    log "launcher: launcher stage present in this bundle; installing only the CAN page and tile"
+elif [ -f "$QML_DIR/$ADV" ] && grep -q "SCOURGE_LAUNCHER_CARD_260128" "$QML_DIR/$ADV" 2>/dev/null; then
     launcher_owned=1
     log "launcher: the SCOURGE launcher owns the app hub; installing only the CAN page and tile"
 fi
