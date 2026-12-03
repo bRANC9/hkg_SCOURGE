@@ -119,7 +119,7 @@ if [ -d "$QML_DIR" ]; then
             if [ -f "$PAYLOAD/lib/apps.sh" ]; then
                 . "$PAYLOAD/lib/apps.sh"
                 if apps_install_bundle "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0" "$QML_DIR"; then
-                    echo "apps: launcher catalog regenerated (app_bundle_registered registered, $app_registry_count listed)" >> "$LOG"
+                    echo "apps: launcher catalog regenerated ($app_bundle_registered registered, $app_registry_count listed)" >> "$LOG"
                 else
                     echo "WARNING: launcher catalog regeneration failed" >> "$LOG"
                 fi
