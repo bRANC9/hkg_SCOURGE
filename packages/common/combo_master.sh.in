@@ -380,7 +380,11 @@ finalize_run(){
     fi
     capture_app_launcher_diag
     result "$_final_status"
-    printf 'diagnostics=complete\nusb_ready=1\ncompletion_beeps=5\n' >> "$USB_DIR/run_stuff_result.txt" 2>/dev/null || true
+    if [ "$_final_rc" -eq 0 ]; then
+        printf 'diagnostics=complete\nusb_ready=1\ncompletion_beeps=5\n' >> "$USB_DIR/run_stuff_result.txt" 2>/dev/null || true
+    else
+        printf 'diagnostics=complete\nusb_ready=1\ncompletion_beeps=3 pattern=failure\n' >> "$USB_DIR/run_stuff_result.txt" 2>/dev/null || true
+    fi
     cp -f "$USB_DIR/run_stuff_result.txt" "$RW_DIR/result.txt" 2>/dev/null || true
     log "finalize: status=$_final_status rc=$_final_rc"
     log "beep: final five-tone completion signal"
@@ -389,7 +393,12 @@ finalize_run(){
     # five tones entirely - the 2026-12-03 16:26 run logged the completion line and
     # then never reached beep_n.  Data still lands afterwards; the tones are the part
     # the driver notices.
-    beep_n 5 || true
+    if [ "$_final_rc" -eq 0 ]; then
+        beep_n 5 || true
+    else
+        # A failed run must not sound like a successful one.
+        beep_fail || true
+    fi
     publish_logs
     sync
     rm -rf "$RUN_LOCK" 2>/dev/null || true
@@ -548,6 +557,19 @@ record_stage_digest(){
 # context as the working micom client (the floor rule allows
 # "_ App::micommanager rwx---").  Beeps are strictly non-fatal.
 BEEP_DBUS="$RW_DIR/bin/dbus-send"
+# Failure signal: three slow tones from the start-tone file, so a failed run cannot
+# be mistaken for a good one by ear (the completion signal is five).  Distinct
+# rhythm and timbre, no new asset needed.
+beep_fail(){
+    log "beep: three-tone failure signal"
+    _bf_i=0
+    while [ "$_bf_i" -lt 3 ]; do
+        beep_once 1
+        _bf_i=$((_bf_i + 1))
+        [ "$_bf_i" -lt 3 ] && { sleep 1 2>/dev/null || sleep 1; }
+    done
+    return 0
+}
 beep_init(){
     [ -x "$BEEP_DBUS" ] && return 0
     _src=/usr/bin/dbus-send
