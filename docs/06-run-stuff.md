@@ -148,6 +148,13 @@ selection is a file, not a rebuild:
 | `wifi` | one package, reinstall/update only (the older aliases still work) |
 | `wifi,tweaks` / `wifi tweaks` | exactly these, in the order given; a name with no `combo/<name>/stage.sh` is reported `status=missing` and the rest still run |
 | `restore` | the reverse-order restore of every package |
+Diagnostics are pruned on every run: the newest 10 `combo_export_*.log`,
+`aa_*_probe.txt` and `/rw_data/boot_profile/*.txt` survive, `wifi_logs_*` /
+`bt_logs_*` keep the newest 6, `/rw_data/combo/*.log` the newest 10; below 32 MB
+free on `/rw_data` only 3 are kept. `MODE=clean` prunes to 5. `SCOURGE_KEEP_DIAGNOSTICS`
+overrides the count. (Installers already bound their own backups — restore point plus
+two snapshots — so this covers the diagnostics only.)
+
 | `clean` / `reinstall` | **fresh install**: restores every package in reverse order first (back to the OEM home screen), clears the stage-skip ledger, then installs the whole bundle in order. Use it when a unit ended up in an unexplainable state — it erases the accumulated injection history (migrated blocks, leftover wiring, pages of a package that later stood down) and leaves a deterministic install |
 
 A list run never touches a package it does not name: no reinstall, no deletion, no
