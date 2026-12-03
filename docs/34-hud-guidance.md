@@ -70,7 +70,32 @@ dropped while the foreign guidance is active; a reboot restores stock behaviour.
 4. **AA side**: feed `aa_bridge_runtime`'s HUD queue into that writer, so the AA
    navigation channel finally has a delivery path.
 
-## 5. Open questions (car)
+## 5. Getting the layout: `micom_tap` (read-only)
+
+`packages/battery/src/micom_tap.c` (shipped in the battery payload, dormant) opens
+`/dev/ttyS1` **read only** — it can never write a byte, so it cannot disturb the
+navigation, the cluster or the micom — decodes both wire forms, verifies the XOR and
+logs one line per frame with the id, its provisional name (`maneuver`,
+`turn-distances`, `distance-bar`, `dest-eta`, `text`, `lane-*`,
+`station-event`, `route-metadata`) and the raw payload.
+
+Run it on a drive where the **factory navigation guides**:
+
+```
+# stick root: drop a file named "hud_tap"  (HUD_TAP_SECS caps the run, default 120)
+# after the run the stick carries hud_tap.txt
+/ ```
+
+`station-event`/`route-metadata` in that log are the preheat pair — the factory nav
+sends `0x0C7 (2,3)` when it starts a route, which is exactly what our battery
+preconditioning does on purpose (docs/07).  Comparing the two is a free check of that
+code path.
+
+`micom_tap` also works offline: `--input <dump>` replays a byte dump, and
+`packages/battery/tests/test_micom_tap.py` pins both wire forms, the checksum
+rejection, resync after garbage and the `--limit` stop.
+
+## 6. Open questions (car)
 
 - Does the unit's HUD accept the frames while the factory nav is idle, or does it
   need an active route state first?
