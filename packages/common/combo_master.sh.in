@@ -824,8 +824,23 @@ case "$MODE" in
           run_stage "$_s" "$COMBO/$_s/stage.sh" || true
       done ;;
   restore)
-      _restore_order=$(printf '%s\n' "$STAGE_ORDER" | awk '{for(i=NF;i>0;i--) printf "%s%s", $i, (i>1?" ":"")}')
+      # Reverse order without awk: the unit's awk aborts, and this runs there.
+      _restore_order=""
+      for _s in $STAGE_ORDER; do _restore_order="$_s $_restore_order"; done
       for s in $_restore_order; do run_stage "restore_$s" "$COMBO/$s/restore.sh" || true; done ;;
+  clean|reinstall)
+      # Fresh install: put every package back to its OEM state first, then install
+      # the whole bundle.  This is the only mode that erases the accumulated
+      # injection history (a migrated card block, leftover wiring, pages from a
+      # package that later stood down), so the result is deterministic and a unit
+      # that ended up in an unexplainable state comes back in one run.
+      _clean_order=""
+      for _s in $STAGE_ORDER; do _clean_order="$_s $_clean_order"; done
+      log "clean: restoring every stage in reverse order first"
+      for s in $_clean_order; do run_stage "restore_$s" "$COMBO/$s/restore.sh" || true; done
+      rm -rf "$LEDGER" 2>/dev/null || true
+      log "clean: ledger cleared, installing the bundle"
+      for s in $STAGE_ORDER; do run_stage "$s" "$COMBO/$s/stage.sh" || break; done ;;
   *)
       _single_found=0
       for _s in $STAGE_ORDER; do [ "$MODE" = "$_s" ] && _single_found=1; done

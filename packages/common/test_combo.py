@@ -159,6 +159,9 @@ exit 0
     assert 'STOPS_WIFI_BAKED="1"' in master_text
     # The launcher runs first (app host); its card is re-ensured after the stages.
     assert "ensure_launcher_card" in master_text, "the master lost the launcher card step"
+    # A fresh install must restore first (reverse) and only then install.
+    assert "clean|reinstall)" in master_text, "the master lost the clean-install mode"
+    assert "ledger cleared" in master_text
     assert "launcher_card=status=" in master_text
     # A battery,tweaks-only bundle must leave a working WiFi app alone.
     tree_bt = root / "tree-bt"

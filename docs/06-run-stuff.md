@@ -148,6 +148,7 @@ selection is a file, not a rebuild:
 | `wifi` | one package, reinstall/update only (the older aliases still work) |
 | `wifi,tweaks` / `wifi tweaks` | exactly these, in the order given; a name with no `combo/<name>/stage.sh` is reported `status=missing` and the rest still run |
 | `restore` | the reverse-order restore of every package |
+| `clean` / `reinstall` | **fresh install**: restores every package in reverse order first (back to the OEM home screen), clears the stage-skip ledger, then installs the whole bundle in order. Use it when a unit ended up in an unexplainable state — it erases the accumulated injection history (migrated blocks, leftover wiring, pages of a package that later stood down) and leaves a deterministic install |
 
 A list run never touches a package it does not name: no reinstall, no deletion, no
 service churn, and the evidence-gated removed-WiFi cleanup stays off (it is `all`-only).

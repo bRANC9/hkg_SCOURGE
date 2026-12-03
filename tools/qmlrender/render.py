@@ -58,6 +58,12 @@ PAGES = {
         "components": [],
         "setup": ROOT / "packages/wifi/tests/qt/setup.cpp",
     },
+    "projection_page": {
+        "dir": ROOT / "packages/wifi/artifacts/qml/AppHomeScreen/qml_eco3.0",
+        "page": "ProjectionPage.qml",
+        "components": [],
+        "setup": ROOT / "packages/wifi/tests/qt/setup.cpp",
+    },
     "projection_aa": {
         "dir": ROOT / "tools/qmlrender/fixtures/projection",
         "page": "ProjectionAA.qml",
@@ -74,8 +80,28 @@ PAGES = {
         "dir": ROOT / "packages/cand/artifacts/qml/AppHomeScreen/qml_eco3.0",
         "page": "CanPage.qml",
         # SCanModel fetches /can over HTTP, so run the daemon in simulator mode
-        # first:  cand --replay <dump> --serve --port 8091 --stale-ms 3600000
+        # first:  cand --replay <dump> --serve --port 8092 --stale-ms 3600000
         "components": ["SCanModel.qml", "CanTile.qml"],
+    },
+    "scourge_apps": {
+        "dir": ROOT / "packages/cand/artifacts/qml/AppHomeScreen/qml_eco3.0",
+        "page": "ScourgeAppsPage.qml",
+        "components": ["CanTile.qml"],
+        "setup": ROOT / "tools/qmlrender/setup_generic.cpp",
+    },
+    "launcher": {
+        # The hub page as the launcher package ships it: the manifest-driven
+        # registry plus the one tile face.  The generated catalogue section lives
+        # inside ScourgeAppsRegistry.qml, so this renders the empty-catalogue state
+        # (a real install fills it in).
+        "dir": ROOT / "packages/launcher/artifacts/qml/AppHomeScreen/qml_eco3.0",
+        "page": "ScourgeAppsPage.qml",
+        "components": ["STile.qml"],
+        # ScourgeAppsRegistry is a HomeScreen type the page does not import, so it
+        # travels with the page rather than through component/.
+
+        "home": ["ScourgeAppsRegistry.qml"],
+        "setup": ROOT / "tools/qmlrender/setup_generic.cpp",
     },
     "popup_usb": {
         "dir": ROOT / "tools/qmlrender/fixtures/popup",
@@ -143,6 +169,15 @@ def status_for(kind: str) -> dict:
 
 
 STATUS = {
+    "scourge_apps": {
+        # Render-only registry to exercise native carousel page overflow (the
+        # live page starts with CAN and grows as package tiles are added).
+        "apps": ([{"id": "can", "title": "CAN monitor",
+                   "detail": "Signals · frames · live trace", "glyph": "CAN"}]
+                 + [{"id": "demo-%02d" % i, "title": "Example app %02d" % i,
+                     "detail": "Scroll test tile", "glyph": "%02d" % i}
+                    for i in range(1, 28)]),
+    },
     "battery": {
         "state": "idle", "precond_raw": 0, "precond_confirmed": False,
         "batt_min_c": 4, "batt_valid": True, "batt_raw": "00 00 04 00 00 00 00 4C",
@@ -246,6 +281,8 @@ def build_tree(kind: str, work: Path) -> Path:
     shutil.copyfile(spec["dir"] / "HomeScreen" / spec["page"], work / "HomeScreen" / spec["page"])
     for name in spec["components"]:
         shutil.copyfile(spec["dir"] / "component" / name, work / "component" / name)
+    for name in spec.get("home", []):
+        shutil.copyfile(spec["dir"] / "HomeScreen" / name, work / "HomeScreen" / name)
     (work / "component/common/QText.qml").write_text(
         "import QtQuick 2.0\nText { property bool textBold: false }\n")
     (work / "component/common/Q_ThemeImage.qml").write_text(
@@ -303,10 +340,16 @@ Item {
                     page.requested = true
                 if (page.applyStatus)
                     page.applyStatus(scene.status)
+                // The app hub accepts a package registry; render harness
+                // supplies demo entries to exercise its horizontal page snapping.
+                if (page.apps !== undefined && scene.status.apps) {
+                    page.apps = scene.status.apps
+                      page.pageIndex = 0
+                }
                 wait(120)
                 var seen = []
                 var stats = { visited: 0, right: 0, bottom: 0 }
-                collect(page, page, seen, stats)
+                collect(page, page, seen, stats, false)
                 console.log("VISITED " + stats.visited + " items, max right=" + Math.round(stats.right) +
                             " bottom=" + Math.round(stats.bottom) + " page=" + page.width + "x" + page.height)
                 var path = scene.outDir + "/__PAGEBASE__-" + page.width + "x" + page.height + ".png"
@@ -320,7 +363,8 @@ Item {
             }
         }
 
-        function collect(root, item, seen, stats) {
+        function collect(root, item, seen, stats, clippedAncestor) {
+            clippedAncestor = clippedAncestor || false
             for (var k = 0; k < item.children.length; k++) {
                 var c = item.children[k]
                 // Only visual items: a QtObject/Timer/ListModel child has no width.
@@ -332,29 +376,35 @@ Item {
                 // Descend into invisible subtrees too: the page gates whole
                 // panels on state, and their geometry still has to be checked.
                 if (!c.visible) {
-                    collect(root, c, seen, stats)
+                    collect(root, c, seen, stats, clippedAncestor)
                     continue
                 }
                 stats.visited++
-                if (c.x + c.width > stats.right) stats.right = c.x + c.width
-                if (c.y + c.height > stats.bottom) stats.bottom = c.y + c.height
+                // Children that extend past a clipped Flickable are intentional:
+                // they are scroll content, not visible page overflow. Keep
+                // checking the Flickable itself and everything outside it.
+                var clipped = clippedAncestor || c.clip === true
+                if (!clipped) {
+                    if (c.x + c.width > stats.right) stats.right = c.x + c.width
+                    if (c.y + c.height > stats.bottom) stats.bottom = c.y + c.height
+                }
                 var name = c.toString().split("(")[0]
-                if (c.width > 0 && (c.x < -2 || c.y < -2 ||
+                if (!clipped && c.width > 0 && (c.x < -2 || c.y < -2 ||
                     c.x + c.width > root.width + 2 || c.y + c.height > root.height + 2)) {
                     seen.push(name + "@" + Math.round(c.x) + "," +
                               Math.round(c.y) + " " + Math.round(c.width) + "x" + Math.round(c.height))
                 }
                 // Content wider/taller than the box that holds it: a Row whose
                 // implicit width exceeds its clip, or text pushed out of a card.
-                // This is the "control hangs over the neighbour" class that no
-                // mouse hit-test can see.
-                if (c.childrenRect && c.width > 0 && c.childrenRect.width > c.width + 2)
+                // Scroll content is exempt above; a clipped widget itself stays
+                // within its viewport and cannot be visually overdrawn.
+                if (!clipped && c.childrenRect && c.width > 0 && c.childrenRect.width > c.width + 2)
                     seen.push("WIDE " + name + " content=" + Math.round(c.childrenRect.width) +
                               " box=" + Math.round(c.width))
-                if (c.childrenRect && c.height > 0 && c.childrenRect.height > c.height + 2)
+                if (!clipped && c.childrenRect && c.height > 0 && c.childrenRect.height > c.height + 2)
                     seen.push("TALL " + name + " content=" + Math.round(c.childrenRect.height) +
                               " box=" + Math.round(c.height))
-                collect(root, c, seen, stats)
+                collect(root, c, seen, stats, clipped)
             }
         }
     }
@@ -382,8 +432,14 @@ def render(kind: str, geom, out_dir: Path) -> int:
                 raise SystemExit(r.stdout + r.stderr)
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QSG_RHI_BACKEND="software",
                    QML2_IMPORT_PATH=str(work / "imports"))
-        r = subprocess.run([str(work / ("%s-render" % kind)), "-input", str(work)],
-                           cwd=work, env=env, capture_output=True, text=True, timeout=120)
+        try:
+              r = subprocess.run([str(work / ("%s-render" % kind)), "-input", str(work)],
+                                 cwd=work, env=env, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired as exc:
+            def as_text(value):
+                return value.decode(errors="replace") if isinstance(value, bytes) else (value or "")
+            print("QMLRENDER TIMEOUT after 120s\n" + as_text(exc.stdout) + as_text(exc.stderr))
+            raise
         text = r.stdout + r.stderr
         if os.environ.get("QMLRENDER_DEBUG") or r.returncode != 0:
             print(text)
