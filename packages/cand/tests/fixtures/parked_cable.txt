@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# CAND_FIXTURE_PARKED_CABLE
+# Parked, charging cable connected.  Synthetic frames: the payloads are
+# constructed to exercise each known decode, they are NOT a car capture.
+#   @<ms> <id> <b0..b7>
+@100 2FC 00 00 F8 00 00 00 00 7D
+@200 326 00 00 00 08 01 00 00 00
+@250 25D 00 00 00 00 00 80 00 00
+@300 3AA 00 00 00 00 0A 00 00 00
+@320 036 00 00 00 00 02 00 00 00
+@340 7E4 02 10 03
+@400 2FC 00 00 F7 00 00 00 00 7D

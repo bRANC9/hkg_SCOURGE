@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=CAN bus owner + decode daemon (Ioniq 5 Gen5W)
+# Nothing depends on it at boot: a missing bus must not block the UI.  Pages
+# poll it and fall back to /rw_data/cand/can.json.
+After=multi-user.target
+ConditionPathExists=/rw_data/cand/cand
+
+[Service]
+Type=simple
+Environment=PATH=/bin:/sbin:/usr/bin:/usr/sbin
+# --iface auto: the reference car enumerated I-CAN as can1 while the battery
+# SPEC says can0, so the daemon probes both and locks onto the one that
+# actually publishes frames.  A CAN interface with no bit-timing yet refuses
+# IFF_UP (the kernel logs "can0: bit-timing not yet defined"), so this daemon
+# does NOT bring the bus up and does not configure a bitrate - it waits for the
+# vehicle stack and keeps serving /status with the reason.  --iface-up is the
+# opt-in for a bench setup.
+#
+# No Restart=always/3s: cand never exits because the bus is down (it serves an
+# empty map instead), so a restart loop could only come from a genuine fault -
+# a port it cannot bind or a missing binary.  on-failure + 10 s keeps such a
+# fault visible in the unit state without re-running it three times a second
+# while the UI is loading.  A second copy that finds the port already served
+# exits 0 on purpose.
+Restart=on-failure
+RestartSec=10
+# Transmit stays off here.  To let the gateway carry the whitelisted command
+# ids (0x0C7/0x4E8/0x4CC/0x4A2), append:
+#   --allow-tx --tx-helper /rw_data/battery/bin/CANService
+# The interlocks that decide *when* to send stay in battery_daemon.
+ExecStart=/bin/sh -c 'exec /rw_data/cand/cand --iface auto --port 8092 --status-file /rw_data/cand/can.json >> /rw_data/cand/daemon.log 2>&1'
+
+[Install]
+WantedBy=multi-user.target
