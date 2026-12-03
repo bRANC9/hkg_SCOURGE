@@ -92,7 +92,11 @@ capture_ui_diag() {
         done
         echo '=== matching systemd units ==='
         if command -v systemctl >/dev/null 2>&1; then
-            _ui_units=$(systemctl list-units --all --type=service --no-legend 2>/dev/null | awk 'tolower($1) ~ /(app|launcher|home|weston|hmi)/ { print $1 }' | head -n 30)
+            # Bounded on purpose: the diag runs at the end of every install, and a
+            # full sweep cost ~50 s on the unit (journalctl over the whole boot plus
+            # up to 30 systemctl show calls).  The three units that matter plus the
+            # last 500 journal lines answer the same question.
+            _ui_units="AppLauncher.service ApplicationLauncher.service weston.service"
             if [ -n "$_ui_units" ]; then
                 for _ui_unit in $_ui_units; do
                     echo "### unit=$_ui_unit"
@@ -106,7 +110,7 @@ capture_ui_diag() {
         fi
         echo '=== matching journal ==='
         if command -v journalctl >/dev/null 2>&1; then
-            _ui_journal=$(journalctl -b --no-pager -o short-monotonic 2>/dev/null | grep -iE 'AppLauncher|ApplicationLauncher|AppHomeScreen|AppStandbyClock|QtQml|libQt5Qml|QML|Wayland|weston|segfault|SIGSEGV|oom-kill|killed process' | tail -n 200 || true)
+            _ui_journal=$(journalctl -b -n 500 --no-pager -o short-monotonic 2>/dev/null | grep -iE 'AppLauncher|ApplicationLauncher|AppHomeScreen|AppStandbyClock|QtQml|libQt5Qml|QML|Wayland|weston|segfault|SIGSEGV|oom-kill|killed process' | tail -n 200 || true)
             [ -n "$_ui_journal" ] && printf '%s\n' "$_ui_journal" || echo 'no matching journal entries'
         else
             echo 'journalctl unavailable'
