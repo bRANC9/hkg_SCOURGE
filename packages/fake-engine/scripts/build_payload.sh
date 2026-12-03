@@ -72,6 +72,9 @@ cp -f "$HERE/../common/install_io.sh" "$OUT/payload/lib/"
 cp -f "$HERE/../common/apps.sh" "$OUT/payload/lib/"
 mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps"
 cp -f "$HERE"/apps/*.app "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps/"
+mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component"
+cp -f "$HERE/artifacts/assets/fake-engine/engine_icon_n.png" \
+    "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/"
 cp -f "$HERE/scripts/run_stuff.sh" "$OUT/run_stuff.sh"
 cp -f "$HERE/scripts/run_stuff_restore.sh" "$OUT/run_stuff_restore.sh"
 cp -f "$HERE/docs/README_STICK.txt" "$OUT/docs/" 2>/dev/null || true

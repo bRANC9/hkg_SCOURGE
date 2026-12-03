@@ -64,6 +64,9 @@ cp "$HERE/../common/install_io.sh" "$OUT/payload/lib/"
 cp "$HERE/../common/apps.sh" "$OUT/payload/lib/"
 mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps"
 cp "$HERE"/apps/*.app "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps/"
+mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component"
+cp -f "$HERE/artifacts/assets/ambient/ambient_icon_n.png" \
+    "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/"
 cp "$HERE/scripts/qml_inject.sh" "$OUT/payload/lib/"
 
 cp -a "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/AmbientPage.qml" \
