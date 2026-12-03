@@ -1333,20 +1333,29 @@ if [ -f "$PAYLOAD/bin/regd" ]; then
     if [ -f "$FW_DIR/regulatory.db" ]; then
         cp -f "$FW_DIR/regulatory.db" "$RW_DIR/regulatory.db" 2>/dev/null || true
     fi
+    # The one-shot probe costs its whole timeout when it cannot win: with no
+    # regulatory.db there is nothing to answer the CRDA hint from, and on this
+    # kernel NL80211_CMD_SET_REG answers EINVAL no matter what.  Skip it in the
+    # first case and keep the timeout short in the second (measured: 8 s/run).
     regd_rc=0
-    regd_out=$("$REGD_BIN" --once --country "$REG_DOMAIN" --timeout 4000 \
-        --status-file "$RW_DIR/regd.json" 2>&1) || regd_rc=$?
-    printf '%s\n' "$regd_out" >> "$LOG"
-    log "regd --once rc=$regd_rc: $(printf '%s' "$regd_out" | tr '\n' ' ')"
-    case "$regd_rc" in
-        0) regd_status="applied" ;;
-        2) regd_status="no-database" ;;
-        3) regd_status="country-unknown" ;;
-        5) regd_status="set-reg-rejected" ;;
-        6) regd_status="driver-managed" ;;
-        7) regd_status="no-5ghz-power" ;;
-        *) regd_status="rc=$regd_rc" ;;
-    esac
+    if [ ! -f "$PAYLOAD/firmware/regulatory.db" ] && [ ! -f "$FW_DIR/regulatory.db" ]; then
+        regd_status="no-database-skipped"
+        log "regd --once skipped: no regulatory.db in the payload or on the unit (nothing to answer the CRDA hint from)"
+    else
+        regd_out=$("$REGD_BIN" --once --country "$REG_DOMAIN" --timeout 1500 \
+            --status-file "$RW_DIR/regd.json" 2>&1) || regd_rc=$?
+        printf '%s\n' "$regd_out" >> "$LOG"
+        log "regd --once rc=$regd_rc: $(printf '%s' "$regd_out" | tr '\n' ' ')"
+        case "$regd_rc" in
+            0) regd_status="applied" ;;
+            2) regd_status="no-database" ;;
+            3) regd_status="country-unknown" ;;
+            5) regd_status="set-reg-rejected" ;;
+            6) regd_status="driver-managed" ;;
+            7) regd_status="no-5ghz-power" ;;
+            *) regd_status="rc=$regd_rc" ;;
+        esac
+    fi
     if [ -f "$PAYLOAD/systemd/regd.service" ] && [ -d /etc/systemd/system ] &&
        command -v systemctl >/dev/null 2>&1; then
         if io_copy "$PAYLOAD/systemd/regd.service" "$REGD_UNIT"; then
@@ -2063,7 +2072,13 @@ fi
 # driver can watch the Live log instead of a dark screen.
 DEFER_WAIT=${SCOURGE_DEFER_WIFI_WAIT:-0}
 _verify_budget=30
-[ "${DEFER_WAIT}" = 1 ] && _verify_budget=20
+if [ "${DEFER_WAIT}" = 1 ]; then
+    # A combo run already has an owner for the long wait: the master's
+    # verify_pending_wifi() re-checks this result while it writes the boot profile
+    # and the diagnostics, so the stage does not have to hold the run for 20-30 s
+    # (measured 2026-12-03: the wifi stage was 52 s of a 166 s run).
+    _verify_budget=5
+fi
 verified_build=0
 _i=0
 _first_seen=""
