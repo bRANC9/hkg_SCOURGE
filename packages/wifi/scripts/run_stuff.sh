@@ -1856,14 +1856,17 @@ log "ctrl dir /var/run/wpa_supplicant: $(ls -ld /var/run/wpa_supplicant 2>&1)"
 daemon_status="not-started"
 rm -f "$RW_DIR/status.json" 2>/dev/null || fail "cannot clear old daemon status"
 if command -v systemctl >/dev/null 2>&1; then
-    if systemctl enable wifi-daemon.service >> "$LOG" 2>&1; then
-        if systemctl restart wifi-daemon.service >> "$LOG" 2>&1; then
-            daemon_status="systemd-ok"
-        else
-            daemon_status="systemd-restart-failed"
-        fi
+    # systemctl enable fails on a unit without an [Install] section - ours is started
+    # by the vendor flow, so that message is informational, not a failure (2026-12-03
+    # 16:26 in the car: systemd-enable-failed aborted the whole combo).  Enabling is
+    # best effort now; what matters is that the service starts.
+    if ! systemctl enable wifi-daemon.service >> "$LOG" 2>&1; then
+        log "wifi-daemon.service could not be enabled (no [Install] section); starting it directly"
+    fi
+    if systemctl restart wifi-daemon.service >> "$LOG" 2>&1; then
+        daemon_status="systemd-ok"
     else
-        daemon_status="systemd-enable-failed"
+        daemon_status="systemd-restart-failed"
     fi
 fi
 log "daemon=$daemon_status"

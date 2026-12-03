@@ -178,8 +178,13 @@ else
         grep -q -F -- "$_m" "$cur" 2>/dev/null && _foreign="$_foreign $_m"
     done
     if [ -n "$_foreign" ]; then
-        variant=plain
+        # Keep the live file: the blocks in it (hub card, ambient tiles, cand page)
+        # belong to packages this payload cannot put back.  adv_keep_foreign is what
+        # makes the menu step below leave it alone; replacing it here is what
+        # stripped the hub on 2026-12-03 16:25 (menus_reason=own_missing).
+        adv_keep_foreign=1
         already=0
+        if grep -q -F 'BATTERY_PAYLOAD_260128' "$cur" 2>/dev/null; then already=1; fi
         log "menus kept: the live home screen carries blocks this payload cannot re-inject ($_foreign); installing only the battery page and components"
     else
         fail "unknown QML version for $ADV (current=$cur_md5 ref=$ref_md5)"
@@ -500,6 +505,12 @@ _swap_verdict=$(menu_swap_verdict "$cur" "$src" BATTERY_PAYLOAD_260128 \
 adv_keep=0
 case "$_swap_verdict" in keep:*) adv_keep=1 ;; esac
 menus_reason=${_swap_verdict#*:}
+if [ "${adv_keep_foreign:-0}" = 1 ]; then
+    # The variant detection already decided: the live file carries foreign blocks,
+    # so keep it whatever the marker diff says.
+    adv_keep=1
+    menus_reason=foreign
+fi
 case "$menus_reason" in
     subset) log "menus kept: subset run over a home screen that already carries the battery tile (drop force_menu on the stick to replace the menus)" ;;
     foreign) log "menus kept: the live home screen owns blocks this bundle cannot re-inject ($_lost_blocks) - drop force_menu on the stick to replace them anyway" ;;
