@@ -28,7 +28,19 @@ def make(color):
     return im
 
 
+def make_projection(color):
+    """Phone projection: a screen with the AA/CarPlay cast arrow."""
+    im = Image.new("RGBA", (99, 99), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((10, 24, 89, 70), radius=8, outline=color, width=6)
+    d.polygon((40, 38, 62, 47, 40, 56), fill=color)
+    d.line((30, 80, 69, 80), fill=color, width=6)
+    return im
+
+
 os.makedirs(OUT, exist_ok=True)
 glow(make((*MINT, 255)), MINT).save(os.path.join(OUT, "wifi_icon_n.png"))
 glow(make((*DIM, 255)), DIM, alpha=60).save(os.path.join(OUT, "wifi_icon_d.png"))
+glow(make_projection((*MINT, 255)), MINT).save(os.path.join(OUT, "projection_icon_n.png"))
+glow(make_projection((*DIM, 255)), DIM, alpha=60).save(os.path.join(OUT, "projection_icon_d.png"))
 print("wrote", OUT)

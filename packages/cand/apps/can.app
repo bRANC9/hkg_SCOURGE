@@ -2,6 +2,7 @@ id=can
 title=CAN monitor
 detail=Signals · frames · live trace
 glyph=CAN
+icon=can_icon_n.png
 page=CanPage.qml
 component=cand
 order=10
