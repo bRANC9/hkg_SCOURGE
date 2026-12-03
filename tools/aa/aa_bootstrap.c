@@ -82,6 +82,10 @@
 #ifndef AA_SESSIOND_LOG_PATH
 #define AA_SESSIOND_LOG_PATH "/rw_data/aa/sessiond.log"
 #endif
+#ifndef AA_STATS_PATH
+#define AA_STATS_PATH "/rw_data/aa/aa_stats.txt"
+#endif
+#define AA_STATS_PATH_ENV "AA_STATS_FILE"
 #define AA_BOOTSTRAP_CHANNEL 8u
 #define AA_BOOTSTRAP_SERVICE_UUID 0x1101u
 #define AA_BOOTSTRAP_MTU 0x280u
@@ -110,6 +114,14 @@ typedef struct {
     uint32_t data_in;
     uint32_t data_out;
     uint32_t events;
+    /* Evidence a phone even tried: the counters go to AA_STATS_PATH after every
+     * relevant event, so a failed pairing leaves one file to read instead of a
+     * 17 kB log (2026-12-03: "the phone never offered wireless AA"). */
+    uint32_t sdp_attributes;
+    uint32_t rfcomm_opens;
+    uint32_t rfcomm_data;
+    uint32_t rfcomm_closes;
+    uint32_t rfcomm_last_event;
 } aa_bootstrap_ctx;
 
 static aa_bootstrap_ctx g_ctx;
@@ -501,6 +513,9 @@ static void stop_sessiond(aa_bootstrap_ctx *ctx)
     ctx->sessiond_spawned = false;
 }
 
+/* One-file evidence trail (defined with the RFCOMM callback below). */
+static void aa_stats_write(const aa_bootstrap_ctx *ctx);
+
 /* Publish the AA record.  The phone finds us by the UUID alone, so that attribute
  * is the one that must be right; the protocol list is what tells it channel 8. */
 static bool register_sdp(aa_bootstrap_ctx *ctx)
@@ -551,14 +566,25 @@ static bool register_sdp(aa_bootstrap_ctx *ctx)
      *
      * Both are optional: a vendor stack that refuses an attribute must not cost us
      * the service, so a failure is logged and the record stays published. */
+    bool profile_ok = false;
+    if (ctx->api.sdp_add_profile_descriptor_list) {
+        /* The vendor's own encoder: prefer it whenever it is exported. */
+        profile_ok = ctx->api.sdp_add_profile_descriptor_list(handle, AA_BOOTSTRAP_SERVICE_UUID,
+                                                              0x0102u);
+    }
     static const uint8_t spp_profile[] = {
         0x35u, 0x06u,           /* SEQ, 6 bytes: the one profile entry */
         0x19u, 0x11u, 0x01u,    /* UUID-16 Serial Port */
         0x09u, 0x01u, 0x02u     /* uint16 version 1.2 */
     };
-    if (ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_BLUETOOTH_PROFILE_DESCRIPTOR_LIST,
-                                    AA_VBTD_SDP_TYPE_SEQ, (uint16_t)sizeof spp_profile,
-                                    spp_profile)) {
+    if (!profile_ok && ctx->api.sdp_add_attribute) {
+        profile_ok = ctx->api.sdp_add_attribute(handle,
+                                                AA_VBTD_ATTR_BLUETOOTH_PROFILE_DESCRIPTOR_LIST,
+                                                AA_VBTD_SDP_TYPE_SEQ,
+                                                (uint16_t)sizeof spp_profile, spp_profile);
+    }
+    if (profile_ok) {
+        ctx->sdp_attributes++;
         bs_log("sdp: profile descriptor list published (Serial Port 0x1101 v1.2)");
     } else {
         bs_log("sdp: profile descriptor list not published (optional)");
@@ -567,10 +593,15 @@ static bool register_sdp(aa_bootstrap_ctx *ctx)
     if (ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_SERVICE_NAME, AA_VBTD_SDP_TYPE_TEXT,
                                     (uint16_t)(sizeof aa_service_name - 1u),
                                     (const uint8_t *)aa_service_name)) {
+        ctx->sdp_attributes++;
         bs_log("sdp: service name published (Android Auto)");
     } else {
         bs_log("sdp: service name not published (optional)");
     }
+    ctx->sdp_attributes += 2u;   /* class list + protocol list already published */
+    bs_log("sdp: record complete (attributes=%u, channel=%u)",
+           (unsigned)ctx->sdp_attributes, AA_BOOTSTRAP_CHANNEL);
+    aa_stats_write(ctx);
     return true;
 }
 
@@ -639,13 +670,57 @@ static void handle_phone_bytes(aa_bootstrap_ctx *ctx, const uint8_t *data, size_
     }
 }
 
+/* Write the one-file evidence trail: what the record carries and whether a phone
+ * ever reached us.  Called after the record is published and on every RFCOMM
+ * open/close/error (not on data, which flows continuously).  AA_STATS_FILE
+ * overrides the path for the host harness. */
+static void aa_stats_write(const aa_bootstrap_ctx *ctx)
+{
+    const char *path = getenv(AA_STATS_PATH_ENV);
+    if (path == NULL || *path == '\0') path = AA_STATS_PATH;
+    char buf[512];
+    const int len = snprintf(buf, sizeof buf,
+                             "sdp_attributes=%u\n"
+                             "rfcomm_opens=%u\n"
+                             "rfcomm_data=%u\n"
+                             "rfcomm_closes=%u\n"
+                             "rfcomm_last_event=%u\n"
+                             "port_handle=%u\n"
+                             "ap_address=%s\n"
+                             "ap_port=%u\n"
+                             "ap_start_requested=%d\n"
+                             "sessiond_pid=%ld\n"
+                             "data_in=%u\n"
+                             "data_out=%u\n"
+                             "events=%u\n",
+                             (unsigned)ctx->sdp_attributes, (unsigned)ctx->rfcomm_opens,
+                             (unsigned)ctx->rfcomm_data, (unsigned)ctx->rfcomm_closes,
+                             (unsigned)ctx->rfcomm_last_event, (unsigned)ctx->port_handle,
+                             ctx->ap_address, (unsigned)ctx->ap_port,
+                             ctx->ap_start_requested ? 1 : 0, (long)ctx->sessiond_pid,
+                             (unsigned)ctx->data_in, (unsigned)ctx->data_out,
+                             (unsigned)ctx->events);
+    if (len <= 0) return;
+    const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+    ssize_t written = write(fd, buf, (size_t)len);
+    (void)written;
+    close(fd);
+}
+
 /* The vendor callback.  Every event vbtd raises for our server lands here. */
 static void on_rfcomm_event(uint16_t event, uint16_t port_handle, void *context)
 {
     aa_bootstrap_ctx *ctx = context ? (aa_bootstrap_ctx *)context : &g_ctx;
     ctx->events++;
-    bs_log("rfcomm: event %u (%s) port=%u", (unsigned)event, aa_vbtd_event_name(event),
-           (unsigned)port_handle);
+    ctx->rfcomm_last_event = event;
+    if (event == AA_VBTD_RFCOMM_OPEN_EVT) ctx->rfcomm_opens++;
+    else if (event == AA_VBTD_RFCOMM_CLOSE_EVT) ctx->rfcomm_closes++;
+    else if (event == AA_VBTD_RFCOMM_DATA_EVT) ctx->rfcomm_data++;
+    bs_log("rfcomm: event %u (%s) port=%u opens=%u data=%u closes=%u", (unsigned)event,
+           aa_vbtd_event_name(event), (unsigned)port_handle, (unsigned)ctx->rfcomm_opens,
+           (unsigned)ctx->rfcomm_data, (unsigned)ctx->rfcomm_closes);
+    if (event != AA_VBTD_RFCOMM_DATA_EVT) aa_stats_write(ctx);
     switch (event) {
       case AA_VBTD_RFCOMM_OPEN_EVT: {
           ctx->port_handle = port_handle;
