@@ -4,7 +4,8 @@
 """Installer/restore test for the SCOURGE launcher (docs/33 phase 2).
 
 The launcher owns tile management: an app package ships a page and one manifest
-(apps/<id>.app), the launcher regenerates HomeScreen/ScourgeAppsInstalled.qml from
+(apps/<id>.app), the launcher regenerates the catalog inside
+HomeScreen/ScourgeAppsRegistry.qml from
 the manifests it finds on the unit, and the hub gets ONE carousel card.  This test
 drives the real shell installer against a fake root - no vehicle, no root.
 """
@@ -92,7 +93,7 @@ class Fixture:
         return done.returncode, report
 
     def catalog(self) -> str:
-        return (self.qml / "HomeScreen/ScourgeAppsInstalled.qml").read_text()
+        return (self.qml / "HomeScreen/ScourgeAppsRegistry.qml").read_text()
 
 
 def main() -> int:

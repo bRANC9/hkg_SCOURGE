@@ -4,7 +4,7 @@
 """Contract tests for packages/common/apps.sh (the launcher's app manifests).
 
 A package declares its launcher entry as one apps/<id>.app manifest; the installer
-registers it and regenerates HomeScreen/ScourgeAppsInstalled.qml from everything it
+registers it and regenerates the catalog inside HomeScreen/ScourgeAppsRegistry.qml
 finds on the unit.  These tests keep that mechanism honest: ordering, the
 missing-page skip, idempotency, and the manifest files every package ships.
 """
@@ -19,6 +19,8 @@ HERE = Path(__file__).resolve().parent
 PACKAGES = HERE.parent
 LIB = HERE / "apps.sh"
 REQUIRED = ("id", "title", "glyph", "page", "order")
+REGISTRY = (PACKAGES / "launcher/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen"
+            / "ScourgeAppsRegistry.qml")
 FAILURES: list[str] = []
 
 
@@ -54,6 +56,7 @@ def test_register_and_generate() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         qml = Path(tmp) / "qml"
         (qml / "HomeScreen").mkdir(parents=True)
+        (qml / "HomeScreen/ScourgeAppsRegistry.qml").write_text(REGISTRY.read_text())
         out = Path(tmp) / "out"
         (out / "apps").mkdir(parents=True)
         for page in ("BatteryPage.qml", "CanPage.qml"):
@@ -62,7 +65,7 @@ def test_register_and_generate() -> None:
         (out / "apps/can.app").write_text("id=can\ntitle=CAN monitor\nglyph=CAN\npage=CanPage.qml\norder=10\nsignalIcon=1\n")
         (out / "apps/ghost.app").write_text("id=ghost\ntitle=Ghost\nglyph=X\npage=GhostPage.qml\norder=30\n")
         run(f'apps_install_bundle "{out}" "{qml}"')
-        catalog = (qml / "HomeScreen/ScourgeAppsInstalled.qml").read_text()
+        catalog = (qml / "HomeScreen/ScourgeAppsRegistry.qml").read_text()
         check("the catalog is generated with the launcher marker",
               "SCOURGE_LAUNCHER_260128" in catalog, catalog[:80])
         check("order= decides the catalog order",
@@ -83,9 +86,10 @@ def test_empty_unit() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         qml = Path(tmp) / "qml"
         (qml / "HomeScreen").mkdir(parents=True)
+        (qml / "HomeScreen/ScourgeAppsRegistry.qml").write_text(REGISTRY.read_text())
         (Path(tmp) / "out/apps").mkdir(parents=True)
         run(f'apps_install_bundle "{Path(tmp) / "out"}" "{qml}"')
-        catalog = (qml / "HomeScreen/ScourgeAppsInstalled.qml").read_text()
+        catalog = (qml / "HomeScreen/ScourgeAppsRegistry.qml").read_text()
         check("an empty bundle still writes a valid empty catalog",
               "readonly property var catalog: [" in catalog and "],\n" not in catalog.split("catalog")[1][:40],
               catalog)

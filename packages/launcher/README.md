@@ -19,7 +19,7 @@ cannot be deleted by a menu-file swap.  See `docs/33`.
 |---|---|
 | `HomeScreen/ScourgeAppsPage.qml` | the tile grid: one page of the carousel, OEM-sized |
 | `HomeScreen/ScourgeAppsRegistry.qml` | filters the catalog by "the page is loadable" |
-| `HomeScreen/ScourgeAppsInstalled.qml` | **generated** from `apps/*.app` on the unit |
+| `HomeScreen/ScourgeAppsRegistry.qml` | the catalog **and** the generated section from `apps/*.app` |
 | `component/STile.qml` | the one tile face every app uses |
 | the carousel card | `SCOURGE_LAUNCHER_CARD_260128`, injected once, revertable |
 
@@ -39,10 +39,14 @@ order=10
 signalIcon=1
 ```
 
-`apps_generate` (`packages/common/apps.sh`) rewrites `ScourgeAppsInstalled.qml`
-from the manifests found on the unit, ordered by `order=`, skipping any app whose
-page file is missing.  Adding an app is a manifest plus a page — no catalog edit, no
-dispatch branch.
+`apps_generate` (`packages/common/apps.sh`) rewrites the `GENERATED` section of
+`ScourgeAppsRegistry.qml` from the manifests found on the unit, ordered by
+`order=`, skipping any app whose page file is missing.  Adding an app is a manifest
+plus a page — no catalog edit, no dispatch branch.
+
+Emergency: if a hub install leaves the display dark, copy
+`scripts/recover-no-ui.sh` over `run_stuff.sh` at the stick root and replug; it
+reverts the card, clears the QML caches and restarts AppHomeScreen.
 
 ## Build / install / restore
 

@@ -38,7 +38,10 @@ Unknown keys are ignored, so a newer manifest still loads on an older launcher.
 
 ## 4. Generated catalog
 
-`HomeScreen/ScourgeAppsInstalled.qml` is rewritten on every install:
+The `GENERATED` section of `HomeScreen/ScourgeAppsRegistry.qml` is rewritten on
+every install (a separate generated type would be instantiated inside a
+`QtObject`, which has no default property — that is a QML error and it takes the
+home screen down):
 
 ```qml
 QtObject {

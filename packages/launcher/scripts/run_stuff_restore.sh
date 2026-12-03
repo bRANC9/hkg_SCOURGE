@@ -38,7 +38,7 @@ if [ -f "$QML_DIR/$ADV" ] && [ -f "$CARD_PATCHER" ] && \
         && card_state=reverted || card_state=revert_failed
 fi
 for _f in HomeScreen/ScourgeAppsPage.qml HomeScreen/ScourgeAppsRegistry.qml \
-          HomeScreen/ScourgeAppsInstalled.qml component/STile.qml; do
+          component/STile.qml; do
     io_remove "$QML_DIR/$_f" 2>/dev/null || true
 done
 rm -rf /root/.cache/AppHomeScreen /root/.cache/qtshadercache /tmp/qmlcache \

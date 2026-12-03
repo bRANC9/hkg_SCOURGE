@@ -40,7 +40,7 @@ CARD_PATCHER=${LAUNCHER_CARD_PATCHER:-$PAYLOAD/lib/card_page.sh}
 CARD_BLOCK="$PAYLOAD/qml/ScourgeLauncherCard.instance.qml"
 MARKER="SCOURGE_LAUNCHER_260128"
 CARD_MARKER="SCOURGE_LAUNCHER_CARD_260128"
-NEW_FILES="HomeScreen/ScourgeAppsPage.qml HomeScreen/ScourgeAppsRegistry.qml HomeScreen/ScourgeAppsInstalled.qml component/STile.qml"
+NEW_FILES="HomeScreen/ScourgeAppsPage.qml HomeScreen/ScourgeAppsRegistry.qml component/STile.qml"
 
 io_init || fail io_init
 trap 'io_restore_root || true' EXIT

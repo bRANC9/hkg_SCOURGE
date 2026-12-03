@@ -95,8 +95,12 @@ the OEM menu files:
 2. **Done:** an app ships `apps/<id>.app` (id, title, detail, glyph, page, component,
    order, signalIcon). `battery`, `wifi` (two apps), `ambient`, `fake-engine` and
    `cand` ship one; their installers call `apps_install_bundle`, which registers the
-   manifest and regenerates `HomeScreen/ScourgeAppsInstalled.qml` from everything it
-   finds on the unit (ordered by `order=`, skipping any app whose page is missing).
+   manifest and regenerates the catalog section of
+   `HomeScreen/ScourgeAppsRegistry.qml` from everything it finds on the unit
+   (ordered by `order=`, skipping any app whose page is missing).  The catalog
+   lives inside the registry file on purpose: a separate generated type would have
+   to be instantiated inside a `QtObject`, which has no default property — a QML
+   error that took the whole home screen down ("always dark", 2026-12-03).
    A generated QML array is used because the unit's Qt has no
    `Qt.labs.folderlistmodel` and there is no python.
 3. **Remaining:** the feature packages still install their OEM-grid tile as well.
@@ -104,7 +108,10 @@ the OEM menu files:
    drop the tile injection (and its variant slot) per package, on-car validated one
    package at a time. `cand` already defers: when the launcher card is present it
    installs only its own page/tile and reports `card=external`.
-4. Optional, later: a `scourge-components` daemon (next free port after 8095)
+4. Field recovery: `packages/launcher/scripts/recover-no-ui.sh` (copy over
+   `run_stuff.sh` on the stick, replug) reverts the card, clears the QML caches and
+   restarts AppHomeScreen — a dark screen from a hub install needs no laptop.
+5. Optional, later: a `scourge-components` daemon (next free port after 8095)
    serving `/components` and attaching/detaching app manifests, so an app can be
    added without a stick run.
 
