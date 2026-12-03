@@ -18,7 +18,6 @@ mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/HomeScreen" \
 QML_OUT="$OUT/payload/qml/AppHomeScreen/qml_eco3.0"
 cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsPage.qml" "$QML_OUT/HomeScreen/"
 cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsRegistry.qml" "$QML_OUT/HomeScreen/"
-cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsInstalled.qml" "$QML_OUT/HomeScreen/"
 cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/component/STile.qml" "$QML_OUT/component/"
 # Manifests this bundle carries on its own (the launcher itself registers nothing).
 for manifest in "$HERE"/apps/*.app; do
@@ -46,7 +45,8 @@ cp -f "$HERE/scripts/card.sh" "$OUT/card.sh"
 printf '%s\n' "SCOURGE launcher — the app hub: one carousel card, one tile per installed app." \
     "Run it from a combo stick (MODE=all or MODE=launcher). It reads every" \
     "apps/*.app manifest the other packages installed and regenerates" \
-    "HomeScreen/ScourgeAppsInstalled.qml. Restore reverses the card patch." > "$OUT/README.txt"
+    "the GENERATED section of HomeScreen/ScourgeAppsRegistry.qml. Restore reverses" \
+    "the card patch; recover-no-ui.sh does it from the stick when the screen is dark." > "$OUT/README.txt"
 
 # The manifest covers what the stick keeps verbatim.  run_stuff.sh is renamed to
 # stage.sh by the combo stager, so it is not listed here; card.sh is copied as is.

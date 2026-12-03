@@ -193,4 +193,7 @@ installed standalone beside an existing WiFi app).
 The launcher (`docs/33`) is the reason a feature package no longer needs a menu
 tile: an app ships its page plus `apps/<id>.app`, its installer calls
 `apps_install_bundle` (`packages/common/apps.sh`) and the launcher regenerates
-`HomeScreen/ScourgeAppsInstalled.qml` from every manifest on the unit.
+the catalog section of `HomeScreen/ScourgeAppsRegistry.qml` from every manifest on
+the unit (the catalog lives in that file: a separate generated type inside a
+`QtObject` is a QML error, and that error takes the home screen down — black
+screen, 2026-12-03).
