@@ -91,6 +91,12 @@ apps_generate() {
     [ -n "$_ag_head" ] && [ -n "$_ag_tail" ] && [ "$_ag_tail" -gt "$_ag_head" ] \
         || { rm -f "$_ag_staged"; return 1; }
     head -n "$_ag_head" "$_ag_src" > "$_ag_out.tmp" || { rm -f "$_ag_staged" "$_ag_out.tmp"; return 1; }
+    # Two artefacts from one pass:
+    #   the QML catalog (boot-time default) and apps.json (read at runtime by the hub
+    #   so a new or removed app appears WITHOUT restarting AppHomeScreen).
+    mkdir -p "$_ag_qml/$APPS_DIR_NAME" 2>/dev/null || true
+    _ag_json="$_ag_qml/$APPS_DIR_NAME/apps.json"
+    _ag_entries=$(mktemp "${TMPDIR:-/tmp}/appentries.XXXXXX") || { rm -f "$_ag_staged"; return 1; }
     {
         printf '%s\n' "$APPS_MARK_BEGIN"
         printf '%s\n' "    readonly property var catalog: ["
@@ -107,13 +113,23 @@ apps_generate() {
                 [ -z "$_ag_detail" ] || _ag_line="$_ag_line, detail: \"$_ag_detail\""
                 [ "$_ag_signal" = "1" ] && _ag_line="$_ag_line, signalIcon: true"
                 printf '%s },%s\n' "$_ag_line" ""
+                _ag_json_line="  {\"id\":\"$_ag_id\",\"title\":\"$_ag_title\",\"glyph\":\"$_ag_glyph\",\"page\":\"$_ag_page\""
+                [ -z "$_ag_detail" ] || _ag_json_line="$_ag_json_line,\"detail\":\"$_ag_detail\""
+                [ "$_ag_signal" = "1" ] && _ag_json_line="$_ag_json_line,\"signalIcon\":true"
+                printf '%s}\n' "$_ag_json_line" >> "$_ag_entries"
             done
         fi
         printf '%s\n' "    ]"
-    } >> "$_ag_out.tmp" || { rm -f "$_ag_staged" "$_ag_out.tmp"; return 1; }
-    tail -n +"$_ag_tail" "$_ag_src" >> "$_ag_out.tmp" || { rm -f "$_ag_staged" "$_ag_out.tmp"; return 1; }
-    mv -f "$_ag_out.tmp" "$_ag_out" || { rm -f "$_ag_staged"; return 1; }
-    rm -f "$_ag_staged"
+    } >> "$_ag_out.tmp" || { rm -f "$_ag_staged" "$_ag_entries" "$_ag_out.tmp"; return 1; }
+    tail -n +"$_ag_tail" "$_ag_src" >> "$_ag_out.tmp" || { rm -f "$_ag_staged" "$_ag_entries" "$_ag_out.tmp"; return 1; }
+    mv -f "$_ag_out.tmp" "$_ag_out" || { rm -f "$_ag_staged" "$_ag_entries"; return 1; }
+    {
+        printf '%s\n' "["
+        [ ! -s "$_ag_entries" ] || sed -e '$!s/$/,/' "$_ag_entries"
+        printf '%s\n' "]"
+    } > "$_ag_json.tmp" 2>/dev/null && mv -f "$_ag_json.tmp" "$_ag_json" 2>/dev/null \
+        || { rm -f "$_ag_json.tmp"; return 1; }
+    rm -f "$_ag_staged" "$_ag_entries"
     app_registry_count=$_ag_count
     app_registry_skipped=${_ag_skipped# }
 }
