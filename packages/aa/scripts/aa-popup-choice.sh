@@ -16,6 +16,7 @@ set -u
 mkdir -p "$BASE" 2>/dev/null || true
 BACKUP="$BASE/backup/AppProjection-main.qml.orig"
 MARKER="SCOURGE AA projection app chooser"
+MARKER_V2="SCOURGE AA projection app chooser v2"
 LOG="$BASE/aa_popup.log"
 TMP_PROP=""; TMP_OVERLAY=""; TMP_ONE=""; TMP_TWO=""; TMP_QML=""
 IO_LOADED=0
@@ -65,9 +66,23 @@ backup_current() {
 apply_patch() {
     [ -f "$QML" ] || { log "missing $QML"; exit 1; }
     load_io || { log "root did not settle writable"; exit 1; }
-    if grep -qF "$MARKER" "$QML" 2>/dev/null; then
+    if grep -qF "$MARKER_V2" "$QML" 2>/dev/null; then
         log "already patched: $QML"
         return 0
+    fi
+    if grep -qF "$MARKER" "$QML" 2>/dev/null; then
+        # v1 showed the chooser only inside a projection session (isViewShow), so
+        # the factory "connect a cable" screen had no entry point at all.  Roll the
+        # vendor file back to its backup and patch it fresh: editing a v1 file in
+        # place would leave two panels in the same app.
+        [ -f "$BACKUP" ] || {
+            log "v1 chooser present without a backup ($BACKUP); refusing to stack a second panel"
+            exit 1; }
+        label=$(getfattr -n security.SMACK64 --only-values "$QML" 2>/dev/null || true)
+        write_atomic "$BACKUP" "$label" || {
+            log "cannot restore $QML for the v1->v2 upgrade"
+            exit 1; }
+        log "v1 chooser upgraded: vendor file restored from $BACKUP"
     fi
     backup_current || { log "cannot back up $QML"; exit 1; }
     TMP_PROP=$(mktemp "$BASE/.projection-prop.XXXXXX") || exit 1
@@ -76,14 +91,20 @@ apply_patch() {
     TMP_TWO=$(mktemp "$BASE/.projection-2.XXXXXX") || exit 1
 
     cat > "$TMP_PROP" <<'EOF'
-    // SCOURGE AA projection app chooser
+    // SCOURGE AA projection app chooser v2
+    // v2: the chooser is the entry point of the app when NO phone is connected.
+    // The factory screen only says "connect a cable", so the wireless route had
+    // no way in; the panel now shows while there is no active projection and
+    // hides by itself as soon as one starts (isViewShow).
     property bool projectionChoiceVisible: true
     property bool projectionRequestPending: false
     property string projectionRequestError: ""
+    property string projectionRequestNote: ""
     function chooseProjection(kind) {
         if (projectionRequestPending) return
         projectionRequestPending = true
         projectionRequestError = ""
+        projectionRequestNote = ""
         var xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function() {
             if (xhr.readyState !== XMLHttpRequest.DONE) return
@@ -92,20 +113,27 @@ apply_patch() {
                 projectionRequestError = "Could not start " + kind + " (HTTP " + xhr.status + ")"
                 return
             }
-            projectionChoiceVisible = false
+            // The access point is up; the phone still has to join it, so the panel
+            // stays and says so instead of dropping back to "connect a cable".
+            projectionRequestNote = kind === "carplay"
+                ? "Wireless CarPlay access point started - pick it on the phone"
+                : "Wireless Android Auto access point started - open Android Auto"
         }
-        xhr.open("POST", "http://127.0.0.1:8090/ap/start?method=static&purpose=" + encodeURIComponent(kind))
+        xhr.open("POST", "http://127.0.0.1:8090/ap/start?method=static&purpose=" + encodeURIComponent(kind) + "&channel=149")
         xhr.send()
     }
 EOF
 
     cat > "$TMP_OVERLAY" <<'EOF'
     // SCOURGE AA projection app chooser UI (not a SystemPopup notification).
+    // Visible while the app is open and nothing is projecting: this is the only
+    // entry point on the "connect a cable" screen.  It disappears on its own when
+    // a session starts; the x closes it for this opening.
     Rectangle {
         id: scourgeProjectionChooser
         anchors.fill: parent
         z: 9999
-        visible: idRoot.isViewShow && idRoot.projectionChoiceVisible
+        visible: !idRoot.isViewShow && idRoot.projectionChoiceVisible
         color: "#cc000000"
         MouseArea { anchors.fill: parent }
         Rectangle {
@@ -144,9 +172,25 @@ EOF
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: 286
-                text: idRoot.projectionRequestPending ? "Starting..." : idRoot.projectionRequestError
-                color: idRoot.projectionRequestError.length ? "#ff9b8e" : "#a9bccb"
+                text: idRoot.projectionRequestPending ? "Starting..."
+                      : (idRoot.projectionRequestError.length ? idRoot.projectionRequestError
+                         : (idRoot.projectionRequestNote.length ? idRoot.projectionRequestNote
+                            : "No phone connected - pick how it should connect wirelessly"))
+                color: idRoot.projectionRequestError.length ? "#ff9b8e"
+                       : (idRoot.projectionRequestNote.length ? "#66d9a0" : "#a9bccb")
                 font.pixelSize: 20
+            }
+            Text {
+                x: parent.width - 64
+                y: 22
+                text: "\u00d7"
+                color: "#a9bccb"
+                font.pixelSize: 40
+                MouseArea {
+                    anchors.fill: parent
+                    anchors.margins: -8
+                    onClicked: idRoot.projectionChoiceVisible = false
+                }
             }
         }
     }
@@ -174,9 +218,11 @@ EOF
     close=$(tr -cd '}' < "$TMP_ONE" | wc -c)
     [ "$open" = "$close" ] || { log "unbalanced AppProjection QML after patch open=$open close=$close"; exit 1; }
     grep -qF 'idRoot.chooseProjection("aa")' "$TMP_ONE" || { log "AA selection action missing after patch"; exit 1; }
+    grep -qF '!idRoot.isViewShow && idRoot.projectionChoiceVisible' "$TMP_ONE" || {
+        log "chooser visibility does not cover the no-cable screen"; exit 1; }
     label=$(getfattr -n security.SMACK64 --only-values "$QML" 2>/dev/null || true)
     write_atomic "$TMP_ONE" "$label" || { log "atomic write/readback failed for $QML"; exit 1; }
-    printf 'popup=patched surface=phone_projection_app base=%s\n' "$(md5of "$BACKUP")" > "$BASE/popup.state" 2>/dev/null
+    printf 'popup=patched surface=phone_projection_app rev=2 base=%s\n' "$(md5of "$BACKUP")" > "$BASE/popup.state" 2>/dev/null
     log "patched AppProjection app chooser $QML (balanced=$open/$close)"
 }
 
