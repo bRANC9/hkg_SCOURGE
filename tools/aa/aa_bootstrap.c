@@ -36,6 +36,15 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,9 +61,37 @@
 #define AA_BOOTSTRAP_MARKER "AA_BOOTSTRAP_RUN"
 #define AA_BOOTSTRAP_LOG_ENV "AA_BOOTSTRAP_LOG"
 #define AA_BOOTSTRAP_ENDPOINT_ENV "AA_BOOTSTRAP_ENDPOINT"
+#define AA_BOOTSTRAP_ENDPOINT_DEFAULT "/rw_data/wifi/aa_endpoint.conf"
+#define AA_BOOTSTRAP_WIFI_HTTP_PORT 8090u
+#define AA_BOOTSTRAP_WIFI_HTTP_PORT_ENV "AA_BOOTSTRAP_WIFI_HTTP_PORT"
+#ifndef AA_SESSIOND_BIN_PATH
+#define AA_SESSIOND_BIN_PATH "/rw_data/aa/bin/aa_sessiond"
+#endif
+#ifndef AA_SESSIOND_CERT_PATH
+#define AA_SESSIOND_CERT_PATH "/rw_data/aa/tls/headunit.crt"
+#endif
+#ifndef AA_SESSIOND_KEY_PATH
+#define AA_SESSIOND_KEY_PATH "/rw_data/aa/tls/headunit.key"
+#endif
+#ifndef AA_SESSIOND_COMPAT_MARKER
+#define AA_SESSIOND_COMPAT_MARKER "/rw_data/aa/AASDK_COMPAT"
+#endif
+#ifndef AA_SESSIOND_PID_PATH
+#define AA_SESSIOND_PID_PATH "/rw_data/aa/sessiond.pid"
+#endif
+#ifndef AA_SESSIOND_LOG_PATH
+#define AA_SESSIOND_LOG_PATH "/rw_data/aa/sessiond.log"
+#endif
 #define AA_BOOTSTRAP_CHANNEL 8u
 #define AA_BOOTSTRAP_SERVICE_UUID 0x1101u
 #define AA_BOOTSTRAP_MTU 0x280u
+#ifndef AA_BOOTSTRAP_VBTD_DIR
+#define AA_BOOTSTRAP_VBTD_DIR "/app/bin/"
+#endif
+#ifndef AA_BOOTSTRAP_READY_POLLS
+#define AA_BOOTSTRAP_READY_POLLS 200u
+#endif
+#define AA_BOOTSTRAP_READY_POLL_US 100000u
 
 /* One context: the vendor hands this back in every callback, so the bridge does
  * not need globals that could be wrong if vbtd ever opens a second server. */
@@ -64,7 +101,11 @@ typedef struct {
     uint16_t port_handle;
     bool have_port;
     aa_btboot boot;
-    aa_ap_endpoint endpoint;
+    char ap_address[AA_AP_MAX_ADDRESS + 1u];
+    uint16_t ap_port;
+    pid_t sessiond_pid;
+    bool sessiond_spawned;
+    bool ap_start_requested;
     bool started;
     uint32_t data_in;
     uint32_t data_out;
@@ -73,7 +114,7 @@ typedef struct {
 
 static aa_bootstrap_ctx g_ctx;
 static int g_log_fd = -1;
-static bool g_armed;
+static pid_t g_owner_pid;
 
 #include <errno.h>
 
@@ -119,15 +160,11 @@ static void bs_log(const char *fmt, ...)
 static bool load_endpoint(aa_ap_endpoint *endpoint)
 {
     const char *path = getenv(AA_BOOTSTRAP_ENDPOINT_ENV);
-    if (!path || !*path) {
-        bs_log("endpoint: no %s given; the bootstrap cannot announce an AP", AA_BOOTSTRAP_ENDPOINT_ENV);
-        return false;
-    }
+    if (!path || !*path)
+        path = AA_BOOTSTRAP_ENDPOINT_DEFAULT;
     FILE *f = fopen(path, "r");
-    if (!f) {
-        bs_log("endpoint: cannot read %s", path);
+    if (!f)
         return false;
-    }
     char ssid[AA_BTBOOT_MAX_SSID + 1u] = "", key[AA_BTBOOT_MAX_KEY + 1u] = "";
     char bssid[AA_BTBOOT_BSSID_LEN + 1u] = "", addr[AA_AP_MAX_ADDRESS + 1u] = "";
     unsigned port = 0;
@@ -158,7 +195,7 @@ static bool load_endpoint(aa_ap_endpoint *endpoint)
            ssid[0] ? ssid : "(empty)", bssid[0] ? bssid : "(empty)",
            addr[0] ? addr : "(empty)", port);
     if (!ssid[0] || !key[0] || !bssid[0] || !addr[0] || port == 0) {
-        bs_log("endpoint: incomplete; the bootstrap is not started");
+        bs_log("endpoint: present but incomplete; waiting for WiFi AP readiness");
         return false;
     }
     snprintf(endpoint->ssid, sizeof endpoint->ssid, "%s", ssid);
@@ -170,6 +207,298 @@ static bool load_endpoint(aa_ap_endpoint *endpoint)
      * handshake needs it - the stack copy above is the one the encoder reads. */
     memset(key, 0, sizeof key);
     return true;
+}
+
+static bool load_and_set_credentials(aa_bootstrap_ctx *ctx)
+{
+    aa_ap_endpoint endpoint;
+    aa_btboot_info info;
+    memset(&endpoint, 0, sizeof endpoint);
+    memset(&info, 0, sizeof info);
+    if (ctx == NULL || !load_endpoint(&endpoint))
+        return false;
+    const aa_ap_status ap_status = aa_ap_btboot_info(&endpoint, &info);
+    if (ap_status != AA_AP_OK) {
+        bs_log("wpp: endpoint is not a valid AA AP readback (%s)",
+               aa_ap_status_name(ap_status));
+        memset(endpoint.key, 0, sizeof endpoint.key);
+        memset(&info, 0, sizeof info);
+        return false;
+    }
+    const aa_btboot_status boot_status = aa_btboot_set_credentials(&ctx->boot, &info);
+    memset(endpoint.key, 0, sizeof endpoint.key);
+    memset(&info, 0, sizeof info);
+    if (boot_status != AA_BTBOOT_OK) {
+        bs_log("wpp: endpoint credentials rejected (%s)", aa_btboot_status_name(boot_status));
+        return false;
+    }
+    snprintf(ctx->ap_address, sizeof ctx->ap_address, "%s", endpoint.address);
+    ctx->ap_port = endpoint.port;
+    bs_log("wpp: current AA AP credentials loaded");
+    return true;
+}
+
+/* The phone opens RFCOMM first. Ask the existing WiFi daemon to bring up the
+ * neutral AA AP; never restart vbtd or touch the phone. */
+static uint16_t wifi_http_port(void)
+{
+    const char *text = getenv(AA_BOOTSTRAP_WIFI_HTTP_PORT_ENV);
+    if (text == NULL || text[0] == '\0')
+        return (uint16_t)AA_BOOTSTRAP_WIFI_HTTP_PORT;
+    const unsigned port = parse_uint(text);
+    return port > 0u && port <= 65535u ? (uint16_t)port
+                                       : (uint16_t)AA_BOOTSTRAP_WIFI_HTTP_PORT;
+}
+
+static bool request_wifi_aa_ap(aa_bootstrap_ctx *ctx)
+{
+    static const char request[] =
+        "POST /ap/start?method=static&purpose=aa HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+    if (ctx == NULL)
+        return false;
+    if (ctx->ap_start_requested)
+        return true;
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        bs_log("ap: local WiFi API socket failed (%d)", errno);
+        return false;
+    }
+    struct timeval timeout = {.tv_sec = 0, .tv_usec = 500000};
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    struct sockaddr_in address;
+    memset(&address, 0, sizeof address);
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(wifi_http_port());
+    if (connect(fd, (struct sockaddr *)&address, sizeof address) != 0) {
+        bs_log("ap: WiFi API is not ready (%d)", errno);
+        close(fd);
+        return false;
+    }
+    size_t sent = 0u;
+    const size_t request_len = sizeof request - 1u;
+    while (sent < request_len) {
+        const ssize_t count = send(fd, request + sent, request_len - sent, MSG_NOSIGNAL);
+        if (count <= 0) {
+            bs_log("ap: WiFi API request write failed (%d)", errno);
+            close(fd);
+            return false;
+        }
+        sent += (size_t)count;
+    }
+    ctx->ap_start_requested = true;
+    bs_log("ap: requested AA AP through WiFi daemon");
+    close(fd);
+    return true;
+}
+
+static bool wait_for_aa_ap_credentials(aa_bootstrap_ctx *ctx)
+{
+    /* The WiFi daemon applies the AP asynchronously; WPP starts over Bluetooth
+     * first, so wait boundedly until its atomic endpoint readback is current. */
+    for (unsigned attempt = 0u; attempt < 40u; attempt++) {
+        if (load_and_set_credentials(ctx))
+            return true;
+        if ((attempt % 4u) == 0u && !ctx->ap_start_requested)
+            (void)request_wifi_aa_ap(ctx);
+        if (attempt + 1u < 40u)
+            usleep(250000u);
+    }
+    bs_log("ap: endpoint did not become ready before the WPP info request timed out");
+    return false;
+}
+
+static bool sessiond_executable_matches(pid_t pid)
+{
+    if (pid <= 1)
+        return false;
+    char proc_path[64];
+    char executable[512];
+    (void)snprintf(proc_path, sizeof proc_path, "/proc/%ld/exe", (long)pid);
+    const ssize_t len = readlink(proc_path, executable, sizeof executable - 1u);
+    if (len <= 0 || (size_t)len >= sizeof executable)
+        return false;
+    executable[len] = '\0';
+    return strcmp(executable, AA_SESSIOND_BIN_PATH) == 0;
+}
+
+static pid_t sessiond_pid_from_file(void)
+{
+    FILE *file = fopen(AA_SESSIOND_PID_PATH, "r");
+    if (file == NULL)
+        return 0;
+    char line[32];
+    const bool read_ok = fgets(line, sizeof line, file) != NULL;
+    fclose(file);
+    unsigned value = 0u;
+    size_t at = 0u;
+    bool parsed = read_ok;
+    while (parsed && line[at] >= '0' && line[at] <= '9') {
+        const unsigned digit = (unsigned)(line[at] - '0');
+        if (value > (UINT_MAX - digit) / 10u) {
+            parsed = false;
+            break;
+        }
+        value = value * 10u + digit;
+        at++;
+    }
+    if (!parsed || at == 0u ||
+        (line[at] != '\0' && line[at] != '\n' && line[at] != '\r') ||
+        value <= 1u || value > (unsigned)INT_MAX ||
+        !sessiond_executable_matches((pid_t)value)) {
+        (void)unlink(AA_SESSIOND_PID_PATH);
+        return 0;
+    }
+    return (pid_t)value;
+}
+
+static bool sessiond_running(aa_bootstrap_ctx *ctx)
+{
+    if (ctx->sessiond_pid > 1) {
+        int status = 0;
+        const pid_t result = waitpid(ctx->sessiond_pid, &status, WNOHANG);
+        if (result == 0 && ctx->sessiond_spawned)
+            return true; /* Our child is alive, including the brief pre-exec window. */
+        if (result < 0 && errno == ECHILD &&
+            sessiond_executable_matches(ctx->sessiond_pid))
+            return true;
+        if (sessiond_executable_matches(ctx->sessiond_pid))
+            return true;
+        ctx->sessiond_pid = 0;
+        ctx->sessiond_spawned = false;
+    }
+    const pid_t existing = sessiond_pid_from_file();
+    if (existing > 1) {
+        ctx->sessiond_pid = existing;
+        ctx->sessiond_spawned = false;
+        bs_log("sessiond: adopting existing listener pid=%ld", (long)existing);
+        return true;
+    }
+    return false;
+}
+
+static bool write_sessiond_pid(pid_t pid)
+{
+    char temporary[320];
+    (void)snprintf(temporary, sizeof temporary, "%s.tmp.%ld", AA_SESSIOND_PID_PATH,
+                   (long)getpid());
+    const int fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0)
+        return false;
+    char value[32];
+    const int len = snprintf(value, sizeof value, "%ld\n", (long)pid);
+    const bool written = len > 0 && (size_t)len < sizeof value &&
+                         write(fd, value, (size_t)len) == len;
+    close(fd);
+    if (!written || rename(temporary, AA_SESSIOND_PID_PATH) != 0) {
+        (void)unlink(temporary);
+        return false;
+    }
+    return true;
+}
+
+static bool sessiond_files_available(void)
+{
+    if (access(AA_SESSIOND_COMPAT_MARKER, F_OK) != 0) {
+        bs_log("sessiond: AASDK compatibility marker absent; strict TLS remains default");
+        return false;
+    }
+    if (access(AA_SESSIOND_BIN_PATH, X_OK) != 0) {
+        bs_log("sessiond: target binary is not installed");
+        return false;
+    }
+    if (access(AA_SESSIOND_CERT_PATH, R_OK) != 0 ||
+        access(AA_SESSIOND_KEY_PATH, R_OK) != 0) {
+        bs_log("sessiond: external TLS identity is absent");
+        return false;
+    }
+    return true;
+}
+
+static bool start_sessiond(aa_bootstrap_ctx *ctx)
+{
+    if (ctx == NULL || ctx->ap_address[0] == '\0' || ctx->ap_port == 0u)
+        return false;
+    if (!sessiond_files_available())
+        return false;
+    if (sessiond_running(ctx))
+        return true;
+
+    char port[16];
+    (void)snprintf(port, sizeof port, "%u", (unsigned)ctx->ap_port);
+    char *arguments[] = {
+        (char *)AA_SESSIOND_BIN_PATH,
+        "--aasdk-compat",
+        "--cert", (char *)AA_SESSIOND_CERT_PATH,
+        "--key", (char *)AA_SESSIOND_KEY_PATH,
+        "--bind", ctx->ap_address,
+        "--port", port,
+        NULL
+    };
+    char *environment[] = {"PATH=/bin:/sbin:/usr/bin:/usr/sbin", "HOME=/", NULL};
+    posix_spawn_file_actions_t actions;
+    int result = posix_spawn_file_actions_init(&actions);
+    if (result != 0) {
+        bs_log("sessiond: cannot initialize process actions (%d)", result);
+        return false;
+    }
+    result = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO,
+                                              AA_SESSIOND_LOG_PATH,
+                                              O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (result == 0)
+        result = posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);
+    if (result != 0) {
+        (void)posix_spawn_file_actions_destroy(&actions);
+        bs_log("sessiond: cannot prepare process actions (%d)", result);
+        return false;
+    }
+
+    pid_t pid = 0;
+    result = posix_spawn(&pid, AA_SESSIOND_BIN_PATH, &actions, NULL, arguments, environment);
+    (void)posix_spawn_file_actions_destroy(&actions);
+    if (result != 0 || pid <= 1) {
+        bs_log("sessiond: posix_spawn failed (%d)", result);
+        return false;
+    }
+    ctx->sessiond_pid = pid;
+    ctx->sessiond_spawned = true;
+    if (!write_sessiond_pid(pid)) {
+        bs_log("sessiond: pidfile could not be written; refusing an unmanaged listener");
+        (void)kill(pid, SIGKILL);
+        (void)waitpid(pid, NULL, 0);
+        ctx->sessiond_pid = 0;
+        ctx->sessiond_spawned = false;
+        return false;
+    }
+    bs_log("sessiond: started pid=%ld bind=%s port=%u AASDK-compat", (long)pid,
+           ctx->ap_address, (unsigned)ctx->ap_port);
+    return true;
+}
+
+static void stop_sessiond(aa_bootstrap_ctx *ctx)
+{
+    if (ctx == NULL || !ctx->sessiond_spawned || ctx->sessiond_pid <= 1)
+        return;
+    const pid_t pid = ctx->sessiond_pid;
+    if (sessiond_executable_matches(pid))
+        (void)kill(pid, SIGTERM);
+    for (unsigned attempt = 0u; attempt < 30u; attempt++) {
+        int status = 0;
+        const pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == pid || (result < 0 && errno == ECHILD))
+            break;
+        usleep(50000u);
+    }
+    if (sessiond_executable_matches(pid)) {
+        (void)kill(pid, SIGKILL);
+        (void)waitpid(pid, NULL, WNOHANG);
+    }
+    if (sessiond_pid_from_file() == pid)
+        (void)unlink(AA_SESSIOND_PID_PATH);
+    ctx->sessiond_pid = 0;
+    ctx->sessiond_spawned = false;
 }
 
 /* Publish the AA record.  The phone finds us by the UUID alone, so that attribute
@@ -187,52 +516,62 @@ static bool register_sdp(aa_bootstrap_ctx *ctx)
         bs_log("sdp: CreateRecord returned 0; no record published");
         return false;
     }
-    /* SDP_AddServiceClassIdList on this vendor stack takes a list of 16-bit
-     * UUIDs (the disassembly loops over uint16 entries), so a 128-bit AA UUID
-     * cannot go through it.  Publish the UUID as a normal attribute: a sequence
-     * containing one UUID-128 data element. */
-    uint8_t class_list[19] = {0x35u, 0x11u, 0x1Cu};
-    memcpy(class_list + 3u, aa_uuid, 16u);
+    /* vbtd adds the outer SEQ header in sdpu_build_attrib_entry; the
+     * AddAttribute value contains only its child data elements. The vendor
+     * SDP_AddServiceClassIdList takes 16-bit UUIDs, so encode our UUID-128 here. */
+    uint8_t class_list[17] = {0x1Cu}; /* UUID-128 data element header */
+    memcpy(class_list + 1u, aa_uuid, sizeof aa_uuid);
     bs_log("sdp: adding service class list");
     if (!ctx->api.sdp_add_attribute ||
         !ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_SERVICE_CLASS_ID_LIST,
-                                   AA_VBTD_SDP_TYPE_SEQ,
-                                   (uint16_t)sizeof class_list, class_list)) {
+                                     AA_VBTD_SDP_TYPE_SEQ,
+                                     (uint16_t)sizeof class_list, class_list)) {
         bs_log("sdp: AddAttribute(service class list) failed for handle %u", handle);
         return false;
     }
-    /* ProtocolDescriptorList: [L2CAP psm 3][RFCOMM channel 8].  Built as the
-     * vendor's own encoders take it: a length-prefixed descriptor blob. */
-    uint8_t proto[16];
-    size_t at = 0u;
-    proto[at++] = 0x35u;            /* sequence, 1-byte length */
-    proto[at++] = 0x0Cu;            /* 12 bytes follow */
-    proto[at++] = 0x35u;            /* nested: L2CAP */
-    proto[at++] = 0x03u;
-    proto[at++] = 0x19u;            /* UUID16 */
-    proto[at++] = 0x01u;
-    proto[at++] = 0x00u;            /* 0x0100 = L2CAP */
-    proto[at++] = 0x09u;            /* uint16 */
-    proto[at++] = 0x00u;
-    proto[at++] = (uint8_t)AA_SDP_L2CAP_PSM_RFCOMM;
-    proto[at++] = 0x35u;            /* nested: RFCOMM */
-    proto[at++] = 0x03u;
-    proto[at++] = 0x19u;            /* UUID16 */
-    proto[at++] = 0x00u;
-    proto[at++] = 0x03u;            /* 0x0003 = RFCOMM */
-    proto[at++] = (uint8_t)AA_BOOTSTRAP_CHANNEL;
+    /* ProtocolDescriptorList body: L2CAP UUID + uint16 PSM, then RFCOMM UUID
+     * + uint8 channel. Match the body emitted by the vendor encoder. */
+    static const uint8_t proto[] = {
+        0x35u, 0x06u, 0x19u, 0x01u, 0x00u, 0x09u, 0x00u, (uint8_t)AA_SDP_L2CAP_PSM_RFCOMM,
+        0x35u, 0x05u, 0x19u, 0x00u, 0x03u, 0x08u, (uint8_t)AA_BOOTSTRAP_CHANNEL,
+    };
     bs_log("sdp: adding protocol list");
-    /* The vendor AddProtocolList wants its own protocol-list encoding and
-     * crashed with the sequence we built.  AddAttribute takes the raw SDP data
-     * element, so use the low-level writer for both attributes. */
-    if (ctx->api.sdp_add_attribute &&
-        ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_PROTOCOL_DESCRIPTOR_LIST,
-                                   AA_VBTD_SDP_TYPE_SEQ, (uint16_t)at, proto)) {
-        bs_log("sdp: protocol list published (L2CAP psm 3, RFCOMM %u)", AA_BOOTSTRAP_CHANNEL);
-        return true;
+    if (!ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_PROTOCOL_DESCRIPTOR_LIST,
+                                     AA_VBTD_SDP_TYPE_SEQ, (uint16_t)sizeof proto, proto)) {
+        bs_log("sdp: protocol list could not be published");
+        return false;
     }
-    bs_log("sdp: protocol list could not be published");
-    return false;
+    bs_log("sdp: protocol list published (L2CAP psm 3, RFCOMM %u)", AA_BOOTSTRAP_CHANNEL);
+    /* The record is usable with the UUID and the protocol list, but phone stacks
+     * that decide "is this car wireless-capable" from a complete SPP service want
+     * two more attributes: the Bluetooth profile descriptor list (Serial Port
+     * 0x1101, version 1.2) and a human readable service name.  The 2026-12-02 live
+     * trace showed the phone asking for A2DP/AVRCP/HFP/MAP and never for the AA
+     * UUID, so the record has to look like a normal SPP service as well.
+     *
+     * Both are optional: a vendor stack that refuses an attribute must not cost us
+     * the service, so a failure is logged and the record stays published. */
+    static const uint8_t spp_profile[] = {
+        0x35u, 0x06u,           /* SEQ, 6 bytes: the one profile entry */
+        0x19u, 0x11u, 0x01u,    /* UUID-16 Serial Port */
+        0x09u, 0x01u, 0x02u     /* uint16 version 1.2 */
+    };
+    if (ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_BLUETOOTH_PROFILE_DESCRIPTOR_LIST,
+                                    AA_VBTD_SDP_TYPE_SEQ, (uint16_t)sizeof spp_profile,
+                                    spp_profile)) {
+        bs_log("sdp: profile descriptor list published (Serial Port 0x1101 v1.2)");
+    } else {
+        bs_log("sdp: profile descriptor list not published (optional)");
+    }
+    static const char aa_service_name[] = "Android Auto";
+    if (ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_SERVICE_NAME, AA_VBTD_SDP_TYPE_TEXT,
+                                    (uint16_t)(sizeof aa_service_name - 1u),
+                                    (const uint8_t *)aa_service_name)) {
+        bs_log("sdp: service name published (Android Auto)");
+    } else {
+        bs_log("sdp: service name not published (optional)");
+    }
+    return true;
 }
 
 /* Send one WPP payload to the phone.
@@ -264,28 +603,38 @@ static void send_to_phone(aa_bootstrap_ctx *ctx, const uint8_t *payload, size_t 
 static void handle_phone_bytes(aa_bootstrap_ctx *ctx, const uint8_t *data, size_t len)
 {
     ctx->data_in++;
-    const uint8_t *app_data = data;
-    size_t app_len = len;
-
     size_t at = 0u;
-    while (at < app_len) {
+    while (at < len) {
         uint16_t message_id = 0u;
         const uint8_t *body = NULL;
-        size_t body_len = 0u, consumed = 0u;
-        if (aa_btboot_unpack(app_data + at, app_len - at, ctx->boot.length_includes_message_id,
+        size_t body_len = 0u;
+        size_t consumed = 0u;
+        if (aa_btboot_unpack(data + at, len - at, ctx->boot.length_includes_message_id,
                              &message_id, &body, &body_len, &consumed) != AA_BTBOOT_OK) {
-            bs_log("wpp: unpack failed at %zu of %zu", at, app_len);
+            bs_log("wpp: unpack failed at %zu of %zu", at, len);
             return;
         }
+        if (message_id == AA_BTBOOT_MSG_INFO_REQUEST &&
+            ctx->boot.state == AA_BTBOOT_AWAIT_INFO && !ctx->boot.credentials_set &&
+            !wait_for_aa_ap_credentials(ctx))
+            return;
+        if (message_id == AA_BTBOOT_MSG_INFO_REQUEST && ctx->boot.credentials_set &&
+            !start_sessiond(ctx)) {
+            bs_log("sessiond: unavailable; withholding WifiInfoResponse");
+            return;
+        }
+
         uint8_t out[AA_BTBOOT_MAX_PACKET];
         size_t out_len = 0u;
-        aa_btboot_status status =
-            aa_btboot_on_packet(&ctx->boot, message_id, body, body_len, out, sizeof out, &out_len);
+        const aa_btboot_status status =
+            aa_btboot_on_packet(&ctx->boot, message_id, body, body_len, out, sizeof out,
+                                &out_len);
         bs_log("wpp: message %u -> %s, state %s", (unsigned)message_id,
                aa_btboot_status_name(status), aa_btboot_state_name(ctx->boot.state));
         if (status != AA_BTBOOT_OK && status != AA_BTBOOT_ERR_STATE)
             return;
-        if (out_len) send_to_phone(ctx, out, out_len);
+        if (out_len != 0u)
+            send_to_phone(ctx, out, out_len);
         at += consumed;
     }
 }
@@ -298,39 +647,53 @@ static void on_rfcomm_event(uint16_t event, uint16_t port_handle, void *context)
     bs_log("rfcomm: event %u (%s) port=%u", (unsigned)event, aa_vbtd_event_name(event),
            (unsigned)port_handle);
     switch (event) {
-    case AA_VBTD_RFCOMM_OPEN_EVT: {
-        ctx->port_handle = port_handle;
-        ctx->have_port = true;
-        if (!ctx->started) {
-            aa_btboot_start start;
-            memset(&start, 0, sizeof start);
-            snprintf(start.ip, sizeof start.ip, "%s", ctx->endpoint.address);
-            start.port = ctx->endpoint.port;
-            uint8_t packet[AA_BTBOOT_MAX_PACKET];
-            size_t packet_len = 0u;
-            if (aa_btboot_begin(&ctx->boot, &start, packet, sizeof packet, &packet_len) ==
-                AA_BTBOOT_OK) {
-                ctx->started = true;
-                /* The start request goes out unframed: at this point the phone has
-                 * just opened the DLCI and the multiplexer is up, so the first WPP
-                 * message is the one that establishes the data channel. */
-                if (ctx->api.port_write_data) {
-                    (void)ctx->api.port_write_data(ctx->port_handle, packet, (uint16_t)packet_len);
-                    ctx->data_out++;
-                    bs_log("wpp: sent start request (%zu bytes)", packet_len);
-                }
-            } else {
-                bs_log("wpp: begin failed; credentials or framing refused");
-            }
-        }
-        /* A second route to the payload: some vendor builds deliver data through
-         * a port callback rather than the RFCOMM event.  Attaching it is harmless
-         * when the RFCOMM path is the one that fires. */
-        if (ctx->api.port_set_data_callback) {
-            (void)ctx->api.port_set_data_callback(port_handle, NULL, ctx);
-        }
-        break;
-    }
+      case AA_VBTD_RFCOMM_OPEN_EVT: {
+          ctx->port_handle = port_handle;
+          ctx->have_port = true;
+          if (!ctx->started) {
+              if (!sessiond_files_available()) {
+                  bs_log("wpp: refusing to start the AA AP without a session daemon and TLS identity");
+                  break;
+              }
+              aa_btboot_reset(&ctx->boot);
+              ctx->ap_start_requested = false;
+              const bool endpoint_ready = load_and_set_credentials(ctx);
+              aa_btboot_start start;
+              memset(&start, 0, sizeof start);
+              snprintf(start.ip, sizeof start.ip, "%s", AA_AP_DEFAULT_ADDRESS);
+              start.port = (uint16_t)AA_AP_DEFAULT_PORT;
+
+              uint8_t packet[AA_BTBOOT_MAX_PACKET];
+              size_t packet_len = 0u;
+              if (aa_btboot_begin(&ctx->boot, &start, packet, sizeof packet,
+                                  &packet_len) == AA_BTBOOT_OK) {
+                  ctx->started = true;
+                  /* Tell the phone the fixed AA endpoint first, then ask the
+                   * existing local WiFi API to bring up the AP if absent. */
+                  bool start_sent = false;
+                  if (ctx->api.port_write_data) {
+                      const int32_t wrote = ctx->api.port_write_data(
+                          ctx->port_handle, packet, (uint16_t)packet_len);
+                      if (wrote > 0) {
+                          ctx->data_out++;
+                          start_sent = true;
+                          bs_log("wpp: sent start request (%zu bytes)", packet_len);
+                      } else {
+                          bs_log("wpp: start request write failed (%d)", wrote);
+                      }
+                  }
+                  if (start_sent && !endpoint_ready)
+                      (void)request_wifi_aa_ap(ctx);
+              } else {
+                  bs_log("wpp: begin failed; endpoint/framing refused");
+              }
+          }
+          /* Some vendor builds deliver data through a port callback rather than
+           * the RFCOMM event; attaching both routes is harmless. */
+          if (ctx->api.port_set_data_callback)
+              (void)ctx->api.port_set_data_callback(port_handle, NULL, ctx);
+          break;
+      }
     case AA_VBTD_RFCOMM_DATA_EVT: {
         if (ctx->api.port_read_data) {
             uint8_t buf[AA_RFCOMM_BUFFER];
@@ -343,6 +706,8 @@ static void on_rfcomm_event(uint16_t event, uint16_t port_handle, void *context)
     case AA_VBTD_RFCOMM_ERROR_EVT:
         ctx->have_port = false;
         ctx->started = false;
+        ctx->ap_start_requested = false;
+        aa_btboot_reset(&ctx->boot); /* clear the copied AP key on disconnect */
         break;
     default:
         break;
@@ -390,7 +755,7 @@ const char *aa_vbtd_event_name(uint16_t event)
     }
 }
 
-/* Called by the fake (host test) explicitly, and by the constructor in vbtd. */
+/* Register only from the Bluetooth task when running under vbtd. */
 bool aa_bootstrap_start(aa_vbtd_api *provided)
 {
     aa_bootstrap_ctx *ctx = &g_ctx;
@@ -401,20 +766,10 @@ bool aa_bootstrap_start(aa_vbtd_api *provided)
         bs_log("refusing: the vendor SDP/RFCOMM symbols are not resolvable here");
         return false;
     }
-    if (!load_endpoint(&ctx->endpoint)) return false;
-
+    /* SDP/RFCOMM registration must not wait for Wi-Fi. The phone's first WPP
+     * request starts the AP, and InfoRequest is answered only after the WiFi
+       * daemon publishes a validated endpoint. */
     aa_btboot_reset(&ctx->boot);
-    aa_btboot_info info;
-    memset(&info, 0, sizeof info);
-    if (aa_ap_btboot_info(&ctx->endpoint, &info) != AA_AP_OK) {
-        bs_log("refusing: the AP endpoint does not form a valid WPP announcement");
-        return false;
-    }
-    if (aa_btboot_set_credentials(&ctx->boot, &info) != AA_BTBOOT_OK) {
-        bs_log("refusing: WPP credentials rejected");
-        return false;
-    }
-    memset(&info, 0, sizeof info);
 
     if (!register_sdp(ctx)) return false;
 
@@ -434,19 +789,83 @@ bool aa_bootstrap_start(aa_vbtd_api *provided)
     return rc == 0u;
 }
 
+__attribute__((destructor)) static void aa_bootstrap_dtor(void)
+{
+    /* The AA listener belongs to this opt-in vbtd lifetime; do not orphan it if
+     * the vendor stack is restarted. */
+    if (g_owner_pid == getpid()) stop_sessiond(&g_ctx);
+}
+
+/* The loader runs before vbtd's main. Sleeping here would only delay the
+ * initialization that wipes the SDP/RFCOMM tables. Wait off-thread, then use
+ * the vendor Device Manager mailbox to perform registration on the BT task. */
+static aa_vbtd_startup g_startup;
+
+static bool stack_ready(const aa_vbtd_startup *startup)
+{
+    return startup->is_device_up() && startup->is_registered(AA_VBTD_DM_SUBSYSTEM);
+}
+
+static void start_on_bt_task(void *opaque)
+{
+    const aa_vbtd_startup *startup = opaque;
+    if (!stack_ready(startup)) {
+        bs_log("aa_bootstrap: vendor stack went down before registration");
+        return;
+    }
+    bs_log("aa_bootstrap: registering on vendor Bluetooth task");
+    if (!aa_bootstrap_start(NULL))
+        bs_log("aa_bootstrap: registration failed");
+}
+
+static void *wait_for_vendor_stack(void *opaque)
+{
+    aa_vbtd_startup *startup = opaque;
+    for (unsigned attempt = 0u; attempt < AA_BOOTSTRAP_READY_POLLS; attempt++) {
+        if (stack_ready(startup)) {
+            bs_log("aa_bootstrap: vendor Bluetooth ready; queueing registration");
+            startup->post(start_on_bt_task, startup);
+            return NULL;
+        }
+        (void)usleep(AA_BOOTSTRAP_READY_POLL_US);
+    }
+    bs_log("aa_bootstrap: vendor readiness timed out; AA not registered");
+    return NULL;
+}
+
+static bool is_vendor_process(void)
+{
+    char path[PATH_MAX];
+    const ssize_t len = readlink("/proc/self/exe", path, sizeof path - 1u);
+    if (len <= 0 || (size_t)len >= sizeof path - 1u) return false;
+    path[len] = '\0';
+    return strcmp(path, AA_BOOTSTRAP_VBTD_DIR "vbtd-51") == 0 ||
+           strcmp(path, AA_BOOTSTRAP_VBTD_DIR "vbtd-63") == 0;
+}
+
 __attribute__((constructor)) static void aa_bootstrap_ctor(void)
 {
     const char *armed = getenv(AA_BOOTSTRAP_MARKER);
-    if (!armed || !*armed || *armed == '0') return;   /* dormant */
-    g_armed = true;
+    if (!armed || strcmp(armed, "1") != 0 || !is_vendor_process()) return;
+    g_owner_pid = getpid();
     bs_log("aa_bootstrap: armed by %s=1", AA_BOOTSTRAP_MARKER);
-    /* vbtd registers its own profiles during start-up; publishing an SDP record
-     * before its database exists would fail silently.  The constructor therefore
-     * waits for the stack to settle rather than racing it.  The delay is bounded
-     * and configurable so a test can set it to zero. */
-    const char *delay = getenv("AA_BOOTSTRAP_DELAY_MS");
-    int ms = delay ? (int)parse_uint(delay) : 4000;
-    if (ms > 0) usleep((useconds_t)ms * 1000u);
-    if (!aa_bootstrap_start(NULL))
-        bs_log("aa_bootstrap: start refused; the vendor stack is untouched");
+    g_startup.is_device_up = need("BTM_IsDeviceUp");
+    g_startup.is_registered = need("bta_sys_is_register");
+    g_startup.post = need("bta_dmexecutecallback");
+    if (!g_startup.is_device_up || !g_startup.is_registered || !g_startup.post) {
+        bs_log("aa_bootstrap: vendor startup API unavailable; AA not registered");
+        return;
+    }
+
+    pthread_attr_t attr;
+    int rc = pthread_attr_init(&attr);
+    if (rc == 0) {
+        rc = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (rc == 0) {
+            pthread_t worker;
+            rc = pthread_create(&worker, &attr, wait_for_vendor_stack, &g_startup);
+        }
+        (void)pthread_attr_destroy(&attr);
+    }
+    if (rc != 0) bs_log("aa_bootstrap: cannot start readiness worker (%d)", rc);
 }

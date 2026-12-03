@@ -12,18 +12,20 @@ What it asserts:
   * the SDP record carries the exact AA UUID,
   * its protocol descriptor list says L2CAP psm 3 + RFCOMM channel 8,
   * RFCOMM_CreateConnection was called as a server on that channel,
-  * the adapter sent the WPP start request and answered the info request with
-    the AP's SSID, BSSID and key,
+  * the Bluetooth request triggered the existing WiFi daemon's AA /ap/start API,
+    then the adapter answered InfoRequest from its published endpoint,
   * the key never appears in the adapter's own log.
 
-No radio, no socket, no car.
+No radio or car; a loopback fake HTTP server stands in for wifi_daemon.
 """
 from __future__ import annotations
 
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
+import threading
 import sys
 import tempfile
 
@@ -55,36 +57,122 @@ def build(build_dir: Path):
     run([cc, "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
          "-fPIC", "-shared", "-pthread", "-o", str(fake),
          str(TOOLS / "fake_vbtd.c"), str(AA / "aa_btboot.c"), str(AA / "aa_proto.c")])
+    sessiond = build_dir / "aa_sessiond_stub"
+    sessiond.write_text(
+        "#!/bin/sh\n"
+        "printf 'FAKE_SESSIOND_STARTED\n'\n"
+        "printf '%s\n' \"$@\"\n",
+        encoding="utf-8",
+    )
+    sessiond.chmod(0o755)
+    cert = build_dir / "headunit.crt"
+    key = build_dir / "headunit.key"
+    cert.write_text("test certificate\n", encoding="ascii")
+    key.write_text("test private key\n", encoding="ascii")
+    cert.chmod(0o644)
+    key.chmod(0o600)
+    sessiond_log = build_dir / "sessiond.log"
+    pidfile = build_dir / "sessiond.pid"
+    compat_marker = build_dir / "AASDK_COMPAT"
+    compat_marker.write_text("enabled\n", encoding="ascii")
     adapter = build_dir / "libaa_bootstrap.so"
+    sessiond_defines = [
+        f'-DAA_BOOTSTRAP_VBTD_DIR="{build_dir}/"',
+        "-DAA_BOOTSTRAP_READY_POLLS=10",
+        f'-DAA_SESSIOND_BIN_PATH="{sessiond}"',
+        f'-DAA_SESSIOND_CERT_PATH="{cert}"',
+        f'-DAA_SESSIOND_KEY_PATH="{key}"',
+        f'-DAA_SESSIOND_COMPAT_MARKER="{compat_marker}"',
+        f'-DAA_SESSIOND_LOG_PATH="{sessiond_log}"',
+        f'-DAA_SESSIOND_PID_PATH="{pidfile}"',
+    ]
     run([cc, "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
-         "-fPIC", "-shared", "-o", str(adapter),
+         "-fPIC", "-shared", *sessiond_defines, "-o", str(adapter),
          str(TOOLS / "aa_bootstrap.c"), str(AA / "aa_btboot.c"), str(AA / "aa_proto.c"),
-         str(AA / "aa_ap.c"), "-ldl"])
-    driver = build_dir / "bootstrap_driver"
+         str(AA / "aa_ap.c"), "-ldl", "-pthread"])
+    driver = build_dir / "vbtd-51"
     run([cc, "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-o", str(driver),
          str(TOOLS / "tests" / "bootstrap_driver.c"), "-ldl"])
-    return fake, adapter, driver
+    return fake, adapter, driver, sessiond_log, pidfile
+
+
+def start_fake_wifi_server(endpoint: Path):
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(10)
+    port = listener.getsockname()[1]
+    seen: list[bytes] = []
+    errors: list[str] = []
+
+    def serve() -> None:
+        try:
+            connection, _ = listener.accept()
+            with connection:
+                connection.settimeout(5)
+                request = bytearray()
+                while b"\r\n\r\n" not in request:
+                    chunk = connection.recv(1024)
+                    if not chunk:
+                        break
+                    request.extend(chunk)
+                seen.append(bytes(request))
+                if b"POST /ap/start?method=static&purpose=aa HTTP/1.1" not in request:
+                    errors.append("AA AP start request was malformed")
+                temporary = endpoint.with_suffix(".tmp")
+                temporary.write_text(
+                    f"ssid={SSID}\nkey={KEY}\nbssid={BSSID}\naddress={ADDRESS}\nport={PORT}\n"
+                )
+                temporary.chmod(0o600)
+                temporary.replace(endpoint)
+                try:
+                    connection.sendall(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                except OSError:
+                    pass  # The preload client intentionally closes after sending.
+        except Exception as error:  # surfaced in the main test thread
+            errors.append(str(error))
+        finally:
+            listener.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return port, thread, seen, errors
 
 
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="aa-bootstrap-", dir="/tmp") as temp:
         build_dir = Path(temp)
-        fake, adapter, driver = build(build_dir)
+        fake, adapter, driver, sessiond_log, pidfile = build(build_dir)
         endpoint = build_dir / "endpoint.conf"
-        endpoint.write_text(
-            f"ssid={SSID}\nkey={KEY}\nbssid={BSSID}\naddress={ADDRESS}\nport={PORT}\n"
-        )
-        endpoint.chmod(0o600)
         log = build_dir / "bootstrap.log"
         fake_log = build_dir / "fake.log"
+        wifi_port, wifi_thread, wifi_seen, wifi_errors = start_fake_wifi_server(endpoint)
         env = dict(os.environ)
         env["LD_PRELOAD"] = f"{fake}:{adapter}"
         env["AA_BOOTSTRAP_RUN"] = "1"
-        env["AA_BOOTSTRAP_DELAY_MS"] = "0"
         env["AA_BOOTSTRAP_ENDPOINT"] = str(endpoint)
+        env["AA_BOOTSTRAP_WIFI_HTTP_PORT"] = str(wifi_port)
         env["AA_BOOTSTRAP_LOG"] = str(log)
         env["FAKE_VBTD_LOG"] = str(fake_log)
         out = run([str(driver)], env=env)
+        wifi_thread.join(timeout=3)
+        if wifi_thread.is_alive() or wifi_errors:
+            detail = wifi_errors[0] if wifi_errors else "server did not finish"
+            raise SystemExit("FAIL fake WiFi API: " + detail)
+        if len(wifi_seen) != 1:
+            raise SystemExit(f"FAIL expected one AP-start request, got {len(wifi_seen)}")
+        if not endpoint.exists():
+            raise SystemExit("FAIL WiFi API did not publish the AA endpoint")
+        sessiond_output = sessiond_log.read_text(encoding="utf-8") if sessiond_log.exists() else ""
+        for needle in ("FAKE_SESSIOND_STARTED", "--aasdk-compat", "--bind", ADDRESS,
+                       "--port", str(PORT)):
+            if needle not in sessiond_output:
+                raise SystemExit(f"FAIL supervised session daemon did not receive {needle!r}:\n{sessiond_output}")
+        if pidfile.exists():
+            raise SystemExit("FAIL session daemon pidfile survived VBTD shutdown")
         fields = {}
         for line in out.splitlines():
             if "=" in line:
@@ -96,14 +184,18 @@ def main() -> int:
             if got != want:
                 raise SystemExit(f"FAIL {name}: expected {want!r}, got {got!r}\n{out}")
 
+        expect("startup_posts", "1")
+        expect("early_startup_posts", "0")
         expect("scn", "8")
         expect("server", "1")
         expect("service_uuid", "0x1101")
         expect("mtu", "640")
-        expect("attr_0x0001", "35111c" + AA_UUID)
-        protocol = fields.get("attr_0x0004", "")
-        if "0100" not in protocol or "0003" + "08" not in protocol:
-            raise SystemExit(f"FAIL protocol list lacks L2CAP 3 / RFCOMM 8: {protocol}")
+        # vbtd wraps each SEQ attribute when serializing it over SDP. Assert the
+        # exact bodies, including inner lengths and the RFCOMM UINT8 element tag.
+        expect("attr_0x0001_type", "6")
+        expect("attr_0x0001", "1c" + AA_UUID)
+        expect("attr_0x0004_type", "6")
+        expect("attr_0x0004", "3506190100090003" "35051900030808")
 
         adapter_bytes = fields.get("adapter_hex", "")
         if not adapter_bytes:
@@ -123,11 +215,39 @@ def main() -> int:
             raise SystemExit("FAIL the AP key appeared in the adapter log")
         if KEY in fake_log.read_text() if fake_log.exists() else "":
             raise SystemExit("FAIL the AP key appeared in the fake's log")
-        for needle in ("sdp: protocol list published", "rfcomm: create channel 8", "wpp:"):
+        for needle in ("vendor Bluetooth ready; queueing registration",
+                       "registering on vendor Bluetooth task", "sdp: protocol list published",
+                       # A complete SPP service record: phone stacks that decide from the
+                       # profile list / service name need these two (2026-12-03).
+                       "sdp: profile descriptor list published (Serial Port 0x1101 v1.2)",
+                       "sdp: service name published (Android Auto)",
+                       "rfcomm: create channel 8", "wpp:",
+                       "ap: requested AA AP through WiFi daemon"):
             if needle not in text:
                 raise SystemExit(f"FAIL adapter log lacks {needle!r}\n{text}")
 
-    print("PASS: AA bootstrap (SDP UUID, channel 8, WPP start+info, credentials, no key log)")
+        for mode, overrides in (
+            ("no dispatcher", {"FAKE_VBTD_NO_DM": "1"}),
+            ("dormant", {"AA_BOOTSTRAP_RUN": "0"}),
+            ("wrong process", {}),
+        ):
+            quiet_log = build_dir / (mode.replace(" ", "_") + ".log")
+            quiet_env = dict(env, AA_BOOTSTRAP_LOG=str(quiet_log))
+            quiet_env.update(overrides)
+            binary = driver
+            if mode == "wrong process":
+                binary = build_dir / "not-vbtd"
+                os.link(driver, binary)
+            quiet_out = run([str(binary)], env=quiet_env)
+            if not {"startup_posts=0", "handle=0"}.issubset(quiet_out.splitlines()):
+                raise SystemExit(f"FAIL {mode}: registration must not run\n{quiet_out}")
+            if mode == "no dispatcher":
+                if "readiness timed out" not in quiet_log.read_text(encoding="utf-8"):
+                    raise SystemExit("FAIL missing Bluetooth startup timeout")
+            elif quiet_log.exists():
+                raise SystemExit(f"FAIL {mode}: shim did not stay dormant")
+
+    print("PASS: AA startup gates, deferred SDP/RFCOMM, BT-triggered AP, WPP, no key log")
     return 0
 
 
