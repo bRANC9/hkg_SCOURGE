@@ -209,11 +209,19 @@ exit 0
         result = subprocess.run(["sh", str(wrapper)], env=dict(env, **(extra or {})),
                                 capture_output=True, text=True)
         after = beep_lines()
-        assert len(after) - before == 6, (len(after) - before, extra)
+        # One start tone plus the completion pattern: five on success, three on a
+        # failure (a failed run must not sound like a good one).
+        expected = 6 if result.returncode == 0 else 4
+        assert len(after) - before == expected, (len(after) - before, expected, extra)
         combo_log = (stick / "combo.log").read_text()
         assert "beep: 1 tone(s)" in combo_log
-        assert "beep: final five-tone completion signal" in combo_log
-        assert "completion_beeps=5" in (stick / "run_stuff_result.txt").read_text()
+        if result.returncode == 0:
+            assert "beep: final five-tone completion signal" in combo_log
+        else:
+            assert "beep: three-tone failure signal" in combo_log
+        report = (stick / "run_stuff_result.txt").read_text()
+        assert ("completion_beeps=5" if result.returncode == 0
+                else "completion_beeps=3") in report, report
         return result
 
     def order():
@@ -330,8 +338,9 @@ exit 0
     before_blocked_beeps = len(beep_lines())
     blocked = subprocess.run(['sh', str(wrapper)], env=dict(env, INSTALL_IO_MOUNTS=str(invalid_mounts)), capture_output=True)
     assert blocked.returncode != 0 and (root / 'order').read_bytes() == before_order
-    assert len(beep_lines()) - before_blocked_beeps == 6
-    assert "completion_beeps=5" in (stick / "run_stuff_result.txt").read_text()
+    # A blocked preflight is a failure: three tones, and the result says so.
+    assert len(beep_lines()) - before_blocked_beeps == 4
+    assert "completion_beeps=3" in (stick / "run_stuff_result.txt").read_text()
     assert 'preflight=status=FAIL error=root_mount_detection' in (stick / 'run_stuff_result.txt').read_text()
     # A stage that dies before writing a result must not leave the previous
     # run's per-stage result looking current on the stick.

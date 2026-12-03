@@ -18,7 +18,14 @@ the car (the owner waits for them before pulling the stick), but on a developer
 laptop they are noise, so the host tests, VM runs and `scripts/24_sync_combo_stick.sh`
 export it. The beep *contract* is still tested: `packages/common/test_combo.py`
 puts a no-op `aplay` on the sandbox `COMBO_PATH`, so the run stays quiet while
-the six beep lines and the log messages are asserted unchanged.
+the beep lines and the log messages are asserted unchanged.
+
+The end of a run has **two audible patterns**, so the result can be heard from
+outside the car: **one start tone, then five completion tones on success**, or
+**three slow tones on failure**. `run_stuff_result.txt` records which one ran
+(`completion_beeps=5`, or `completion_beeps=3 pattern=failure`). The tones are
+played *before* the log flush, so pulling the stick right at the end cannot swallow
+them.
 
 ## The contract (what a package author can rely on)
 
