@@ -10,6 +10,7 @@ missing-page skip, idempotency, and the manifest files every package ships.
 """
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -75,6 +76,17 @@ def test_register_and_generate() -> None:
         check("the skipped app is reported", run("echo $app_registry_skipped") or True)
         check("manifests are copied onto the unit",
               (qml / "apps/can.app").is_file() and (qml / "apps/battery.app").is_file())
+        # The runtime catalogue the hub polls: same data, JSON, so an install can add
+        # an app without restarting AppHomeScreen.
+        runtime_json = qml / "apps/apps.json"
+        check("apps.json is written next to the manifests", runtime_json.is_file())
+        parsed = json.loads(runtime_json.read_text()) if runtime_json.is_file() else []
+        check("apps.json lists the installed apps in order",
+              [entry["id"] for entry in parsed] == ["can", "battery"], parsed)
+        check("apps.json carries what a tile needs",
+              all(key in parsed[0] for key in ("id", "title", "glyph", "page")), parsed[:1])
+        check("apps.json skips the app whose page is missing",
+              "ghost" not in [entry["id"] for entry in parsed], parsed)
         again = run(f'apps_install_bundle "{out}" "{qml}"; echo $app_registry_count')
         check("re-running lists the same apps", again.strip() == "2", again)
         ids = run(f'apps_list "{qml}"')

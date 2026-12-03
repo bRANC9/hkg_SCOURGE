@@ -12,6 +12,7 @@ drives the real shell installer against a fake root - no vehicle, no root.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -101,6 +102,15 @@ def main() -> int:
         fixture = Fixture(directory)
         rc, report = fixture.run()
         check("install exits 0 with status=OK", rc == 0 and "status=OK" in report, report)
+        # The hub polls apps/apps.json, so a new app shows up without a UI restart.
+        runtime_json = fixture.qml / "apps/apps.json"
+        check("apps.json exists on the unit", runtime_json.is_file())
+        listed = json.loads(runtime_json.read_text()) if runtime_json.is_file() else []
+        check("apps.json carries the registered apps",
+              [entry["id"] for entry in listed] == ["can", "battery"], listed)
+        hub = (fixture.qml / "HomeScreen/ScourgeAppsPage.qml").read_text()
+        check("the hub polls the runtime catalogue",
+              "refreshFromJson" in hub and "../apps/apps.json" in hub)
         check("the card page is added", "card=added" in report, report)
         check("two apps are registered", "apps=2" in report, report)
         text = fixture.advanced.read_text()

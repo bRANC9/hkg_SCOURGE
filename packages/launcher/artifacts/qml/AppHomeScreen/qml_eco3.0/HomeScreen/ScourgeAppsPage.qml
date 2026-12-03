@@ -37,6 +37,53 @@ Item {
 
     property var pageApps: appsForPage()
 
+    // ---- automatic catalogue refresh -------------------------------------------
+    // The installer writes apps/apps.json next to this file (same data as the
+    // generated QML catalog).  Polling it means a new or removed app appears without
+    // restarting AppHomeScreen: only this page re-reads the list, the carousel page
+    // and the rest of the home screen stay untouched.  The QML catalog stays the
+    // boot-time default for the first paint.
+    property string jsonSignature: ""
+
+    function refreshFromJson() {
+        var xhr = new XMLHttpRequest()
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState !== XMLHttpRequest.DONE) return
+            if (xhr.status !== 0 && xhr.status !== 200) return
+            if (!xhr.responseText) return
+            // Cheap change detection: the file is small, but parsing and rebuilding
+            // the model on every poll would still churn the tiles.
+            if (xhr.responseText === root.jsonSignature) return
+            var list = null
+            try { list = JSON.parse(xhr.responseText) } catch (e) { return }
+            if (!list || !list.length) { root.jsonSignature = xhr.responseText; return }
+            // Page-exists check only when the list really changed, so no dead tile
+            // can appear and the poll stays cheap.
+            var installed = []
+            for (var i = 0; i < list.length; ++i) {
+                var entry = list[i]
+                var component = Qt.createComponent(Qt.resolvedUrl(entry.page))
+                if (component.status === Component.Ready) installed.push(entry)
+                else console.log("SCOURGE launcher: skipping " + entry.id + " (" + entry.page + ")")
+                component.destroy()
+            }
+            root.jsonSignature = xhr.responseText
+            root.apps = installed
+        }
+        xhr.open("GET", Qt.resolvedUrl("../apps/apps.json"))
+        xhr.send()
+    }
+
+    Timer {
+        // 5 s: cheap enough to leave running while the hub is on screen, and the
+        // change is visible by the time the user looks at the grid.
+        interval: 5000
+        repeat: true
+        running: root.visible
+        triggeredOnStart: true
+        onTriggered: root.refreshFromJson()
+    }
+
     // The launcher menubar has no default Back button on carousel pages; use the
     // same left-chevron slot as the OEM overlay pages.
     SButton {

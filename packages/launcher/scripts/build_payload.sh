@@ -24,6 +24,8 @@ for manifest in "$HERE"/apps/*.app; do
     [ -f "$manifest" ] || continue
     cp -f "$manifest" "$QML_OUT/apps/"
 done
+# The runtime catalogue the hub polls (an install fills it from the manifests).
+printf '%s\n' "[" "]" > "$QML_OUT/apps/apps.json"
 # The carousel-page block and its patcher (all-or-nothing, no awk).
 cp -f "$HERE/scripts/card.instance.qml" "$OUT/payload/qml/ScourgeLauncherCard.instance.qml"
 cp -f "$HERE/scripts/card_page.sh" "$OUT/payload/lib/card_page.sh"
