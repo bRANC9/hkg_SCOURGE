@@ -9,6 +9,25 @@
 # PAYLOAD_ID is a digest of the selected stage installers + manifests. It is
 # part of this file, so a rebuilt package changes the loader's md5 gate.
 PAYLOAD_ID="@@PAYLOAD_ID@@"
+# Fingerprint of the files whose change would need a UI restart.  Taken before the
+# stages run: an install that changes none of them must not touch the running home
+# screen at all (2026-12-03: every run killed it, and after the reboot-requested fix
+# that turned into a reboot on every boot, because the stick re-runs on each boot).
+UI_RESTART_FILES="QHMI_HomeScreenMain_Advanced.qml QHMI_HomeScreenMain_Wide.qml Screen_HomeScreen_AllMenus.qml Screen_HomeScreen_Submenu_Setup.qml QCustomizedMenuListAllowEmpty.qml ScourgeAppsPage.qml ScourgeAppsRegistry.qml"
+ui_qml_fingerprint() {
+    _uq_dir="${COMBO_QML_DIR:-/app/share/AppHomeScreen/qml_eco3.0}"
+    _uq_out=""
+    for _uq_f in $UI_RESTART_FILES; do
+        _uq_path="$_uq_dir/HomeScreen/$_uq_f"
+        [ -f "$_uq_path" ] || _uq_path="$_uq_dir/component/$_uq_f"
+        if [ -f "$_uq_path" ]; then
+            _uq_out="$_uq_out $(md5sum "$_uq_path" 2>/dev/null | cut -d' ' -f1)"
+        else
+            _uq_out="$_uq_out -"
+        fi
+    done
+    printf '%s' "${_uq_out# }"
+}
 # The bundle shape and the helper digest are baked in: a missing/unreadable
 # standalone marker or cleanup helper fails closed before any stage runs.
 BUNDLE_LAYOUT="@@BUNDLE_LAYOUT@@"
@@ -153,6 +172,8 @@ rm -f "$USB_DIR/.scourge-rw-probe" 2>/dev/null || true
 # all (md5 gate, unreadable medium, or the unit was asleep).
 printf 'started=%s boot=%s mode=%s payload=%s\n'     "$(date -u 2>/dev/null)" "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"     \"$MODE\" \"$PAYLOAD_ID\" >> \"$USB_DIR/run_stuff_started.log\" 2>/dev/null || true
 printf 'started=%s payload=%s\n' "$(date -u 2>/dev/null)" "$PAYLOAD_ID" >> "$RW_DIR/started.log" 2>/dev/null || true
+# Before the stages touch anything: what the UI-relevant files look like now.
+UI_QML_BEFORE=$(ui_qml_fingerprint)
 # The audible start tone is played right after the log is opened (below), so the
 # log says which beep the run made before it reached the preflight.
 
@@ -345,7 +366,10 @@ finalize_run(){
     fi
     # The UI could not be restarted in place (see restart_ui_once): a reboot remaps
     # the compositor surface, which is what the car needs after a QML change.
-    if [ "${ui_reboot_pending:-0}" = 1 ] && [ "$_final_rc" -eq 0 ]; then
+    _ui_stamp="${COMBO_RUNTIME_ROOT:-$RW_DIR}/ui_reboot_pending"
+    if [ "${ui_reboot_pending:-0}" = 1 ] && [ "$_final_rc" -eq 0 ] \
+       && [ "$(cat "$_ui_stamp" 2>/dev/null)" != "$PAYLOAD_ID" ]; then
+        printf '%s\n' "$PAYLOAD_ID" > "$_ui_stamp" 2>/dev/null || true
         sync 2>/dev/null || true
         if [ "${SCOURGE_REBOOT_DRY_RUN:-0}" = 1 ]; then
             log "ui_reboot: dry-run, reboot skipped"
@@ -1044,9 +1068,13 @@ ui_reboot_pending=0
           log "restart_ui_once: SKIPPED - the Advanced file is unbalanced (open=$_braces_open close=$_braces_close); the running UI stays up"
       fi
   fi
-  if [ "$_qml_broken" = 0 ] && [ -f "$STICK_DIR/no_ui_restart" ]; then
+  _ui_qml_now=$(ui_qml_fingerprint)
+if [ "$_qml_broken" = 0 ] && [ -f "$STICK_DIR/no_ui_restart" ]; then
       ui_restart="skipped-flag"
-      log "restart_ui_once: skipped (no_ui_restart on the stick)"
+    log "restart_ui_once: skipped (no_ui_restart on the stick)"
+  elif [ "$_qml_broken" = 0 ] && [ "${UI_QML_BEFORE:-}" = "$_ui_qml_now" ]; then
+      ui_restart="skipped-unchanged"
+      log "restart_ui_once: skipped - the home screen files did not change in this run"
   elif [ "$_qml_broken" = 0 ]; then
       # Stale compiled QML and shader caches can resurrect the previous home
       # screen (or crash the engine) after the sources changed.  The WiFi stage
