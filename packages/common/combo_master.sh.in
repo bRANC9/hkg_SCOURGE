@@ -177,6 +177,47 @@ UI_QML_BEFORE=$(ui_qml_fingerprint)
 # The audible start tone is played right after the log is opened (below), so the
 # log says which beep the run made before it reached the preflight.
 
+# ---- diagnostics retention ---------------------------------------------------
+# The loader re-runs a left-in stick on every power-on (its md5 gate lives in /run,
+# which is tmpfs), so every run adds a combo export, a wifi log tree and a boot
+# profile.  The package installers bound their own backups (install_io.sh), but the
+# diagnostics were unbounded: /rw_data reached 83% and the stick collected dozens of
+# exports.  Keep the newest N and drop the rest; below 32 MB free keep only 3.
+retention_prune() {   # <dir> <pattern> <keep>
+    _rp_dir=${1:-}
+    _rp_pat=${2:-}
+    _rp_keep=${3:-10}
+    [ -n "$_rp_dir" ] && [ -n "$_rp_pat" ] && [ -d "$_rp_dir" ] || return 0
+    case "$_rp_keep" in ''|*[!0-9]*) _rp_keep=10 ;; esac
+    _rp_i=0
+    _rp_dropped=0
+    for _rp_p in $(ls -1t "$_rp_dir"/$_rp_pat 2>/dev/null); do
+        _rp_i=$((_rp_i + 1))
+        [ "$_rp_i" -le "$_rp_keep" ] && continue
+        rm -rf "$_rp_p" 2>/dev/null && _rp_dropped=$((_rp_dropped + 1))
+    done
+    [ "$_rp_dropped" = 0 ] || log "retention: dropped $_rp_dropped old $_rp_pat under $_rp_dir (kept $_rp_keep)"
+    return 0
+}
+prune_diagnostics() {
+    _pd_keep=${SCOURGE_KEEP_DIAGNOSTICS:-${1:-10}}
+    case "$_pd_keep" in ''|*[!0-9]*) _pd_keep=10 ;; esac
+    _pd_free=$(df -k /rw_data 2>/dev/null | tail -n 1 | tr -s ' ' | cut -d' ' -f4)
+    case "$_pd_free" in ''|*[!0-9]*) ;; *)
+        if [ "$_pd_free" -lt 32768 ] && [ "$_pd_keep" -gt 3 ]; then
+            log "retention: only ${_pd_free}KB free under /rw_data; keeping 3 diagnostics"
+            _pd_keep=3
+        fi ;;
+    esac
+    retention_prune "$USB_DIR" "combo_export_*.log" "$_pd_keep"
+    retention_prune "$USB_DIR" "wifi_logs_*" "$((_pd_keep / 2 + 1))"
+    retention_prune "$USB_DIR" "bt_logs_*" "$((_pd_keep / 2 + 1))"
+    retention_prune "$USB_DIR" "aa_*_probe.txt" "$_pd_keep"
+    retention_prune "/rw_data/boot_profile" "*.txt" "$_pd_keep"
+    retention_prune "/rw_data/combo" "*.log" "$_pd_keep"
+    return 0
+}
+
 RUN_LOCK="$USB_DIR/.scourge-run"
 _boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)
 if ! mkdir "$RUN_LOCK" 2>/dev/null; then
@@ -194,6 +235,8 @@ if ! mkdir "$RUN_LOCK" 2>/dev/null; then
     echo "combo: clearing a stale run lock (boot=$_held_boot started=$_held)" >> "$USB_DIR/combo_second_run.log" 2>/dev/null || true
     rm -rf "$RUN_LOCK" 2>/dev/null || true
     mkdir "$RUN_LOCK" 2>/dev/null || exit 0
+    # Old diagnostics from earlier boots: keep the newest, drop the rest.
+    prune_diagnostics
 fi
 printf '%s\n' "$_boot_id" > "$RUN_LOCK/boot" 2>/dev/null || true
 date +%s > "$RUN_LOCK/started" 2>/dev/null || true
@@ -836,6 +879,8 @@ case "$MODE" in
       # that ended up in an unexplainable state comes back in one run.
       _clean_order=""
       for _s in $STAGE_ORDER; do _clean_order="$_s $_clean_order"; done
+      # A fresh install is also the moment to shed old diagnostics: keep 5.
+      prune_diagnostics 5
       log "clean: restoring every stage in reverse order first"
       for s in $_clean_order; do run_stage "restore_$s" "$COMBO/$s/restore.sh" || true; done
       rm -rf "$LEDGER" 2>/dev/null || true
