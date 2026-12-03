@@ -115,7 +115,9 @@
 #define STOP_PHASE1 3
 #define STOP_PHASE2 3
 #define BURST_TICKS (START_PHASE1 + START_PHASE2)
-#define BURST_INTERVAL_MS 40          /* WiCAN: one frame per 40 ms tick */
+#define BURST_INTERVAL_MS 40          /* WiCAN legacy sequence */
+#define OWNER_META_REFRESH_MS 5000
+#define OWNER_PRECOND_MAX_MS 1800000
 #define START_RETRY_MS 10000
 #define STARTED_TIMEOUT_MS 70000      /* WiCAN started timeout (Ioniq 5) */
 #define STOP_RETRY_MS 10000
@@ -145,6 +147,8 @@ static burst_t g_burst = BURST_NONE;
 static int g_burst_tick = 0;
 static int64_t g_burst_next_ms = 0;
 static int64_t g_attempt_ms = 0;
+static int64_t g_owner_started_ms = 0;
+static int64_t g_owner_meta_ms = 0;
 static int g_retries = 0;
 static int64_t g_last_rx_precond_ms = 0;
 static int64_t g_last_idle_ms = 0;
@@ -193,6 +197,10 @@ static bool g_stop_cleanup = false;
 
 /* Cluster display state (WiCAN mimicry). */
 static uint8_t g_display_last[8];   /* our last 0x4E8 payload */
+/* True while the cluster is showing OUR countdown, so the end of a session can clear
+ * it instead of leaving a stale number up (nothing is ever written to the cluster
+ * when there is nothing to show). */
+static bool g_display_dirty = false;
 
 /* Test seams for the retry/timeout pacing (bench tests only). */
 static int64_t g_started_timeout_ms = STARTED_TIMEOUT_MS;
@@ -322,15 +330,32 @@ static char g_smack_monitor[64] = "unknown";
 
 /* Log dumps to the USB stick (manual + error-triggered; see the dump module
  * below).  The state is exposed in /status and the QML console/footer. */
+/* Passive CAN probe (can_sniff).  Read-only by construction - the tool only
+ * listens - so this is the one measurement that is safe to offer as a button.
+ * It runs as a child: a 60 s capture must never block the HTTP/apply loop. */
+#define CAN_PROBE_DEFAULT_S 30
+#define CAN_PROBE_MIN_S 5
+#define CAN_PROBE_MAX_S 120
+static pid_t g_probe_pid = -1;
+static char g_probe_state[16] = "idle";      /* idle|running|done|failed */
+static char g_probe_message[320] = "";
+static char g_probe_file[224] = "";
+static int g_probe_seconds = CAN_PROBE_DEFAULT_S;
+static long long g_probe_started_ms;
+static long long g_probe_took_ms = -1;
+
 static char g_dump_state[16] = "idle";
 static char g_dump_message[192] = "";
 static char g_dump_dir[512] = "";
 static pid_t g_dump_pid = -1;
 static int64_t g_last_error_dump_ms = 0;
 
+static void handle_frame(const struct can_frame *f);
 static void request_error_dump(const char *reason);
 static void request_dump(const char *reason, bool manual);
 static bool dump_logs_to_usb(const char *usb_override, const char *reason);
+static void can_probe_start(int seconds);
+static void can_probe_finished(int status);
 static void dump_child_reaped(int status);
 static bool write_atomic_file(const char *path, const char *data, size_t len);
 
@@ -484,6 +509,141 @@ static int can_open(const char *iface, bool filtered)
     return fd;
 }
 
+/* ---------------- optional RX source: the cand gateway ----------------
+ *
+ * cand owns the bus now (packages/cand) and streams every frame it sees as
+ * "@seq N" + "seq id dlc b0..b7" lines.  With --can-source cand this daemon
+ * stops opening its own AF_CAN socket and drains that stream instead, feeding
+ * the same handle_frame() the socket path uses: the decode, the interlocks and
+ * the state machines are untouched, only the transport changes.  Default stays
+ * its own socket until the gateway is car-validated.
+ */
+static bool g_can_from_cand;
+/* cand's port: 8092, not 8091 (Tweaks owns 8091). */
+static const char *g_cand_url = "http://127.0.0.1:8092";
+static unsigned long long g_cand_seq;
+static unsigned long g_cand_lost;
+static unsigned long g_cand_frames;
+static char g_cand_status[24] = "off";
+
+/* Blocking GET from the loopback gateway.  Timeouts are deliberately short
+ * (30 ms): this call sits in the same loop that paces the 40 ms preheat burst,
+ * so a dead gateway must cost one tick, not a stutter. */
+static int cand_get(const char *url, char *out, size_t outsz)
+{
+    const char *p = strstr(url, "://");
+    p = p ? p + 3 : url;
+    size_t hn = 0;
+    while (p[hn] && p[hn] != ':' && p[hn] != '/' && hn < 63) hn++;
+    int port = 80;
+    if (p[hn] == ':') port = atoi(p + hn + 1);
+    const char *slash = strchr(p, '/');
+    char host[64];
+    memcpy(host, p, hn);
+    host[hn] = 0;
+
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    struct timeval tv = { .tv_sec = 0, .tv_usec = 30000 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons((uint16_t)port);
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd, (struct sockaddr *)&sa, sizeof sa) < 0) {
+        close(fd);
+        return -1;
+    }
+
+    char req[320];
+    int n = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s\r\n\r\n",
+                     slash ? slash : "/", host);
+    if (n <= 0 || write(fd, req, (size_t)n) != n) {
+        close(fd);
+        return -1;
+    }
+    size_t got = 0;
+    while (got + 1 < outsz) {
+        ssize_t r = read(fd, out + got, outsz - 1 - got);
+        if (r <= 0) break;
+        got += (size_t)r;
+    }
+    close(fd);
+    out[got] = '\0';
+    char *body = strstr(out, "\r\n\r\n");
+    if (!body) return -1;
+    body += 4;
+    size_t blen = strlen(body);
+    memmove(out, body, blen + 1);
+    return (int)blen;
+}
+
+static void cand_drain(void)
+{
+    if (!g_can_from_cand) return;
+    static char body[8192];
+    char url[320];
+    snprintf(url, sizeof url,
+             "%s/can/raw.txt?since=%llu&limit=200&ids=2FC,326,25D,036,038,2AE,2AD,3AA,4E8",
+             g_cand_url, g_cand_seq);
+    if (cand_get(url, body, sizeof body) < 0) {
+        snprintf(g_cand_status, sizeof g_cand_status, "unreachable");
+        return;
+    }
+    snprintf(g_cand_status, sizeof g_cand_status, "ok");
+
+    unsigned long long cursor = g_cand_seq;
+    bool resync = false;
+    char *save = NULL;
+    for (char *line = strtok_r(body, "\n", &save); line;
+         line = strtok_r(NULL, "\n", &save)) {
+        if (line[0] == '@') {
+            if (!strncmp(line, "@seq ", 5)) {
+                cursor = strtoull(line + 5, NULL, 10);
+            } else if (!strncmp(line, "@lost 1", 7)) {
+                /* Out of sync: the gateway's ring overflowed between two reads,
+                 * or the gateway restarted and our cursor is from its previous
+                 * run.  Count it and drop the cursor so the next poll resyncs
+                 * from the oldest frame it still has; the values' age tells the
+                 * UI how much of the gap it must distrust. */
+                g_cand_lost++;
+                resync = true;
+            }
+            continue;
+        }
+        unsigned id = 0, dlc = 0;
+        if (sscanf(line, "%*u %x %u", &id, &dlc) != 2) continue;
+        if (id > 0x7FF || dlc > 8) continue;
+
+        const char *q = line;
+        for (int k = 0; k < 3 && q; k++) {
+            q = strchr(q, ' ');
+            if (q) q++;
+        }
+        uint8_t data[8] = { 0 };
+        unsigned n = 0;
+        while (q && *q && n < dlc) {
+            char *end = NULL;
+            unsigned long v = strtoul(q, &end, 16);
+            if (end == q) break;
+            data[n++] = (uint8_t)(v & 0xFF);
+            q = end;
+            while (*q == ' ') q++;
+        }
+        struct can_frame fr;
+        memset(&fr, 0, sizeof fr);
+        fr.can_id = id;
+        fr.can_dlc = (uint8_t)n;
+        memcpy(fr.data, data, n);
+        handle_frame(&fr);
+        g_cand_frames++;
+    }
+    g_cand_seq = resync ? 0 : cursor;
+}
+
 /* Send an 8-byte M-CAN frame through the factory micom service.  The micom
  * array is [CAN ID hi, CAN ID lo, DLC, data0..data7].  Returns the child pid
  * (>= 0) so callers that need the exit status can track it. */
@@ -527,6 +687,54 @@ static void send_bmu(uint8_t b3, uint8_t b4)
     }
 }
 
+/* Owner-menu sequence: synthetic route metadata and one-shot station event.
+ * That implementation writes the micom wire frame to ttyS1: SetCANMicomRecv
+ * from an ordinary D-Bus sender is ignored on the target. */
+static int send_owner_uart(uint16_t id, const uint8_t data[8])
+{
+    const char *path = getenv("BATTERY_MICOM_TTY");
+    if (!path || !*path) path = "/dev/ttyS1";
+    uint8_t frame[16] = {0xAA,0x04,0x00,0x0B,
+        (uint8_t)(id >> 8),(uint8_t)id,0x08,
+        data[0],data[1],data[2],data[3],data[4],data[5],data[6],data[7],0};
+    for (size_t i = 0; i < sizeof(frame)-1; i++) frame[15] ^= frame[i];
+    int fd = open(path, O_WRONLY | O_CLOEXEC | O_NOCTTY);
+    if (fd < 0) return -1;
+    size_t off = 0;
+    while (off < sizeof(frame)) {
+        ssize_t n = write(fd, frame + off, sizeof(frame) - off);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { close(fd); return -1; }
+        off += (size_t)n;
+    }
+    close(fd);
+    snprintf(g_last_tx, sizeof(g_last_tx),
+             "%03X %02X %02X %02X %02X %02X %02X %02X %02X", id,
+             data[0],data[1],data[2],data[3],data[4],data[5],data[6],data[7]);
+    fprintf(stderr, "battery_daemon: uart tx %s\n", g_last_tx);
+    fflush(stderr);
+    return 0;
+}
+
+static int send_micom_wait(uint16_t id, const uint8_t data[8])
+{
+    return send_owner_uart(id, data);
+}
+
+static int owner_precond_sequence(bool start)
+{
+    static const uint8_t meta_on[8] = {0xFF,0,0,0,0,0x09,0x90,0};
+    static const uint8_t meta_off[8] = {0xFF,0,0,0,0,0xFF,0xFF,0x1F};
+    static const uint8_t event_start[8] = {0xFF,0,0,0x40,0x03,0,0,0};
+    static const uint8_t event_cancel[8] = {0xFF,0,0,0,0,0,0,0};
+    static const uint8_t event_invalid[8] = {0xFF,0,0,0xE0,0x07,0,0,0};
+    if (send_micom_wait(0x4ED, start ? meta_on : meta_off) < 0) return -1;
+    if (start) usleep(10000);
+    if (send_micom_wait(ID_BMU, start ? event_start : event_cancel) < 0) return -1;
+    usleep(130000);
+    return send_micom_wait(ID_BMU, event_invalid);
+}
+
 /* WiCAN cluster countdown display: one 0x4E8 (distance/flag) plus one
  * 0x4CC (icon request, data[0] = 0x02). */
 static void send_cluster_display(uint16_t distance_int, uint8_t tenths,
@@ -538,6 +746,7 @@ static void send_cluster_display(uint16_t distance_int, uint8_t tenths,
     d[5] = (uint8_t)((distance_int >> 8) & 0xFF);
     d[6] = (uint8_t)(flag & 0x0F);
     memcpy(g_display_last, d, 8);
+    g_display_dirty = true;
     send_micom_frame(ID_CLUSTER, d);
 
     uint8_t c[8] = {0x02, 0, 0, 0, 0, 0, 0, 0};
@@ -648,6 +857,10 @@ static void reap_children(void)
         if (p == g_dump_pid) {
             g_dump_pid = -1;
             dump_child_reaped(st);
+            continue;
+        }
+        if (p == g_probe_pid) {
+            can_probe_finished(st);
             continue;
         }
         if (p == g_mon_pid) {
@@ -981,23 +1194,7 @@ static void enter_idle(const char *msg)
     set_message(msg);
 }
 
-static void start_burst(void)
-{
-    g_burst = BURST_START;
-    g_burst_tick = 0;
-    g_burst_next_ms = now_ms();
-    g_attempt_ms = now_ms();
-    g_state = ST_STARTING;
-}
-
-static void stop_burst(void)
-{
-    g_burst = BURST_STOP;
-    g_burst_tick = 0;
-    g_burst_next_ms = now_ms();
-    g_attempt_ms = now_ms();
-    g_state = ST_STOPPING;
-}
+static int request_stop(void);
 
 static int request_start(void)
 {
@@ -1015,7 +1212,16 @@ static int request_start(void)
     }
     g_retries = 0;
     g_timeout_origin = false;
-    start_burst();
+    if (owner_precond_sequence(true) < 0) {
+          set_message("micom send failed");
+        request_error_dump("preheat_start_failed");
+        return -1;
+    }
+    g_owner_started_ms = now_ms();
+    g_owner_meta_ms = g_owner_started_ms;
+    g_burst = BURST_NONE;
+    g_attempt_ms = g_owner_started_ms;
+    g_state = ST_STARTING;
     set_message("starting");
     fprintf(stderr, "battery_daemon: start request\n");
     fflush(stderr);
@@ -1032,7 +1238,14 @@ static int request_stop(void)
     g_retries = 0;
     g_stop_cleanup = false;
     g_timeout_origin = false;
-    stop_burst();
+    if (owner_precond_sequence(false) < 0) {
+          set_message("micom send failed");
+        request_error_dump("preheat_stop_failed");
+        return -1;
+    }
+    g_burst = BURST_NONE;
+    g_attempt_ms = now_ms();
+    g_state = ST_STOPPING;
     set_message("stopping");
     fprintf(stderr, "battery_daemon: stop request\n");
     fflush(stderr);
@@ -1108,7 +1321,30 @@ static void tick_state(int64_t now)
         }
     }
 
+    if (g_owner_started_ms > 0 && g_state != ST_IDLE && g_state != ST_STOPPING) {
+        if (now - g_owner_started_ms >= OWNER_PRECOND_MAX_MS) {
+            request_stop(); set_message("30_min_limit"); return;
+        }
+        if (now - g_owner_meta_ms >= OWNER_META_REFRESH_MS) {
+            static const uint8_t meta_on[8] = {0xFF,0,0,0,0,0x09,0x90,0};
+            if (send_owner_uart(0x4ED, meta_on) < 0) {
+                set_message("micom send failed"); request_error_dump("preheat_refresh_failed");
+            } else g_owner_meta_ms = now;
+        }
+    }
     if (g_state == ST_STARTING) {
+        if (g_owner_started_ms > 0 && now - g_owner_started_ms >= OWNER_PRECOND_MAX_MS) {
+            request_stop();
+            set_message("30_min_limit");
+            return;
+        }
+        if (g_owner_started_ms > 0 && now - g_owner_meta_ms >= OWNER_META_REFRESH_MS) {
+            static const uint8_t meta_on[8] = {0xFF,0,0,0,0,0x09,0x90,0};
+            if (send_owner_uart(0x4ED, meta_on) < 0) {
+                set_message("micom send failed");
+                request_error_dump("preheat_refresh_failed");
+            } else g_owner_meta_ms = now;
+        }
         if (!g_precond_known) {
             /* WiCAN: without status frames there is nothing to confirm.
              * Do NOT assume the heater started: report an unconfirmed
@@ -1128,15 +1364,15 @@ static void tick_state(int64_t now)
                    now - g_attempt_ms > g_start_retry_ms) {
             if (g_retries < MAX_RETRIES) {
                 g_retries++;
-                start_burst();
-                set_message("retrying");
+                  { static const uint8_t meta_on[8] = {0xFF,0,0,0,0,0x09,0x90,0}; send_owner_uart(0x4ED, meta_on); g_owner_meta_ms = now; }
+                  g_attempt_ms = now;
+                  set_message("retrying");
             } else {
                 /* WiCAN: retries exhausted in once mode -> send one stop
                  * request without retrying it, then go idle. */
                 g_retries = MAX_RETRIES;
-                g_stop_cleanup = true;
-                stop_burst();
-                set_message("stopping");
+                g_stop_cleanup = true; owner_precond_sequence(false); g_burst = BURST_NONE; g_attempt_ms = now; g_state = ST_STOPPING;
+                  set_message("stopping");
             }
         }
     } else if (g_state == ST_PREPARING) {
@@ -1146,13 +1382,13 @@ static void tick_state(int64_t now)
         } else if (now - g_attempt_ms > g_started_timeout_ms) {
             if (g_retries < MAX_RETRIES) {
                 g_retries++;
-                start_burst();
-                set_message("retrying");
+                  { static const uint8_t meta_on[8] = {0xFF,0,0,0,0,0x09,0x90,0}; send_owner_uart(0x4ED, meta_on); g_owner_meta_ms = now; }
+                  g_attempt_ms = now;
+                  set_message("retrying");
             } else {
                 g_retries = MAX_RETRIES;
-                g_stop_cleanup = true;
-                stop_burst();
-                set_message("stopping");
+                g_stop_cleanup = true; owner_precond_sequence(false); g_burst = BURST_NONE; g_attempt_ms = now; g_state = ST_STOPPING;
+                  set_message("stopping");
             }
         }
     } else if (g_state == ST_ACTIVE) {
@@ -1180,9 +1416,7 @@ static void tick_state(int64_t now)
                 request_error_dump("preheat_start_failed");
         } else if (g_burst == BURST_NONE && now - g_attempt_ms > g_stop_retry_ms) {
             if (g_retries < MAX_RETRIES) {
-                g_retries++;
-                stop_burst();
-                set_message("stopping");
+                g_retries++; owner_precond_sequence(false); g_attempt_ms = now; set_message("stopping");
             } else {
                 enter_idle("stop_failed");
                 request_error_dump("preheat_stop_failed");
@@ -1235,6 +1469,20 @@ static void tick_display(int64_t now)
         uint8_t flag = g_precond_known ? FLAG_BLUE_1 : FLAG_BLUE_4;
         send_cluster_display((uint16_t)(g_started_timeout_ms / 1000), 0,
                              unit, flag);
+    } else if (g_display_dirty) {
+        /* Nothing to show any more: take OUR frame back off the cluster instead of
+         * leaving the last countdown number (or icon) sitting there until something
+         * else overwrites it.  Zero distance, no flag. */
+        uint8_t d[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        d[0] = (uint8_t)((0 & 0x0F) << 4 | (DIST_UNIT_M & 0x0F));
+        d[6] = FLAG_NONE;
+        memcpy(g_display_last, d, 8);
+        send_micom_frame(ID_CLUSTER, d);
+        uint8_t c[8] = {0x00, 0, 0, 0, 0, 0, 0, 0};
+        send_micom_frame(ID_CLUSTER_ICON, c);
+        g_display_dirty = false;
+        fprintf(stderr, "battery_daemon: cluster display cleared (session ended)\n");
+        fflush(stderr);
     }
 }
 
@@ -1404,11 +1652,15 @@ static size_t build_status(char *buf, size_t sz)
     char gear_raw[32] = "";
     char sm[64], se[64], ss[64], smon[64];
     char ds[16], dm[192], dd[512];
+    char cps[16], cpm[320], cpf[224];
     char mn[64], mp[512];
     json_escape(sm, sizeof(sm), g_smack);
     json_escape(se, sizeof(se), g_smack_expected);
     json_escape(ss, sizeof(ss), g_smack_send);
     json_escape(smon, sizeof(smon), g_smack_monitor);
+    json_escape(cps, sizeof(cps), g_probe_state);
+    json_escape(cpm, sizeof(cpm), g_probe_message);
+    json_escape(cpf, sizeof(cpf), g_probe_file);
     json_escape(ds, sizeof(ds), g_dump_state);
     json_escape(dm, sizeof(dm), g_dump_message);
     json_escape(dd, sizeof(dd), g_dump_dir);
@@ -1454,6 +1706,8 @@ static size_t build_status(char *buf, size_t sz)
         "\"smack_send\":\"%s\",\"smack_monitor\":\"%s\","
         "\"micom_name\":\"%s\",\"micom_path\":\"%s\","
         "\"dump_state\":\"%s\",\"dump_message\":\"%s\",\"dump_dir\":\"%s\","
+        "\"can_probe\":\"%s\",\"can_probe_message\":\"%s\",\"can_probe_file\":\"%s\","
+        "\"can_probe_seconds\":%d,\"can_probe_ms\":%lld,"
         "\"home_seq\":%d,\"home_source\":\"%s\",\"last_app_key\":%d,"
         "\"home_monitor\":%s,"
         "\"ev_valid\":%s,\"ev_age_ms\":%lld,\"ev_soc_permille\":%d,\"ev_capacity_wh\":%d,"
@@ -1461,7 +1715,9 @@ static size_t build_status(char *buf, size_t sz)
         "\"ev_charging\":%s,\"ev_fast_charge\":%s,\"ev_remain_min\":%d,"
         "\"ev_v2l_target\":%d,\"ev_v2l_remain_min\":%d,"
         "\"ev_conditioning\":%s,\"ev_conditioning_known\":%s,"
-        "\"ev_winter\":%s,\"ev_winter_known\":%s,\"ev_low_soc\":%d}\n",
+        "\"ev_winter\":%s,\"ev_winter_known\":%s,\"ev_low_soc\":%d,"
+        "\"can_source\":\"%s\",\"cand_seq\":%llu,\"cand_lost\":%lu,"
+        "\"cand_frames\":%lu,\"cand_status\":\"%s\"}\n",
         state_name(), g_precond_raw,
         precond_confirmed ? "true" : "false",
         g_batt_min_c, g_batt_valid ? "true" : "false",
@@ -1497,6 +1753,7 @@ static size_t build_status(char *buf, size_t sz)
         sm, se, g_smack_ok ? "true" : "false", ss, smon,
         mn, mp,
         ds, dm, dd,
+        cps, cpm, cpf, g_probe_seconds, g_probe_took_ms,
         g_home_seq, g_home_source, g_last_app_key,
         g_home_monitor ? "true" : "false",
         ev_ok ? "true" : "false", ev_age,
@@ -1508,7 +1765,9 @@ static size_t build_status(char *buf, size_t sz)
         g_ev_pub.conditioning ? "true" : "false",
         g_ev_pub.conditioning_known ? "true" : "false",
         g_ev_pub.winter ? "true" : "false",
-        g_ev_pub.winter_known ? "true" : "false", g_ev_pub.low_soc);
+        g_ev_pub.winter_known ? "true" : "false", g_ev_pub.low_soc,
+        g_can_from_cand ? "cand" : "socket",
+        g_cand_seq, g_cand_lost, g_cand_frames, g_cand_status);
 }
 
 static void write_status_file(void)
@@ -2112,6 +2371,123 @@ static void request_dump(const char *reason, bool manual)
     fflush(stderr);
 }
 
+/* ---------------- passive CAN probe (can_sniff) ---------------- */
+
+/* Copy without a shell: the stick path can carry spaces and quoting it through
+ * system() bought a class of bugs we do not need in a diagnostics path. */
+static bool copy_file(const char *src, const char *dst)
+{
+    int in = open(src, O_RDONLY | O_CLOEXEC);
+    if (in < 0) return false;
+    /* Write beside the destination and rename: a copy that dies half way (stick
+     * pulled, FAT write error) must not destroy the previous good report. */
+    char tmp[660];
+    snprintf(tmp, sizeof(tmp), "%s.part", dst);
+    int out = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (out < 0) { close(in); return false; }
+    char buf[8192];
+    ssize_t n;
+    bool ok = true;
+    while ((n = read(in, buf, sizeof(buf))) > 0) {
+        ssize_t off = 0;
+        while (off < n) {
+            ssize_t w = write(out, buf + off, (size_t)(n - off));
+            if (w <= 0) { ok = false; break; }
+            off += w;
+        }
+        if (!ok) break;
+    }
+    if (n < 0) ok = false;
+    if (close(out) != 0) ok = false;
+    close(in);
+    if (!ok) { unlink(tmp); return false; }
+    if (rename(tmp, dst) != 0) { unlink(tmp); return false; }
+    return true;
+}
+
+static void can_probe_start(int seconds)
+{
+    if (g_probe_pid > 0) {
+        snprintf(g_probe_message, sizeof(g_probe_message), "probe already running");
+        return;
+    }
+    if (seconds < CAN_PROBE_MIN_S) seconds = CAN_PROBE_MIN_S;
+    if (seconds > CAN_PROBE_MAX_S) seconds = CAN_PROBE_MAX_S;
+
+    char dir[192], tool[224], report[224], logp[224];
+    status_dir(dir, sizeof(dir));
+    snprintf(tool, sizeof(tool), "%s/bin/can_sniff", dir);
+    snprintf(report, sizeof(report), "%s/can_probe.txt", dir);
+    snprintf(logp, sizeof(logp), "%s/can_probe.log", dir);
+    if (access(tool, X_OK) != 0) {
+        snprintf(g_probe_state, sizeof(g_probe_state), "failed");
+        snprintf(g_probe_message, sizeof(g_probe_message),
+                 "can_sniff is not installed at %s", tool);
+        fprintf(stderr, "battery_daemon: can probe refused: %s missing\n", tool);
+        fflush(stderr);
+        return;
+    }
+
+    char secbuf[16];
+    snprintf(secbuf, sizeof(secbuf), "%d", seconds);
+    unlink(report);
+    pid_t pid = fork();
+    if (pid == 0) {
+        int nul = open("/dev/null", O_RDONLY);
+        if (nul >= 0) { dup2(nul, 0); if (nul > 2) close(nul); }
+        int lg = open(logp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (lg >= 0) { dup2(lg, 1); dup2(lg, 2); if (lg > 2) close(lg); }
+        execl(tool, "can_sniff", "can0", secbuf, report, (char *)NULL);
+        _exit(127);
+    }
+    if (pid < 0) {
+        snprintf(g_probe_state, sizeof(g_probe_state), "failed");
+        snprintf(g_probe_message, sizeof(g_probe_message), "cannot start the CAN probe");
+        return;
+    }
+    g_probe_pid = pid;
+    g_probe_seconds = seconds;
+    g_probe_started_ms = wall_ms();
+    g_probe_took_ms = -1;
+    snprintf(g_probe_state, sizeof(g_probe_state), "running");
+    snprintf(g_probe_message, sizeof(g_probe_message), "capturing %d s on can0", seconds);
+    snprintf(g_probe_file, sizeof(g_probe_file), "%s", report);
+    fprintf(stderr, "battery_daemon: can probe started (%d s) pid=%d\n", seconds, (int)pid);
+    fflush(stderr);
+}
+
+static void can_probe_finished(int status)
+{
+    g_probe_pid = -1;
+    g_probe_took_ms = wall_ms() - g_probe_started_ms;
+    if (status != 0) {
+        snprintf(g_probe_state, sizeof(g_probe_state), "failed");
+        snprintf(g_probe_message, sizeof(g_probe_message),
+                 "can_sniff exited %d (see can_probe.log)", status);
+        fprintf(stderr, "battery_daemon: can probe failed: exit %d\n", status);
+        fflush(stderr);
+        return;
+    }
+    snprintf(g_probe_state, sizeof(g_probe_state), "done");
+    char usb[512];
+    if (find_usb_dir(usb, sizeof(usb))) {
+        char dst[640];
+        snprintf(dst, sizeof(dst), "%s/can_probe.txt", usb);
+        if (copy_file(g_probe_file, dst))
+            snprintf(g_probe_message, sizeof(g_probe_message),
+                     "report published on the stick (%lld ms)", g_probe_took_ms);
+        else
+            snprintf(g_probe_message, sizeof(g_probe_message),
+                     "report saved, copy to the stick failed");
+    } else {
+        snprintf(g_probe_message, sizeof(g_probe_message),
+                 "report saved (%lld ms), no USB stick mounted", g_probe_took_ms);
+    }
+    fprintf(stderr, "battery_daemon: can probe done in %lld ms: %s\n",
+            g_probe_took_ms, g_probe_message);
+    fflush(stderr);
+}
+
 static void request_error_dump(const char *reason)
 {
     request_dump(reason, false);
@@ -2302,6 +2678,34 @@ static void http_handle(int fd)
         json_escape(logesc, sizeof(logesc), logbuf);
         snprintf(logbody, sizeof(logbody), "{\"ok\":true,\"log\":\"%s\"}\n", logesc);
         reply_body = logbody;
+    } else if (!strcmp(method, "POST") && strncmp(path, "/can/probe", 10) == 0) {
+        /* Passive only: can_sniff listens and never transmits, which is why this
+         * one is safe to expose as a button.  The UDS probe, which does transmit,
+         * stays behind the stick marker / SSH on purpose. */
+        int seconds = CAN_PROBE_DEFAULT_S;
+        const char *q = strstr(path, "seconds=");
+        if (q) {
+            long v = strtol(q + 8, NULL, 10);
+            if (v > 0) seconds = (int)v;
+        }
+        if (g_probe_pid > 0) {
+            code = 409;
+            snprintf(body, sizeof(body),
+                     "{\"ok\":false,\"error\":\"already running\",\"state\":\"%s\"}\n",
+                     g_probe_state);
+        } else {
+            can_probe_start(seconds);
+            if (!strcmp(g_probe_state, "running")) {
+                code = 202;
+                snprintf(body, sizeof(body),
+                         "{\"ok\":true,\"state\":\"running\",\"seconds\":%d}\n",
+                         g_probe_seconds);
+            } else {
+                code = 500;
+                snprintf(body, sizeof(body),
+                         "{\"ok\":false,\"error\":\"%s\"}\n", g_probe_message);
+            }
+        }
     } else if (!strcmp(method, "POST") && !strcmp(path, "/logs/dump")) {
         request_dump("manual", true);
         if (!strcmp(g_dump_state, "saving")) {
@@ -2511,7 +2915,8 @@ static void usage(const char *argv0)
             " [--session-bus-file PATH]\n"
             "       %s [--dbus-monitor PATH] [--no-session-monitor]"
             " [--retry-ms N] [--started-timeout-ms N]\n"
-            "       %s [--smack] [--micom-check] [--micom-test] [--version]\n"
+            "       %s [--can-source socket|cand] [--cand-url URL]"
+            " [--smack] [--micom-check] [--micom-test] [--version]\n"
             "       %s --dump-logs [--usb DIR] [--reason TEXT]"
             " [--status-file PATH]\n"
             "       %s --start|--stop|--dash-on|--dash-off|"
@@ -2535,6 +2940,9 @@ int main(int argc, char **argv)
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--iface") && i + 1 < argc) g_iface = argv[++i];
+        else if (!strcmp(argv[i], "--can-source") && i + 1 < argc)
+            g_can_from_cand = strcmp(argv[++i], "cand") == 0;
+        else if (!strcmp(argv[i], "--cand-url") && i + 1 < argc) g_cand_url = argv[++i];
         else if (!strcmp(argv[i], "--port") && i + 1 < argc) port = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--status-file") && i + 1 < argc) g_status_path = argv[++i];
         else if (!strcmp(argv[i], "--micom-send") && i + 1 < argc) g_micom_send = argv[++i];
@@ -2598,10 +3006,20 @@ int main(int argc, char **argv)
     signal(SIGTERM, on_signal);
     signal(SIGPIPE, SIG_IGN);
 
-    g_can_fd = can_open(g_iface, !g_sniff);
-    if (g_can_fd < 0) {
-        fprintf(stderr, "battery_daemon: cannot open %s\n", g_iface);
-        return 1;
+    if (g_can_from_cand) {
+        if (one_shot) {
+            fprintf(stderr, "battery_daemon: --can-source cand is daemon-only\n");
+            return 2;
+        }
+        g_can_fd = -1;
+        fprintf(stderr, "battery_daemon: reading the bus from cand at %s\n", g_cand_url);
+        fflush(stderr);
+    } else {
+        g_can_fd = can_open(g_iface, !g_sniff);
+        if (g_can_fd < 0) {
+            fprintf(stderr, "battery_daemon: cannot open %s\n", g_iface);
+            return 1;
+        }
     }
 
     if (op == OS_SNIFF) {
@@ -2718,6 +3136,7 @@ int main(int argc, char **argv)
         }
 
         reap_children();
+        cand_drain();
         monitor_tick();
         tick_burst(now);
         tick_state(now);
