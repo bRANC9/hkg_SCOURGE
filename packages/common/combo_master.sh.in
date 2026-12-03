@@ -343,6 +343,20 @@ finalize_run(){
             fi
         fi
     fi
+    # The UI could not be restarted in place (see restart_ui_once): a reboot remaps
+    # the compositor surface, which is what the car needs after a QML change.
+    if [ "${ui_reboot_pending:-0}" = 1 ] && [ "$_final_rc" -eq 0 ]; then
+        sync 2>/dev/null || true
+        if [ "${SCOURGE_REBOOT_DRY_RUN:-0}" = 1 ]; then
+            log "ui_reboot: dry-run, reboot skipped"
+        elif command -v systemctl >/dev/null 2>&1; then
+            log "ui_reboot: home screen could not be restarted in place; rebooting to remap it"
+            systemctl reboot --no-block >> "$LOG" 2>&1 || log "ui_reboot: systemctl reboot failed"
+        else
+            log "ui_reboot: home screen could not be restarted in place; rebooting to remap it"
+            reboot >> "$LOG" 2>&1 || log "ui_reboot: reboot failed"
+        fi
+    fi
     trap - EXIT INT TERM HUP
     return 0
 }
@@ -943,6 +957,7 @@ fi
   # pre-fix WifiPage).  The outcome is recorded in the result line so the bundle proves
   # whether the UI really restarted.
   ui_restart="not-attempted"
+ui_reboot_pending=0
   restart_ui_once() {
       _launcher_pid=""
       for _p in /proc/[0-9]*; do
@@ -978,8 +993,18 @@ fi
               sleep 2
           done
       fi
-      # Fallback: terminate the app and let the vendor launcher bring it back.  The
-      # refresh must not depend on one D-Bus call succeeding.
+      # Fallback: do not kill the only working home screen.  A killed AppHomeScreen
+      # comes back as a live process with an unmapped surface: the display stays dark
+      # while the diag says everything is healthy (2026-12-03, twice on the car, and
+      # both times a reboot was the only cure).  Ask for a reboot instead - the
+      # finalizer performs it after the completion tones.  `force_ui_kill` on the stick
+      # keeps the old behaviour for debugging.
+      if [ -n "$_old_pid" ] && [ ! -f "$STICK_DIR/force_ui_kill" ]; then
+          ui_reboot_pending=1
+          ui_restart="reboot-requested"
+          log "restart_ui_once: dbus did not restart AppHomeScreen; reboot requested instead of killing it"
+          return 0
+      fi
       if [ -n "$_old_pid" ]; then
           log "restart_ui_once: dbus path did not restart AppHomeScreen; terminating pid $_old_pid"
           kill -TERM "$_old_pid" 2>/dev/null || true
