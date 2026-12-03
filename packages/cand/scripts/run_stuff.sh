@@ -224,7 +224,7 @@ if [ -d "$QML_DIR" ]; then
           if [ -f "$PAYLOAD/lib/apps.sh" ]; then
               . "$PAYLOAD/lib/apps.sh"
               if apps_install_bundle "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0" "$QML_DIR"; then
-                  log "apps: launcher catalog regenerated (app_bundle_registered registered, $app_registry_count listed)"
+                  log "apps: launcher catalog regenerated ($app_bundle_registered registered, $app_registry_count listed)"
               else
                   log "WARNING: launcher catalog regeneration failed"
               fi
@@ -238,6 +238,7 @@ if [ -d "$QML_DIR" ]; then
             # carousel page (mode B, docs/ui/deployment-modes.md), which needs no
             # cell.  Opt out with a "no_card" file at the stick root.
             card_state=off
+            [ "$launcher_owned" = 1 ] && card_state=external
             if [ "$launcher_owned" = 1 ]; then
                 card_state=external
                 log "card: the SCOURGE launcher provides the carousel page"
