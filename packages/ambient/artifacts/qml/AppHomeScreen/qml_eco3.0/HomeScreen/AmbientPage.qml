@@ -306,7 +306,7 @@ Item {
             // ---- full-screen input shield --------------------------------------
     Rectangle {
         anchors.fill: parent
-        color: "#0E0E0E"
+        color: theme.cardBg
     }
 
     MouseArea {
@@ -344,7 +344,7 @@ Item {
             text: "Ambience"
             font.pixelSize: ConstantModel.FONT_SIZE_42
             textBold: true
-            color: HomeThemeHelper.normalTextColor
+            color: theme.textPrimary
         }
 
         QText {
@@ -515,8 +515,8 @@ Item {
             width: 570
             height: 300
             radius: 14
-            color: theme.oemPanel
-            border.color: theme.oemFocus
+            color: theme.panelBg
+            border.color: theme.panelBorder
             border.width: 1
 
             QText {
@@ -935,7 +935,7 @@ Item {
                          + root.audioLevel.toFixed(2) + "   \u00b7   beats " + root.beats)
                       : (root.audioError || "No verified loopback/monitor source; see USB probe")
                 font.pixelSize: ConstantModel.FONT_SIZE_21
-                color: HomeThemeHelper.disableTextColor
+                color: theme.textDim
                 elide: Text.ElideRight
                 width: 320
             }
@@ -1041,8 +1041,8 @@ Item {
             width: Math.max(0, parent.width - 1220)
             height: 538
             radius: 14
-            color: theme.oemPanel
-            border.color: theme.oemFocus
+            color: theme.panelBg
+            border.color: theme.panelBorder
             border.width: 1
 
             QText {
@@ -1050,14 +1050,14 @@ Item {
                 y: 12
                 text: "Daemon live log"
                 font.pixelSize: ConstantModel.FONT_SIZE_27
-                color: HomeThemeHelper.normalTextColor
+                color: theme.textPrimary
             }
             QText {
                 x: 22
                 y: 48
                 text: "Ambient service · auto-refresh 2 s"
                 font.pixelSize: ConstantModel.FONT_SIZE_17
-                color: HomeThemeHelper.disableTextColor
+                color: theme.textDim
             }
             Rectangle {
                 x: 12
@@ -1065,8 +1065,8 @@ Item {
                 width: parent.width - 24
                 height: parent.height - 90
                 radius: 8
-                color: "#0E0E0E"
-                border.color: theme.oemFocus
+                color: theme.cardBg
+                border.color: theme.panelBorder
                 border.width: 1
                 clip: true
                 ListView {
@@ -1079,7 +1079,7 @@ Item {
                         width: daemonLogView.width
                         text: line
                         font.pixelSize: ConstantModel.FONT_SIZE_17
-                        color: HomeThemeHelper.normalTextColor
+                        color: theme.textPrimary
                         wrapMode: Text.WrapAnywhere
                     }
                     onCountChanged: positionViewAtEnd()
@@ -1090,7 +1090,7 @@ Item {
                     visible: daemonLogModel.count === 0
                     text: "(no daemon log lines yet)"
                     font.pixelSize: ConstantModel.FONT_SIZE_21
-                    color: HomeThemeHelper.disableTextColor
+                    color: theme.textDim
                 }
             }
         }

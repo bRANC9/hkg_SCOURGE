@@ -4,6 +4,10 @@
 
 **Target:** Hyundai Ioniq 5 Gen5W_L EU, firmware 260128, x86-64 Linux, vendor kernel 4.1.27, Qt 5.4 / qml_eco3.0. Claims about other cars, regions, firmware versions, or Android S5W_M units do not transfer automatically.
 
+> **2026-12-04 update:** the Wi-Fi / Phone Projection split, launcher visibility,
+> icon fallback, Ambient log theme and SSH watchdog fix are summarized in
+> [docs/35-wifi-projection-ui.md](35-wifi-projection-ui.md).
+
 ## Validation legend
 
 | Label | Meaning |

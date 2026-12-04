@@ -6098,13 +6098,18 @@ static void watchdog(void)
                 log_msg("watchdog: SSH down; restarting");
                 request_work(WORK_SSH, false);
             } else {
-                char bound[64] = "";
+                char bound[192] = "";
                 if (read_file(SSH_BOUND, bound, sizeof(bound)) > 0) {
                     char *b = trim(bound);
-                    if (*b && strcmp(b, g_observed.ip)) {
-                        /* dropbear is bound to the old address; rebind. */
-                        log_msg("watchdog: wlan IP changed %s -> %s; rebinding SSH",
-                                b, g_observed.ip);
+                    char want[192] = "";
+                    int port = g_ssh_active_port ? g_ssh_active_port : g_cfg.ssh_port;
+                    wlan_listen_specs("wlan0", port, g_observed.ip, want, sizeof(want));
+                    if (*b && *want && strcmp(b, want)) {
+                        /* SSH_BOUND stores Dropbear's full -p address:port list,
+                         * not a bare IP. Compare it with the current interface
+                         * binding so a healthy listener is not restarted each tick. */
+                        log_msg("watchdog: wlan listen addresses changed %s -> %s; rebinding SSH",
+                                b, want);
                         request_work(WORK_SSH, false);
                     }
                 }

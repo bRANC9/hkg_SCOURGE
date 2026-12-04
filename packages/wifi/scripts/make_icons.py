@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-"""WiFi glyph: mint + soft glow, matching the Ambience/Fake-engine set."""
+"""High-contrast blue Wi-Fi and phone-projection launcher glyphs."""
 from PIL import Image, ImageDraw, ImageFilter
 import os
 
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                     "artifacts", "assets", "wifi")
-MINT = (104, 236, 222)
-DIM = (120, 140, 140)
+MINT = (78, 162, 255)
+DIM = (106, 122, 145)
 
 
 def glow(img, color, blur=5, alpha=110):
@@ -19,22 +19,24 @@ def glow(img, color, blur=5, alpha=110):
 
 
 def make(color):
-    im = Image.new("RGBA", (99, 99), (0, 0, 0, 0))
+    """A bold three-wave Wi-Fi mark, sized for the launcher tile artwork."""
+    im = Image.new("RGBA", (198, 198), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.ellipse((44, 66, 55, 77), fill=color)
-    d.arc((27, 48, 72, 93), 225, 315, fill=color, width=7)
-    d.arc((17, 33, 82, 98), 225, 315, fill=color, width=7)
-    d.arc((7, 18, 92, 103), 225, 315, fill=color, width=7)
+    d.ellipse((87, 139, 111, 163), fill=color)
+    d.arc((59, 102, 139, 182), 220, 320, fill=color, width=12)
+    d.arc((34, 76, 164, 206), 220, 320, fill=color, width=12)
+    d.arc((9, 50, 189, 230), 220, 320, fill=color, width=12)
     return im
 
 
 def make_projection(color):
-    """Phone projection: a screen with the AA/CarPlay cast arrow."""
-    im = Image.new("RGBA", (99, 99), (0, 0, 0, 0))
+    """Portrait phone and cast/play glyph for Android Auto and CarPlay."""
+    im = Image.new("RGBA", (198, 198), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle((10, 24, 89, 70), radius=8, outline=color, width=6)
-    d.polygon((40, 38, 62, 47, 40, 56), fill=color)
-    d.line((30, 80, 69, 80), fill=color, width=6)
+    d.rounded_rectangle((48, 12, 150, 186), radius=22, outline=color, width=10)
+    d.rounded_rectangle((62, 34, 136, 145), radius=6, outline=color, width=6)
+    d.polygon((83, 66, 121, 89, 83, 112), fill=color)
+    d.rounded_rectangle((88, 158, 110, 164), radius=3, fill=color)
     return im
 
 
