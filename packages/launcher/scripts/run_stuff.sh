@@ -81,6 +81,9 @@ fi
 apps=0
 apps_skipped=""
 if [ "$qml_state" = files ]; then
+    # install_io restores the root read-only after the file copies; the
+    # manifest copy and the generated catalog are writes too.
+    io_ensure_rw >> "$LOG" 2>&1 || true
     for _m in "$PAYLOAD"/qml/AppHomeScreen/qml_eco3.0/apps/*.app; do
         [ -f "$_m" ] || continue
         apps_register "$QML_DIR" "$_m" || log "apps: cannot register $(basename "$_m")"

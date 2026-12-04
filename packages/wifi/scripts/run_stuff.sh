@@ -1646,47 +1646,11 @@ if [ -f "$RW_DIR/wifi.txt" ] && [ -f "$RW_DIR/config.conf" ]; then
   fi
     log "config forced for client mode: mode=client wlan_on=1 boot_off=0"
 fi
-# ConnMan stays the association/DHCP owner in this app, and its WiFi technology
-# ships POWERED OFF: with it off, wlan0 comes up but never associates and never
-# gets an address (2026-11-22 probe: "Powered = False", wlan0 UP, no IPv4, no ssh).
-# The stock pair is ConnMan + supplicantmanager: ConnMan powers the technology and
-# asks that manager for a supplicant. Our installer masks the manager so it cannot
-# fight for the control socket, but then ConnMan has nothing to power the radio
-# with - the probe shows "Powered = False" and wlan0 up with no association.
-# Unmask it for this boot only (the restore puts the masked state back) and start
-# the path unit, then let ConnMan take over.
-if command -v systemctl >/dev/null 2>&1; then
-    for _u in supplicantmanager.service supplicantmanager.path; do
-        systemctl unmask --runtime "$_u" >> "$LOG" 2>&1 || true
-    done
-    systemctl start supplicantmanager.path >> "$LOG" 2>&1 || \
-        systemctl start supplicantmanager.service >> "$LOG" 2>&1 || true
-    log "supplicantmanager unmasked (runtime) and started for this boot"
-fi
-if command -v connmanctl >/dev/null 2>&1; then
-    _en=$(connmanctl enable wifi 2>&1)
-    case "$_en" in
-        ""|Enabled*|*ready*) log "connmanctl enable wifi: ok ($_en)" ;;
-        *"doesn't exist"*|*"Unknown method"*)
-            # This unit's ConnMan has no SetProperty on the wifi technology, so the
-            # call cannot succeed no matter how often it is retried.  The restart
-            # plus 3 s sleep bought nothing (every run since 2026-11-24 logged the
-            # same error twice); say it once and move on.
-            log "connmanctl enable wifi: unsupported on this ConnMan ('$_en'); no retry"
-            ;;
-          *)
-            # ConnMan refuses to power the technology when its own supplicant never
-            # came up (typical right after the installer masked the OEM manager).
-            # One restart makes ConnMan spawn its supplicant again.
-            log "connmanctl enable wifi: '$_en' - restarting connman and retrying"
-            systemctl restart connman >> "$LOG" 2>&1 || true
-            sleep 3
-            _en2=$(connmanctl enable wifi 2>&1)
-            log "connmanctl enable wifi (retry): $_en2"
-            ;;
-    esac
-    log "connman wifi technology: $(connmanctl technologies 2>/dev/null | grep -A2 'technology/wifi' | tr '\n' ' ')"
-fi
+# The daemon owns wlan0 through its own wpa_supplicant.  The OEM
+# supplicantmanager stays masked, and ConnMan's wifi technology stays off;
+# unmasking/starting the vendor pair here stole the control socket and left
+# wpa_cli with an empty ctrl dir (2026-12-04 car run).  The masking block
+# below is the only place that touches these units.
 
 # ---- QML ---------------------------------------------------------------
 install_qml() {
@@ -1804,18 +1768,10 @@ if command -v systemctl >/dev/null 2>&1; then
     # built-in DHCP - and "no DHCP client exists on this unit" is a dead end.
     # Client mode therefore hands wifi back to the vendor pair and only keeps it
     # away in AP mode, where our own supplicant owns wlan0.
-    _want_mode=$(sed -n 's/^mode=//p' "$RW_DIR/config.conf" 2>/dev/null | head -n 1)
-    if [ "$_want_mode" = "client" ]; then
-        for unit in supplicantmanager.path supplicantmanager.service; do
-            systemctl unmask "$unit" >> "$LOG" 2>&1 || true
-            systemctl enable "$unit" >> "$LOG" 2>&1 || true
-        done
-        systemctl start supplicantmanager.path >> "$LOG" 2>&1 || \
-            systemctl start supplicantmanager.service >> "$LOG" 2>&1 || true
-        systemctl daemon-reload >> "$LOG" 2>&1 || true
-        log "client mode: supplicantmanager left enabled (ConnMan owns wifi + DHCP); want_mode=$_want_mode"
-        oem_mask=ok
-    else
+    # Both client and AP own wlan0 through our own supplicant.  The OEM
+    # supplicantmanager is Restart=always behind a path watcher, so it must
+    # stay masked in both modes; unmasking it in client mode stole the control
+    # socket and left wpa_cli with an empty ctrl dir (2026-12-04 car run).
     oem_mask=ok
     for unit in supplicantmanager.path supplicantmanager.service; do
         state="$RW_DIR/backup/$unit.state"
@@ -1828,7 +1784,6 @@ if command -v systemctl >/dev/null 2>&1; then
     rm -f /tmp/no_unece 2>/dev/null || true
     systemctl daemon-reload >> "$LOG" 2>&1 || true
 fi
-fi   # client mode keeps supplicantmanager, AP mode masks it
 [ "$oem_mask" = ok ] || fail "OEM manager masking failed: $oem_mask"
 
 # ConnMan's wifi plugin stays active even with the technology Powered=False, and
@@ -1838,12 +1793,10 @@ fi   # client mode keeps supplicantmanager, AP mode masks it
 # Our supplicant no longer publishes on D-Bus (no -u), and the technology is
 # switched off here too.  Cellular is untouched - it is the unit's only uplink.
 if command -v connmanctl >/dev/null 2>&1; then
-    # Keep the technology POWERED: client mode hands the interface to ConnMan
-    # (its agent flow does the association and the DHCP lease), so Powered=False
-    # made every apply fail with "WiFi technology did not power on".  What we
-    # must prevent is ConnMan taking over OUR supplicant, and that is done in the
-    # daemon: client mode no longer starts one.
-    connmanctl enable wifi >> "$LOG" 2>&1 || log "connmanctl enable wifi failed"
+    # Our supplicant owns wlan0.  Keep ConnMan's wifi technology off so its
+    # D-Bus agent cannot disconnect the link; `enable wifi` is unsupported on
+    # this ConnMan anyway (SetProperty signature sv).
+    connmanctl disable wifi >> "$LOG" 2>&1 || log "connmanctl disable wifi failed"
     log "connman wifi powered=$(connmanctl technologies 2>/dev/null | \
         sed -n '/\/technology\/wifi/,/Powered/p' | sed -n 's/.*Powered = //p' | head -n 1)"
 fi

@@ -60,6 +60,10 @@ apps_generate() {
     _ag_qml=${1:-}
     _ag_out="$_ag_qml/$APPS_REGISTRY_NAME"
     [ -n "$_ag_qml" ] || return 1
+    # The rootfs is remounted read-only between install_io operations; the
+    # catalog lives on it.  Re-open it for this one write (the test fixture
+    # has no install_io.sh, hence the command check).
+    command -v io_ensure_rw >/dev/null 2>&1 && { io_ensure_rw >> "${LOG:-/dev/null}" 2>&1 || true; }
     # No app directory is not an error: the catalog is simply empty.  Never touch
     # the registry before the marker checks below - an early truncate would wipe the
     # launcher's own file on a unit that has no manifests yet.

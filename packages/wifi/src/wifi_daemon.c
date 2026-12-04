@@ -2189,19 +2189,10 @@ static bool ensure_wifi_ready(void)
     }
     sh("rfkill unblock all 2>/dev/null");
     if (g_cfg.mode == MODE_CLIENT) {
-        /* Same rule as ensure_wifi_ready(): in client mode the vendor manager
-         * stays alive, because ConnMan needs it for the technology. */
-        if (!ensure_connman())
-            log_msg("connman not active; continuing");
-        /* Unmask as well as start: the installer may have masked the pair before
-         * the mode was known, and a masked unit cannot be started. */
-        sh("systemctl unmask supplicantmanager.path supplicantmanager.service 2>/dev/null");
-        sh("systemctl daemon-reload 2>/dev/null");
-        sh("systemctl start supplicantmanager.path 2>/dev/null");
-        sh("systemctl start supplicantmanager.service 2>/dev/null");
-        iface_up();
-        sh("connmanctl enable wifi 2>/dev/null");
-        return true;
+        /* One owner only: the station path masks the vendor supplicantmanager
+         * and starts our own supplicant.  Unmasking the vendor pair here undid
+         * that mask and left wpa_cli with an empty control directory. */
+        return ensure_station_ready();
     }
     stop_oem_wifi();
     if (!ensure_connman())
@@ -4561,7 +4552,6 @@ static bool client_connect(void)
         return false;
     }
 
-    sh("connmanctl enable wifi 2>/dev/null");
     iface_up();
     bool station = false;
     for (int i = 0; i < 20 && !g_stop; i++) {
@@ -6453,13 +6443,12 @@ static void scan_networks(char *out, size_t n)
         write_status();
         return;
     }
-    sh("connmanctl enable wifi 2>/dev/null");
     iface_up();
 
     char buf[32768];
     int rc = -1;
     for (int attempt = 0; attempt < 2 && rc != 0; attempt++) {
-        sh("connmanctl scan wifi 2>/dev/null");
+        sh("wpa_cli -p " WPA_CTRL_DIR " -i wlan0 scan 2>/dev/null");
         sleep(3);
         rc = sh_out(buf, sizeof(buf), "wpa_cli -p " WPA_CTRL_DIR " -i wlan0 scan_results 2>/dev/null");
         if (rc == 0 && strchr(buf, '\t'))
