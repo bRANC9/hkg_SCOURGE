@@ -116,7 +116,8 @@ package_blocks() {
 # would drop it.  menu_swap_verdict() already protects the block, but running last
 # keeps the result identical to a hand-run install.
 SCOURGE_ORDER_BASE="launcher battery wifi aa tweaks ambient fake-engine wifi1b migrate java cand hudnav projection button-gate applauncher dmclient-gate"
-SCOURGE_ORDER_TAIL="cand"
+# cand is last among menu writers; AA bootstrap is the final install stage.
+SCOURGE_ORDER_TAIL="cand aa"
 
 # components_order <package>... -> install order: dependencies first, canonical
 # order otherwise, tail last.  The canonical order is the tie-break between
@@ -163,8 +164,9 @@ components_order() {
         case " $SCOURGE_ORDER_TAIL " in *" $_co_pkg "*) continue ;; esac
         printf '%s\n' "$_co_pkg"
     done
-    for _co_pkg in $_co_sorted; do
-        case " $SCOURGE_ORDER_TAIL " in *" $_co_pkg "*) printf '%s\n' "$_co_pkg" ;; esac
+    # Emit the tail in its declared sequence, not in canonical/package order.
+    for _co_pkg in $SCOURGE_ORDER_TAIL; do
+        case " $_co_sorted " in *" $_co_pkg "*) printf '%s\n' "$_co_pkg" ;; esac
     done
 }
 

@@ -50,8 +50,8 @@ source of truth for three things:
    `payload/lib/components.sh`.
 
 `components_order` emits the install order: dependencies first, then the canonical
-order (`SCOURGE_ORDER_BASE`) as a tie-break, then `SCOURGE_ORDER_TAIL` (`cand`,
-which injects and must run after every variant swap). `compose.sh` uses it instead
+order (`SCOURGE_ORDER_BASE`) as a tie-break, then `SCOURGE_ORDER_TAIL` (`cand aa`: cand
+ follows menu swaps; AA runs last). `compose.sh` uses it instead
 of a hardcoded list, fails on a missing hard requirement and prints the runtime
 ones as notes.
 
