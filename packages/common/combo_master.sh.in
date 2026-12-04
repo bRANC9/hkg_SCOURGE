@@ -101,6 +101,37 @@ SHA256SUM_BIN=sha256sum
 command -v "$SHA256SUM_BIN" >/dev/null 2>&1 || SHA256SUM_BIN=sha256sum.coreutils
 RUNTIME_CLEANUP_SHA256="$SHA256SUM_BIN"
 
+# --- already-applied gate ----------------------------------------------------
+# The loader re-runs a left-in stick on every power-on (its md5 gate lives in
+# /run).  Persist the applied payload plus the owner inputs under /rw_data, so an
+# unchanged MODE=all run exits before the preflight and the stages.  Any explicit
+# re-run marker, a non-all MODE, or a changed input invalidates the gate.
+applied_signature() {
+    _as="payload=$PAYLOAD_ID mode=$MODE"
+    for _asf in "$STICK_DIR/run_stuff.sh" "$STICK_DIR/MODE" \
+                "$STICK_DIR/wifi.txt" "$STICK_DIR/iphone_wifi.txt" \
+                "$STICK_DIR/authorized_keys" "$STICK_DIR/aa_arm" \
+                "$STICK_DIR/aa_aasdk_compat"; do
+        if [ -f "$_asf" ]; then
+            _as="$_as $("$MD5SUM_BIN" "$_asf" 2>/dev/null | cut -d' ' -f1)"
+        else
+            _as="$_as -"
+        fi
+    done
+    printf '%s' "$_as" | "$MD5SUM_BIN" | cut -d' ' -f1
+}
+applied_override() {
+    [ "${SCOURGE_REAPPLY:-0}" = "1" ] && return 0
+    for _ao in reapply force reinstall aa_reboot; do
+        [ -f "$STICK_DIR/$_ao" ] && return 0
+    done
+    return 1
+}
+case "$MODE" in
+    all) ;;
+    *) rm -f "$RW_DIR/applied" 2>/dev/null || true ;;
+esac
+
 # FIRST: verify and load the cleanup helper without writing anything, then
 # reclaim bounded runtime log space before any other runtime write.  A full
 # /rw_data makes every later write fail.  Stale temps are handled later, only
@@ -165,6 +196,30 @@ if ! : >> "$USB_DIR/.scourge-rw-probe" 2>/dev/null; then
     fi
 fi
 rm -f "$USB_DIR/.scourge-rw-probe" 2>/dev/null || true
+
+if [ "$MODE" = all ] && ! applied_override; then
+    _applied_sig=$(applied_signature)
+    if [ -f "$RW_DIR/applied" ] && grep -qx "signature=$_applied_sig" "$RW_DIR/applied" 2>/dev/null; then
+        _applied_ts=$(date -u 2>/dev/null)
+        {
+            echo "SCOURGE_COMBO"
+            echo "time=$_applied_ts"
+            echo "usb=$USB_DIR"
+            echo "uid=$(id -u 2>/dev/null)"
+            echo "mode=$MODE"
+            echo "payload_id=$PAYLOAD_ID"
+            echo "applied=$_applied_sig"
+            echo "status=ALREADY_APPLIED"
+            echo "completion_beeps=0"
+        } > "$USB_DIR/run_stuff_result.txt" 2>&1
+        cp -f "$USB_DIR/run_stuff_result.txt" "$RW_DIR/result.txt" 2>/dev/null || true
+        echo "$_applied_ts already applied payload=$PAYLOAD_ID; skipping stages" >> "$RW_DIR/combo.log" 2>/dev/null || true
+        sync 2>/dev/null || true
+        exit 0
+    fi
+fi
+# This run is real: a stale success marker must not survive a failure or a kill.
+rm -f "$RW_DIR/applied" 2>/dev/null || true
 
 # Breadcrumb before anything else: the run lock, the helper checks and the first
 # stage all come later, and every one of them can exit without a sound. If this
@@ -386,6 +441,15 @@ finalize_run(){
         printf 'diagnostics=complete\nusb_ready=1\ncompletion_beeps=3 pattern=failure\n' >> "$USB_DIR/run_stuff_result.txt" 2>/dev/null || true
     fi
     cp -f "$USB_DIR/run_stuff_result.txt" "$RW_DIR/result.txt" 2>/dev/null || true
+    if [ "$_final_rc" -eq 0 ] && [ "$MODE" = all ]; then
+        _applied_sig=$(applied_signature)
+        _applied_tmp="$RW_DIR/applied.tmp"
+        {
+            echo "payload=$PAYLOAD_ID"
+            echo "signature=$_applied_sig"
+            echo "time=$(date -u 2>/dev/null)"
+        } > "$_applied_tmp" 2>/dev/null && mv -f "$_applied_tmp" "$RW_DIR/applied" 2>/dev/null || true
+    fi
     log "finalize: status=$_final_status rc=$_final_rc"
     log "beep: final five-tone completion signal"
     # The audible signal goes FIRST: publish_logs and sync write to the stick, and a

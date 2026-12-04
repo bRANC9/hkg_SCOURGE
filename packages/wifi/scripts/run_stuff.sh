@@ -1599,7 +1599,18 @@ fi
 # network without flipping them leaves wlan0 DOWN with a perfectly healthy daemon
 # (2026-11-22: daemon_verify=ok, wifi_import=OK, wlan0 state DOWN, no address).
 if [ -f "$RW_DIR/wifi.txt" ] && [ -f "$RW_DIR/config.conf" ]; then
-    for _kv in mode=client wlan_on=1 boot_off=0; do
+    # An AA trial marker means the run is for wireless Android Auto: start the
+    # 5 GHz AP directly instead of spending ~2 minutes on a client join that the
+    # stick's imported home network may not even be in range.  A plain WiFi run
+    # keeps the old client behaviour.
+    _wifi_force="mode=client wlan_on=1 boot_off=0"
+    _wifi_mode_note="client"
+    if [ -f "$STICK_ROOT/aa_arm" ] || [ -f "$USB_DIR/aa_arm" ] ||
+       [ -f "$STICK_ROOT/aa_reboot" ] || [ -f "$USB_DIR/aa_reboot" ]; then
+        _wifi_force="mode=carplay wlan_on=1 boot_off=0 aa_ap=1 ap_purpose=aa carplay_band=5 carplay_channel=149"
+        _wifi_mode_note="AA AP"
+    fi
+    for _kv in $_wifi_force; do
         _k=${_kv%%=*}; _v=${_kv#*=}
         if grep -q "^$_k=" "$RW_DIR/config.conf" 2>/dev/null; then
             sed -i "s/^$_k=.*/$_k=$_v/" "$RW_DIR/config.conf" 2>/dev/null || true
@@ -1644,7 +1655,7 @@ if [ -f "$RW_DIR/wifi.txt" ] && [ -f "$RW_DIR/config.conf" ]; then
       fi
       wifi_nets_trimmed=1
   fi
-    log "config forced for client mode: mode=client wlan_on=1 boot_off=0"
+    log "config forced for $_wifi_mode_note mode: $_wifi_force"
 fi
 # The daemon owns wlan0 through its own wpa_supplicant.  The OEM
 # supplicantmanager stays masked, and ConnMan's wifi technology stays off;

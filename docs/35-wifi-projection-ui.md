@@ -43,6 +43,19 @@ listener is not restarted every ten seconds (the old comparison saw
 - The Ambient daemon log uses the same dark panel/card/text tokens as the other
   SCOURGE pages instead of the vendor HomeThemeHelper colours.
 
+## Already-applied gate
+
+A left-in stick is re-run by the loader on every power-on because its md5 gate
+lives in /run.  The master now stores the applied payload plus the owner inputs in
+/rw_data/combo/applied.  On a later boot with MODE=all, an unchanged signature
+makes it write status=ALREADY_APPLIED and exit before the preflight, stages and
+completion beeps.
+
+The gate is bypassed by MODE=<package>, restore/clean, the reapply / force /
+reinstall / aa_reboot markers at the stick root, SCOURGE_REAPPLY=1, or a changed
+wifi.txt, authorized_keys, aa_arm, aa_aasdk_compat or run_stuff.sh.  A failed or
+killed run removes the marker before it starts, so the next boot retries.
+
 ## Stage order
 
 The derived order now ends with the menu writers and the AA bootstrap:
