@@ -223,6 +223,7 @@ static int64_t g_last_status_ms;
 static bool g_apply_failed;
 static int64_t g_start_ms;
 static pid_t g_apply_pid;
+static wifi_mode_t g_apply_mode = MODE_OFF; /* mode snapshot for the active worker */
 static int64_t g_apply_start_ms;
 static bool g_in_child;
 static int64_t g_last_autodump_ms;
@@ -5730,6 +5731,32 @@ static bool accept_apply_result(char *buf)
 static void request_work(work_t kind, bool pair)
 {
     if (!g_cfg.wlan_on || g_cfg.mode != MODE_CARPLAY) g_ap_restart_requested = false;
+    /* Explicit client -> AP/Off requests cancel a long station join instead of
+     * waiting through every retry window. The successor still performs the normal
+     * disconnect/supplicant/interface cleanup before taking the AP role. Other mode
+     * transitions stay serialized because cancelling AP bring-up left wlan0 partial. */
+    if (kind == WORK_MODE && g_apply_pid > 0 && g_work_kind == WORK_MODE &&
+        g_apply_mode == MODE_CLIENT && g_cfg.mode != MODE_CLIENT) {
+        g_pending_kind = kind;
+        g_pending_pair = pair;
+        g_work_pending = true;
+        g_apply_gen++;
+        g_last_apply_ms = now_ms();
+        g_last_mode_ms = g_last_apply_ms;
+        g_apply_failed = false;
+        g_network_failed = false;
+        g_apply_fail_reason[0] = 0;
+        (void)config_save();
+        set_msg("Switching from client join to %s",
+                g_cfg.mode == MODE_OFF ? "WiFi off" : "AP");
+        log_msg("apply: preempting client-mode worker for target=%s purpose=%s",
+                g_cfg.mode == MODE_OFF ? "off" : "ap", ap_role_name(ap_role()));
+        if (!g_apply_cancelled)
+            apply_cancel();
+        write_status();
+        return;
+    }
+
     if (kind == WORK_DUMP && (g_apply_pid > 0 || g_work_pending)) {
         g_dump_requested = true;
         return;
@@ -5742,13 +5769,9 @@ static void request_work(work_t kind, bool pair)
         kind = WORK_MODE;
         pair = g_current_pair || g_pending_pair;
     }
-    /* A mode/AP change requested while a mode apply is already running WAITS for
-     * it instead of killing it.  Cancelling left the radio half-built: on
-     * 2026-11-30 16:34 the client apply was cancelled 6.4 s in ("worker command
-     * cancelled after 6428 ms"), the AP apply then hit its budgets on the
-     * transitional state, ap_start_static() was never reached and the UI showed a
-     * dead AP for minutes.  The queued request coalesces into the successor apply,
-     * which start_pending_work() launches as soon as the running one is reaped. */
+      /* Other mode changes requested while an apply runs wait for it because
+       * cancelling AP bring-up left wlan0 half-configured. The explicit client->AP/Off
+       * escape above is the bounded exception for an unfinished station join. */
     if (kind == WORK_MODE && (g_apply_pid > 0 || g_work_pending) &&
         (g_work_kind == WORK_MODE || g_pending_kind == WORK_MODE)) {
         g_pending_kind = kind;
@@ -5790,6 +5813,7 @@ static void start_pending_work(void)
     if (g_apply_pid > 0 || !g_work_pending || g_stop) return;
     g_work_kind = g_pending_kind;
     g_current_pair = g_pending_pair;
+      g_apply_mode = g_work_kind == WORK_MODE ? g_cfg.mode : MODE_OFF;
     g_work_pending = false;
     g_apply_cancelled = false;
     unlink(APPLY_RESULT);
@@ -7065,6 +7089,145 @@ static bool query_get(const char *query, const char *name, char *out, size_t n)
     return false;
 }
 
+/* Deliberately expose only known event descriptions, never raw logs: vendor
+ * messages can contain phone identifiers, and AA traffic can include AP keys. */
+static const char *projection_event(const char *source, const char *line)
+{
+    if (!strcmp(source, "usb")) {
+        if (strcasestr(line, "aoap") || strcasestr(line, "accessory mode"))
+            return "AppProjection: USB accessory event";
+        if ((strcasestr(line, "android auto") || strcasestr(line, "androidauto")) &&
+            strcasestr(line, "usb"))
+            return "AppProjection: USB Android Auto event";
+        return NULL;
+    }
+    if (!strcmp(source, "bt")) {
+        if (!strncmp(line, "rfcomm: event ", 14)) {
+            if (strstr(line, "(open)")) return "AA Bluetooth: RFCOMM opened";
+            if (strstr(line, "(close)")) return "AA Bluetooth: RFCOMM closed";
+            if (strstr(line, "(error)")) return "AA Bluetooth: RFCOMM error";
+        }
+        if (strstr(line, "sdp: protocol list published")) return "AA Bluetooth: local SDP registration reported";
+        if (strstr(line, "rfcomm: create channel 8 -> rc=0 ")) return "AA Bluetooth: local RFCOMM listener registered";
+        if (strstr(line, "vendor readiness timed out")) return "AA Bluetooth: vendor stack readiness timed out";
+        if (strstr(line, "aa_bootstrap: registration failed")) return "AA Bluetooth: registration failed";
+        if (strcasestr(line, "vbtd.service: main process exited"))
+            return "Vendor Bluetooth: service process exited";
+        if (strcasestr(line, "HFP connected")) return "Vendor Bluetooth: hands-free connected";
+        if (strcasestr(line, "HFP disconnected")) return "Vendor Bluetooth: hands-free disconnected";
+        return NULL;
+    }
+    if (strstr(line, "wpp: sent start request")) return "Wireless AA: WPP start sent";
+    if (strstr(line, "wpp: wrote ")) return "Wireless AA: WPP reply sent";
+    if (strstr(line, "ap: requested AA AP")) return "Wireless AA: access point requested";
+    if (strstr(line, "endpoint did not become ready")) return "Wireless AA: access point readiness timed out";
+    if (strstr(line, "wpp: unpack failed")) return "Wireless AA: invalid or incomplete WPP frame";
+    if (strstr(line, "wpp: refusing to start") || strstr(line, "withholding WifiInfoResponse"))
+        return "Wireless AA: prerequisites missing; WPP did not continue";
+    if (strstr(line, "sessiond: started") || strstr(line, "sessiond: adopting existing listener"))
+        return "AA daemon: TCP listener started";
+    if (strstr(line, "TLS configuration rejected")) return "AA daemon: TLS configuration rejected";
+    if (strstr(line, "listener open failed")) return "AA daemon: TCP listener could not start";
+    if (!strncmp(line, "session=", 8)) return "AA daemon: protocol session ended; see daemon diagnostics";
+    return NULL;
+}
+
+static void projection_append_events(char *body, size_t size, const char *source, char *log, bool *first)
+{
+    const char *recent[10] = {0};
+    size_t count = 0;
+    char *save = NULL;
+    for (char *line = strtok_r(log, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        const char *event = projection_event(source, line);
+        if (event) recent[count++ % 10] = event;
+    }
+    for (size_t i = count > 10 ? count - 10 : 0; i < count; ++i) {
+        size_t used = strlen(body);
+        snprintf(body + used, size - used, "%s\"%s\"", *first ? "" : ",", recent[i % 10]);
+        *first = false;
+    }
+}
+
+static bool projection_usb_accessory(const char *root)
+{
+    DIR *usb = opendir(root);
+    if (!usb) return false;
+    bool found = false;
+    struct dirent *entry;
+    for (unsigned scanned = 0; scanned < 128 && (entry = readdir(usb)); ++scanned) {
+        if (!isdigit((unsigned char)entry->d_name[0]) || strchr(entry->d_name, ':')) continue;
+        char path[512], id[32];
+        snprintf(path, sizeof(path), "%s/%s/idVendor", root, entry->d_name);
+        if (read_file(path, id, sizeof(id)) <= 0 || strcmp(trim(id), "18d1")) continue;
+        snprintf(path, sizeof(path), "%s/%s/idProduct", root, entry->d_name);
+        if (read_file(path, id, sizeof(id)) <= 0) continue;
+        char *pid = trim(id);
+        if (!strcmp(pid, "2d00") || !strcmp(pid, "2d01") || !strcmp(pid, "2d04") || !strcmp(pid, "2d05")) {
+            found = true;
+            break;
+        }
+    }
+    closedir(usb);
+    return found;
+}
+
+static int projection_diagnostics(const char *source, char *body, size_t size)
+{
+    char log[8192] = "";
+    const char *summary;
+    bool usb = !strcmp(source, "usb");
+    bool bluetooth = !strcmp(source, "bt");
+    const char *journal_error = NULL;
+    if (usb) {
+        /* DLT-only messages may be absent from journald. The USB accessory
+         * identity is independent evidence, not proof of an AA session. */
+        bool accessory = projection_usb_accessory("/sys/bus/usb/devices");
+        summary = accessory ? "USB accessory detected; projection not verified"
+                            : "No Android USB accessory detected";
+        if (sh_out_to(350, log, sizeof(log),
+                      "journalctl -b --no-pager -o cat -n 40 _COMM=AppProjection 2>/dev/null") != 0) {
+            journal_error = "AppProjection journal unavailable";
+            log[0] = 0;
+        }
+    } else if (bluetooth || !strcmp(source, "aa")) {
+        if (bluetooth) {
+            bool active = pid_by_comm("vbtd-51") > 0 || pid_by_comm("vbtd-63") > 0 || pid_by_comm("vbtd") > 0;
+            summary = active ? "Vendor Bluetooth running; recent AA Bluetooth events"
+                             : "Vendor Bluetooth not seen; recent AA Bluetooth events";
+        } else {
+            bool ready = ap_role() == AP_PURPOSE_AA && g_observed.ap.state == AP_READY &&
+                         g_observed_ms > 0 && now_ms() - g_observed_ms < 15000;
+            summary = ready ? "AA access point ready; recent AA events (not session proof)"
+                            : "AA access point not confirmed; recent AA events";
+        }
+        (void)read_tail(APP_DIR "/../aa/aa_bootstrap.log", log, sizeof(log));
+    } else {
+        snprintf(body, size, "{\"ok\":false,\"error\":\"unknown projection diagnostic source\"}\n");
+        return 400;
+    }
+    snprintf(body, size, "{\"ok\":true,\"summary\":\"%s\",\"events\":[", summary);
+    bool first = true;
+    projection_append_events(body, size, source, log, &first);
+    if (bluetooth) {
+        if (sh_out_to(350, log, sizeof(log),
+                      "journalctl -b --no-pager -o cat -n 40 -u vbtd.service 2>/dev/null") == 0)
+            projection_append_events(body, size, source, log, &first);
+        else
+            journal_error = "Vendor Bluetooth journal unavailable";
+    } else if (!usb) {
+        log[0] = 0;
+        (void)read_tail(APP_DIR "/../aa/sessiond.log", log, sizeof(log));
+        projection_append_events(body, size, source, log, &first);
+    }
+    size_t used = strlen(body);
+    if (journal_error) {
+        snprintf(body + used, size - used, "%s\"%s\"", first ? "" : ",", journal_error);
+        used = strlen(body);
+    }
+    snprintf(body + used, size - used, "]}\n");
+    return 200;
+}
+
 static void http_handle(int fd)
 {
     char req[4096];
@@ -7220,7 +7383,14 @@ static void http_handle(int fd)
         char ap_ssid[96];
         int tether = tethering_state(ap_ssid, sizeof(ap_ssid));
         bool bluezd = sh("command -v bluetoothd >/dev/null 2>&1") == 0;
-        bool vbtd = sh("pidof vbtd >/dev/null 2>&1") == 0;
+        /* The vendor wrapper's executable basename follows the shipped ABI:
+         * current units run vbtd-51 (and older images vbtd-63), not the
+         * unversioned "vbtd" name. pidof only matches the exact comm, so the
+         * old test reported Bluetooth missing while the vendor BT stack was
+         * live and the shim had already registered SDP/RFCOMM. */
+        bool vbtd = sh("pidof vbtd >/dev/null 2>&1 || "
+                       "pidof vbtd-51 >/dev/null 2>&1 || "
+                       "pidof vbtd-63 >/dev/null 2>&1") == 0;
         /* Readiness must not require the ConnMan tether property: the product AP
          * is our own static wpa_supplicant + DHCP, where the vendor tether field
          * stays -1.  Demanding tether==1 made /aa/check answer "5 GHz AP not up"
@@ -7285,6 +7455,19 @@ static void http_handle(int fd)
                  vbtd ? "true" : "false", sdp_api ? "true" : "false",
                  rfcomm_api ? "true" : "false", bt_measured ? "true" : "false",
                  cp_e, verdict, verdict_reason);
+    } else if (!strcmp(method, "GET") && !strcmp(path, "/projection/diagnostics")) {
+        char source[16];
+        query_get(query, "source", source, sizeof(source));
+        code = projection_diagnostics(source, body, sizeof(body));
+    } else if (!strcmp(method, "POST") && !strcmp(path, "/projection/open")) {
+        /* AppLauncher::launch only spawns AppProjection; it does not perform
+         * the native AppHomeScreen/ApplicationManager foreground transition.
+         * The projection QML button emits EVT_MAIN_LIST_ITEMCLICKED for the stock
+         * Phone Projection item (SetupDB item_ID 502), which is the real path. */
+        log_msg("projection/open rejected: use native AppHomeScreen item event");
+        code = 409;
+        snprintf(body, sizeof(body),
+                 "{\"ok\":false,\"error\":\"Use the native Phone Projection item event\"}\n");
     } else if (!strcmp(method, "POST") && !strcmp(path, "/client/pair")) {
         /* Manual join from the on-screen keyboard: the same validation the
          * import path applies, so a typo cannot store a key that can never

@@ -14,6 +14,9 @@ Item {
 
     signal closed()
 
+    // The launcher has a separate Projection page; legacy tiles keep these controls.
+    property bool launcherManaged: false
+
     // ---- overlay / foreground ownership ------------------------------
     // The page owns its visibility: callers use open()/close(), never
     // .visible.  Never paint while another app owns the Wayland surface,
@@ -609,6 +612,12 @@ Item {
         post(url)
     }
 
+    // A user-selected AP/Off role may cancel a stalled client join; a second
+    // station request still waits for the current apply to avoid radio contention.
+    function canSelectAp() {
+        return !applying || mode === "client"
+    }
+
     function apSelected(role) {
         return mode === "carplay" && wlanOn && apRole === role
     }
@@ -985,9 +994,8 @@ Item {
                     width: 110
                     label: root.applying ? "Apply fut\u2026" : "Client"
                     selected: root.mode === "client" && root.wlanOn
-                    // A mode change waits for the running apply; tapping again would
-                    // only queue behind it, so the button is disabled until the
-                    // daemon reports applying=false (2026-11-30).
+                    // A second station join waits, but the AP and Off controls may
+                    // supersede a client join that is stuck at startup.
                     buttonEnabled: root.serviceOk && !root.applying
                     onClicked: root.post("/mode?value=client")
                 }
@@ -997,25 +1005,27 @@ Item {
               // once, 2026-11-24).
               WifiButton {
                     width: 140
-                    label: root.applying ? "Apply fut\u2026" : "CarPlay AP"
+                    label: root.applying && root.mode === "client" ? "Switch to AP" :
+                           root.applying ? "Apply fut\u2026" : "CarPlay AP"
                     selected: root.apSelected("carplay")
-                    buttonEnabled: root.serviceOk && !root.applying
+                    buttonEnabled: root.canSelectAp()
                     onClicked: root.startAp("carplay")
                 }
                 WifiButton {
-                  width: 120
-                  label: root.apSelected("aa") && root.apActive ? "AA AP (on)" : "AA AP"
+                  width: 150
+                  label: root.applying && root.mode === "client" ? "Switch to AA AP" :
+                         root.apSelected("aa") && root.apActive ? "AA AP (on)" : "AA AP"
                   selected: root.apSelected("aa")
                   // Not gated on serviceOk: starting the AP is how a stuck stack
                   // is recovered, and the verdict line reports the real outcome.
-                  buttonEnabled: !root.applying
+                  buttonEnabled: root.canSelectAp()
                   onClicked: root.startAp("aa")
               }
               WifiButton {
                     width: 120
                     label: "Plain AP"
                     selected: root.apSelected("plain")
-                    buttonEnabled: !root.applying
+                    buttonEnabled: root.canSelectAp()
                     onClicked: root.startAp("plain")
               }
               // Bluetooth pairing window, WLAN-neutral: the wireless-AA bootstrap
@@ -2179,9 +2189,8 @@ Item {
                     x: 24
                     y: 148
                     width: content.columnWidth - 50
-                    text: "Wireless AA needs two halves. The 5 GHz AP + DHCP half is here "
-                          + "(Android Auto AP button). The Bluetooth half - SDP record and "
-                          + "RFCOMM channel 8 bootstrap in vbtd - is not integrated yet."
+                    text: "Ready means AP + vendor SPP/RFCOMM APIs only; it does not "
+                          + "confirm that a phone session is connected."
                     font.pixelSize: 19
                     color: "#B0B0B0"
                     wrapMode: Text.WordWrap
@@ -2190,8 +2199,8 @@ Item {
                     x: 24
                     y: 196
                     width: content.columnWidth - 50
-                    text: "This page starts the AP only; no RFCOMM or Android Auto session is started. "
-                          + "Start it from the Status tab with the Android Auto AP button."
+                    text: "Use Phone Projection to choose Android Auto. Start AA AP below "
+                          + "only controls the 5 GHz access point."
                     font.pixelSize: 17
                     color: "#8FD18F"
                     wrapMode: Text.WordWrap
@@ -2205,16 +2214,20 @@ Item {
 
                   WifiButton {
                       width: 230
-                      label: "AA full not wired"
-                      buttonEnabled: false
+                      label: "Phone Projection"
+                      buttonEnabled: root.serviceOk
+                        // Send the same item event as the stock Phone Projection tile.
+                        // This item_ID is 502 in the HU SetupDB (item_pos 3).
+                        onClicked: QML_Handler.qmlSendEvtKey(
+                          HMIEVENTS.EVT_MAIN_LIST_ITEMCLICKED, 502)
                   }
                 WifiButton {
                     width: 170
-                    label: "Start AA AP"
+                    label: root.applying && root.mode === "client" ? "Switch to AA AP" : "Start AA AP"
                     selected: root.apSelected("aa")
-                    buttonEnabled: true
-                    // Same daemon action as the Status tab; the AA page owns the
-                    // radio half it can actually deliver today.
+                    buttonEnabled: root.canSelectAp()
+                    // Same daemon action as the Status tab; explicit AA mode can
+                    // supersede a boot-time client join.
                     onClicked: { root.startAp("aa"); root.aaCheck() }
                   }
                   WifiButton {
