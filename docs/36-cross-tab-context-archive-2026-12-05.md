@@ -4,7 +4,7 @@ Purpose: preserve concise handoffs before closing completed/read-only tabs. This
 
 ## Main checkout snapshot
 
-- Initial inventory: 154 paths (117 tracked, 37 untracked). Pre-archive-commit snapshot after ee3ab1ac, e0f45476 and afc10044: 136 paths (99 tracked, 37 untracked), no staged entries; HEAD is afc10044. Counts change as tabs work.
+- Initial inventory: 154 paths (117 tracked, 37 untracked). Snapshot before this docs refresh, after ee3ab1ac, e0f45476, afc10044 and c2825501: 134 paths (97 tracked, 37 untracked), no staged entries; HEAD is c2825501. Counts change as tabs work.
 - No whole-tree cleanup was performed. Generated binaries and unconfirmed delete/re-add states remain in place.
 - Unresolved: docs/26-firmware-260820.md is a worktree deletion but remains in HEAD; docs/35-wifi-projection-ui.md and packages/wifi/tests/test_projection_ui.py are untracked replacements of versions deleted in fc6c2ed3. The untracked packages/aa/aa_sessiond and tools/vm/bzImage.20261201 are generated artifacts; keep them out of source commits.
 - Latest request: refresh Markdown and commit safe groups. WIP, generated binaries, uncertain delete/re-add pairs and the already-mixed fc6c2ed3 history are not being rewritten or swept into new commits.
@@ -13,7 +13,7 @@ Purpose: preserve concise handoffs before closing completed/read-only tabs. This
 
 - REA/Ghidra on vbtd-51 and vbtd-63 confirmed the HSP2 ABI; further analysis of liblinux-head-unit.so/libreceiver-lib.so resolved the vendor WPP framing and field layout. The shim now defaults to body-only length and StartResponse status field 3; the fake phone and host vectors match. No real phone session is proven.
 - Checks passed: make -C tools/aa check; make -C packages/aa check; git diff --check. These are host tests, not car validation.
-- Component ownership and the already-applied install gate were committed as ee3ab1ac after component/combo tests and shell syntax passed. DSP handoffs were archived in e0f45476; OEM icon URI wiring/manifests were committed in afc10044 after the app registry test passed.
+- Component ownership and the already-applied install gate were committed as ee3ab1ac after component/combo tests and shell syntax passed. DSP handoffs were archived in e0f45476; OEM icon URI wiring/manifests were committed in afc10044 after the app registry test passed. CAND asset packaging was committed in c2825501 after its installer and daemon host suites passed; car validation remains pending.
 - Wi-Fi AP status now distinguishes zero clients from unavailable station-table data and exposes a bounded MAC list; success-path radio diagnostics are trimmed. The changes remain car-unvalidated.
 - Launcher app manifests use OEM AppHomeScreen image-provider URLs for color icons (afc10044). Manifest/launcher tests passed; the RIGIMG stick was not reflashed at the last check.
 - docs/30-vbtd-aa-bootstrap.md and packages/launcher/SPEC.md were updated for RE evidence and OEM icon sources.
