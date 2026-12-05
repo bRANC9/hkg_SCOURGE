@@ -42,6 +42,13 @@ io_copy "$PAYLOAD/systemd/cand.service" "$SERVICE" || fail service_copy
 # only show wrong numbers, never send anything.
 QML_ROOT=${CAND_QML_ROOT:-/app/share/AppHomeScreen}
 QML_DIR="$QML_ROOT/qml_eco3.0"
+ASSET_DIR="$QML_ROOT/cand"
+mkdir -p "$ASSET_DIR" || fail asset_mkdir
+for _a in "$PAYLOAD/assets/cand/"*; do
+    [ -f "$_a" ] || continue
+    io_asset "$_a" "$ASSET_DIR/$(basename "$_a")" || fail "asset_copy:$(basename "$_a")"
+done
+chmod 644 "$ASSET_DIR/"* 2>/dev/null || true
 ADV="HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
 NEW_FILES="HomeScreen/CanPage.qml HomeScreen/ScourgeAppsPage.qml HomeScreen/ScourgeAppsRegistry.qml component/CanTile.qml component/SCanModel.qml"
 # The injector writes the LIVE Advanced file, so it is the one step in this
