@@ -27,7 +27,8 @@ An app package MUST:
 |---|---|---|
 | `id` | yes | stable id, also the manifest file name |
 | `title` | yes | tile caption |
-| `glyph` | yes | short text in the tile icon (2–7 chars) |
+| `glyph` | yes | short fallback text in the tile icon (2–7 chars) |
+| `icon` | no | OEM `image://AppHomeScreen/home/99x99/..._n.png` URI; the factory color icon when available |
 | `page` | yes | page file name inside `HomeScreen/` |
 | `order` | yes | integer tile order across the catalog |
 | `detail` | no | one-line description (kept for the future detail view) |
