@@ -15,8 +15,16 @@ SVC="$FAKE/etc/systemd/system/battery-daemon.service"
 mkdir -p "$QML/HomeScreen" "$QML/component" "$FAKE/etc/systemd/system"
 printf 'device %s ext4 rw 0 0\n' "$FAKE" > "$FAKE/mounts"
 export INSTALL_IO_ROOT="$FAKE" INSTALL_IO_MOUNTS="$FAKE/mounts"
-cp "$HERE/backup/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.qml" \
-   "$QML/HomeScreen/"
+# The vendor home screen is not committed (docs/12): the fixture comes from the
+# owner's own capture. Without one the installer has nothing to select a variant
+# from, so the test says so and stops instead of testing a synthetic page.
+STOCK_QML=${BATTERY_STOCK_QML:-$HERE/backup/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.qml}
+[ -f "$STOCK_QML" ] || STOCK_QML=$HERE/base/stock/HomeScreen/QHMI_HomeScreenMain_Advanced.qml
+[ -f "$STOCK_QML" ] || {
+    echo "SKIP: no stock home-screen capture; stage packages/battery/base/stock/ or set BATTERY_STOCK_QML (docs/07)"
+    exit 0
+}
+cp "$STOCK_QML" "$QML/HomeScreen/"
 
 for t in systemctl dbus-send dbus-monitor pidof; do
     printf '#!/bin/sh\nexit 0\n' > "$STUB/$t"
@@ -119,8 +127,12 @@ test ! -f "$SVC"
 echo "restore OK"
 
 echo "== hello coexistence =="
-cp "$HERE/backup/hello/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.qml" \
-   "$QML/HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
+HELLO_QML=${BATTERY_HELLO_QML:-$HERE/backup/hello/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.qml}
+[ -f "$HELLO_QML" ] || HELLO_QML=$HERE/base/hello/HomeScreen/QHMI_HomeScreenMain_Advanced.qml
+if [ ! -f "$HELLO_QML" ]; then
+    echo "SKIP: no Hello-patched capture; stage packages/battery/base/hello/ (docs/07)"
+else
+cp "$HELLO_QML" "$QML/HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
 run "$USB/run_stuff.sh"
 cat "$USB/run_stuff_result.txt"
 grep -q 'variant=hello' "$USB/run_stuff_result.txt"
@@ -138,6 +150,7 @@ if grep -q 'BATTERY_PAYLOAD_260128' "$QML/HomeScreen/QHMI_HomeScreenMain_Advance
     exit 1
 fi
 echo "hello restore OK"
+fi
 
 echo "== wifi coexistence =="
 WIFI_QML="$HERE/../wifi/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.hello_wifi.qml"

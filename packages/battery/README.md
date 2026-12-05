@@ -198,14 +198,24 @@ general rule.
 ```sh
 make -C src
 python3 scripts/make_icons.py
+# The four Advanced variants are OEM derivatives: never committed (docs/12).
+# Generate them into BATTERY_VARIANT_DIR (default: the legacy
+# artifacts/qml/.../HomeScreen path a checkout may still carry).
+V=${BATTERY_VARIANT_DIR:-artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen}
 python3 scripts/patch_advanced.py \
-    backup/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.qml \
-    artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.qml
+    base/stock/HomeScreen/QHMI_HomeScreenMain_Advanced.qml \
+    "$V/QHMI_HomeScreenMain_Advanced.qml"
 python3 scripts/patch_advanced.py \
-    backup/hello/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.qml \
-    artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.hello.qml
+    base/hello/HomeScreen/QHMI_HomeScreenMain_Advanced.qml \
+    "$V/QHMI_HomeScreenMain_Advanced.hello.qml"
+# .wifi / .hello_wifi are the same command over the WiFi-patched bases from
+# packages/wifi (its own capture); the installer picks whichever matches the car.
 sh scripts/build_payload.sh /tmp/battery_usb
 ```
+
+The restore snapshot the stick carries is built from the same capture:
+`BATTERY_STOCK_QML`, defaulting to the legacy `backup/AppHomeScreen/` copy and
+then to `base/stock/`.
 
 ## Install
 

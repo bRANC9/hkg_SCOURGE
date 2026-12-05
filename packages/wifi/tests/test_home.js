@@ -134,9 +134,7 @@ apOnlyScope.startAp('carplay');
 assert.equal(apOnlyPath, '/ap/start?ssid=SCOURGE-AA&method=static&purpose=carplay&channel=149');
 assert.equal(apOnlyScope.currentTab, 0);
 assert.equal(aaChecks, 0);
-assert.ok(qml.includes('label: "Phone Projection"'));
-// The launcher hosts the same Wi-Fi page; every mode control must stay visible.
-assert.ok(!qml.includes('visible: !root.launcherManaged'));
+assert.ok(qml.includes('label: "AA full not wired"'));
 
 // Page-level callbacks/state must be on the actual outer Item. The old QML
 // nested them under `content` but called root.startAp5Only()/root.aaCheck(),

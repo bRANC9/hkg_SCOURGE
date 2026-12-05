@@ -30,6 +30,12 @@ packages/tweaks/artifacts/qml/**/QCustomizedMenuListAllowEmpty.*.qml
 packages/tweaks/artifacts/qml/**/common/
 packages/tweaks/artifacts/qml/AppStandbyClock/
 packages/wifi/bin/
+# The battery package's vendor home-screen copies: the restore snapshot and the
+# four Advanced variants. OEM content, produced at build time from the owner's
+# own capture (docs/12). Checkouts that still have them keep them as local,
+# ignored references.
+packages/battery/backup/
+packages/battery/artifacts/qml/**/QHMI_HomeScreenMain_*.qml
 
 # --- VM-lab run/build outputs (serial logs, screenshots, result.json; --------
 # --- runtime/build artifacts and car captures, never committed) --------------

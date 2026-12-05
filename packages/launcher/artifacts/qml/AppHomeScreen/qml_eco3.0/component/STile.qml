@@ -60,11 +60,10 @@ Item {
         Rectangle { visible: root.signalIcon; x: 12; y: 52; width: 75; height: 2; color: theme.panelBorder }
 
         Image {
-            id: appIcon
             anchors.fill: parent
             anchors.margins: 4
+            visible: root.tileIcon !== ""
             source: root.tileIcon
-            visible: root.tileIcon !== "" && status === Image.Ready
             fillMode: Image.PreserveAspectFit
             smooth: true
         }
@@ -72,7 +71,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 6
-            visible: root.tileIcon === "" || appIcon.status === Image.Error
+            visible: root.tileIcon === ""
             text: root.tileGlyph
             fontSize: 22
             textColor: theme.textPrimary
@@ -86,7 +85,6 @@ Item {
         anchors.verticalCenterOffset: 38
         text: root.tileTitle
         fontSize: ConstantModel.FONT_SIZE_39
-        textColor: theme.textPrimary
         elideText: false
         horizontalAlignment: Text.AlignHCenter
     }

@@ -94,18 +94,19 @@ The bar a module has to clear before it is pushed:
 3. **State provenance in the file.** Every first-party QML page and component
    carries the SPDX header; an artifact without it is treated as OEM bytes.
 
-**Known backlog.** `packages/battery/backup/` and the battery
-`QHMI_HomeScreenMain_*` artifacts are verbatim stock QML that entered the tree
-before this rule existed (commits `a5604d3`, `6a0090d`) and were pushed to
-both remotes — five files plus the two backup copies. (`packages/tweaks/
-base.unowned-20261122/` was the same class and is deleted as of 2026-11-30;
-nothing read it: the Tweaks payload builds from `packages/tweaks/base/`.)
-The battery copies are
-excluded from the published set from the next commit on (untracked, gitignored
-so they stay usable as local references); the already-pushed history still
-contains them, and rewriting it — `git filter-repo` plus a force-push, which
-breaks every clone and fork — is an open owner decision, recorded here on
-purpose instead of being quietly skipped.
+**Purged (2026-11-30).** The verbatim stock QML that entered the tree before
+this rule existed — `packages/tweaks/base.unowned-20261122/` and the battery
+`backup/` + `QHMI_HomeScreenMain_*` artifacts (commits `a5604d3`, `6a0090d`) —
+is no longer tracked: the paths are gitignored, a checkout that still has them
+keeps them as local references, and the battery payload now resolves them from
+the owner's own capture (`BATTERY_VARIANT_DIR`, `BATTERY_STOCK_QML`,
+falling back to `packages/battery/base/`) and fails closed without one. Nothing
+tracked ships OEM bytes, so `policy_check.py oem` has no backlog left to warn
+about. The already-pushed history still contains them: rewriting it
+(`git filter-repo` + force-push) breaks every clone and fork, so it is done on
+the fork first (`filter-repo --invert-paths` over these paths, then a forced
+push to the fork); the upstream history is left alone until its owner decides,
+and every clone that predates the rewrite keeps its old objects.
 
 ## If a rights holder complains
 

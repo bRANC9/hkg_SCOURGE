@@ -29,9 +29,8 @@ Checks:
           home-screen QML filenames anywhere, captured base/stock/backup
           trees), a first-party-header requirement for package QML/image
           artifacts, and a sha256 match against the local `input/` tree when
-          it exists. In full mode it also warns about tracked files still
-          awaiting the purge (packages/battery/backup/ and the battery
-          stock-QML artifacts).
+          it exists. In full mode it also warns about any tracked file that
+          still matches those rules (nothing does since the battery purge).
   refs    Path-like string values inside tools/vm scenario/profile JSON
           must resolve in-tree (dangling NOTES.md-style pointers block).
   ignore  The gitignore rules AGENTS.md promises actually ignore.
@@ -348,8 +347,9 @@ def check_oem(added: list[str]) -> list[str]:
 
 def tracked_oem_warnings() -> list[str]:
     """Tracked files that must not ship; the un-publish backlog, as warnings.
-    The OEM home-screen trees that used to live under packages/tweaks/ are gone
-    (2026-11-30); the battery restore copies are the last of the backlog."""
+    The OEM home-screen trees under packages/tweaks/ and the battery restore
+    copies are gone (2026-11-30), so this should stay empty - a warning here
+    means a vendor file was tracked again."""
     findings: list[str] = []
     for path in tracked_files():
         reason = oem_path_reason(path)

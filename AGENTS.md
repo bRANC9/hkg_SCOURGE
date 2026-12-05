@@ -210,10 +210,11 @@ The checks:
   under `packages/`, plus a sha256 match against the local `input/` tree.
   An added QML/image artifact also has to carry our own SPDX header — the
   same page without one is OEM bytes with a delta applied, so publish the
-  delta (`build_artifacts.py`), not the file. Full mode additionally warns
-  about tracked files still in the un-publish backlog
-  (`packages/battery/backup/` and the battery stock-QML artifacts);
-  docs/12 says what may ship.
+  delta (`build_artifacts.py`), not the file. Full mode also warns about any
+  tracked file that still matches those rules; nothing does as of
+  2026-11-30 (the battery `backup/` copies and stock-QML artifacts are
+  gitignored and resolved from the owner's capture). docs/12 says what may
+  ship.
 - **`refs`** — path-like values inside `tools/vm` scenario/profile JSON
   must resolve in-tree; dangling `NOTES.md`-style pointers block.
 - **`ignore`** — the ignore rules promised above (including
