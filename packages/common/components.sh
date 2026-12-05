@@ -116,7 +116,8 @@ package_blocks() {
 # would drop it.  menu_swap_verdict() already protects the block, but running last
 # keeps the result identical to a hand-run install.
 SCOURGE_ORDER_BASE="launcher battery wifi aa tweaks ambient fake-engine wifi1b migrate java cand hudnav projection button-gate applauncher dmclient-gate"
-SCOURGE_ORDER_TAIL="cand"
+# cand is last among menu writers; AA bootstrap is the final install stage.
+SCOURGE_ORDER_TAIL="cand aa"
 
 # components_order <package>... -> install order: dependencies first, canonical
 # order otherwise, tail last.  The canonical order is the tie-break between
@@ -163,8 +164,9 @@ components_order() {
         case " $SCOURGE_ORDER_TAIL " in *" $_co_pkg "*) continue ;; esac
         printf '%s\n' "$_co_pkg"
     done
-    for _co_pkg in $_co_sorted; do
-        case " $SCOURGE_ORDER_TAIL " in *" $_co_pkg "*) printf '%s\n' "$_co_pkg" ;; esac
+    # Emit the tail in its declared sequence, not in canonical/package order.
+    for _co_pkg in $SCOURGE_ORDER_TAIL; do
+        case " $_co_sorted " in *" $_co_pkg "*) printf '%s\n' "$_co_pkg" ;; esac
     done
 }
 
@@ -222,6 +224,20 @@ menu_markers_present() {
         grep -q -F -- "$_mp_m" "$1" 2>/dev/null && _mp_out="$_mp_out $_mp_m"
     done
     printf '%s' "${_mp_out# }"
+}
+
+# menu_markers_not_owned_by_package <file> <package> -> registered markers present
+# on the file that belong to components provided by other packages.
+menu_markers_not_owned_by_package() {
+    _mop_file=${1:-}
+    _mop_package=${2:-}
+    _mop_owned=" $(package_blocks "$_mop_package") "
+    _mop_out=""
+    for _mop_marker in $(menu_markers_present "$_mop_file"); do
+        case "$_mop_owned" in *" $_mop_marker "*) continue ;; esac
+        _mop_out="$_mop_out $_mop_marker"
+    done
+    printf '%s' "${_mop_out# }"
 }
 
 # menu_markers_lost <live-file> <staged-file> -> what a whole-file swap deletes.

@@ -105,6 +105,8 @@ def test_menu_helpers() -> None:
         present = run(f'menu_markers_present "{live_path}"')
         lost = run(f'menu_markers_lost "{live_path}" "{staged_path}"')
         check("present lists the live blocks", "WIFI_PAYLOAD_260128" in present and "AMBIENT_TILE_V2" in present, present)
+        foreign = run(f'menu_markers_not_owned_by_package "{live_path}" wifi')
+        check("ownership helper excludes own markers and lists foreign blocks", "WIFI_PAYLOAD_260128" not in foreign and "AMBIENT_TILE_V2" in foreign and "SCOURGE_APPS_CAROUSEL_260128" in foreign, foreign)
         check("lost = live minus staged",
               "SCOURGE_APPS_CAROUSEL_260128" in lost and "AMBIENT_TILE_V2" in lost
               and "WIFI_PAYLOAD_260128" not in lost, lost)
@@ -132,7 +134,8 @@ def test_dependencies() -> None:
     check("wifi needs nothing", run("package_requires wifi") == "", run("package_requires wifi"))
     order = run("components_order battery wifi aa tweaks ambient fake-engine cand").split()
     check("wifi sorts before aa", order.index("wifi") < order.index("aa"), order)
-    check("cand runs last (it injects into the live file)", order[-1] == "cand", order)
+    check("cand follows all menu swaps and AA is the final stage",
+          order[-2:] == ["cand", "aa"], order)
     with_launcher = run("components_order battery wifi launcher tweaks").split()
     check("the launcher runs first: it is the app host every package registers into",
           with_launcher[0] == "launcher", with_launcher)
@@ -151,6 +154,35 @@ def test_dependencies() -> None:
           run("components_missing battery tweaks wifi1b"))
 
 
+def test_installer_registry_wiring() -> None:
+    """The variant installers and combo composer consume the shared registry."""
+    for package in ("battery", "wifi", "tweaks"):
+        installer = (PACKAGES / package / "scripts" / "run_stuff.sh").read_text()
+        builder = (PACKAGES / package / "scripts" / "build_payload.sh").read_text()
+        check(f"{package} installer sources the payload registry",
+              '[ -f "$PAYLOAD/lib/components.sh" ]' in installer
+              and '. "$PAYLOAD/lib/components.sh"' in installer)
+        check(f"{package} installer uses the shared swap verdict",
+              "menu_swap_verdict" in installer and "menu_markers_lost" in installer)
+        check(f"{package} payload includes the shared registry",
+              "components.sh" in builder)
+
+    battery = (PACKAGES / "battery" / "scripts" / "run_stuff.sh").read_text()
+    check("battery foreign-marker fallback is registry-driven",
+          'menu_markers_not_owned_by_package "$cur" battery' in battery
+          and "for _m in BATTERY_PAYLOAD_260128" not in battery)
+    check("force_menu overrides the unknown-variant foreign-marker fallback",
+          'if [ "${adv_keep_foreign:-0}" = 1 ] && [ "$_force_menu" != 1 ]; then' in battery)
+
+    compose = (PACKAGES / "compose.sh").read_text()
+    check("compose sources the registry and derives package order",
+          '. "$HERE/common/components.sh"' in compose and "components_order" in compose)
+    check("compose rejects missing hard dependencies",
+          "components_missing $SELECTED" in compose)
+    check("compose reports runtime-only dependencies",
+          "components_soft_missing $SELECTED" in compose)
+
+
 def test_no_awk_python() -> None:
     # The unit's awk aborts and python is not installed; the registry must stay
     # inside POSIX sh.  Comments are allowed to name them.
@@ -161,7 +193,7 @@ def test_no_awk_python() -> None:
 
 def main() -> int:
     for test in (test_registry_shape, test_every_package_is_registered, test_markers_are_registered,
-                 test_menu_helpers, test_dependencies, test_no_awk_python):
+                 test_menu_helpers, test_dependencies, test_installer_registry_wiring, test_no_awk_python):
         test()
     if failures:
         print(f"\n{len(failures)} check(s) failed")

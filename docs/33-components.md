@@ -46,12 +46,14 @@ source of truth for three things:
    `carplay` may be installed standalone beside a WiFi app another bundle put
    there.
 3. **The home-screen blocks each component owns.** Derived into
-   `SCOURGE_MENU_MARKERS`; every payload carries the file as
-   `payload/lib/components.sh`.
+   `SCOURGE_MENU_MARKERS`. The battery, Wi-Fi and tweaks menu installers ship the
+   helper as `payload/lib/components.sh`; the launcher also carries it.
+   `menu_markers_not_owned_by_package` lets Battery classify known foreign blocks
+   in an unrecognized shared QML variant without maintaining a second marker list.
 
 `components_order` emits the install order: dependencies first, then the canonical
-order (`SCOURGE_ORDER_BASE`) as a tie-break, then `SCOURGE_ORDER_TAIL` (`cand`,
-which injects and must run after every variant swap). `compose.sh` uses it instead
+order (`SCOURGE_ORDER_BASE`) as a tie-break, then `SCOURGE_ORDER_TAIL` (`cand aa`: cand
+ follows menu swaps; AA runs last). `compose.sh` uses it instead
 of a hardcoded list, fails on a missing hard requirement and prints the runtime
 ones as notes.
 

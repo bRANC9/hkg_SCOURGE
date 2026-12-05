@@ -195,9 +195,12 @@ The order is **derived**, not hardcoded: `packages/common/components.sh` is the 
 registry of components, their requirements (hard = must be in the bundle, `?` = the
 unit must have it) and the home-screen blocks each one owns.
 `components_order` puts dependencies first and keeps the canonical order as the
-tie-break: `launcher → battery → wifi → aa → tweaks → ambient → fake-engine …
-→ cand`. The **launcher runs first** because it installs the app host every package
-registers into; `cand` runs last because it injects into the live menu file. The
+tie-break, with menu writers at the tail: `launcher → battery → wifi → tweaks → ambient
+→ fake-engine … → cand → aa`. The **launcher runs first** because it installs the app host every package
+registers into; `cand` follows the menu swaps, and the AA bootstrap runs as the final stage. A
+left-in stick is re-run on every power-on; the persistent already-applied gate
+in `/rw_data/combo/applied` exits before the stages unless MODE, an input or a
+`reapply`/`force`/`reinstall`/`aa_reboot` marker changes. The
 launcher's own carousel card is the exception: it is re-ensured by a separate step
 (`combo/launcher/card.sh`) **after the last stage**, because a first install has no
 SCOURGE marker yet for `menu_swap_verdict` to protect and the menu variant swap

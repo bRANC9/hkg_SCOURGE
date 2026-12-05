@@ -153,6 +153,9 @@ exit 0
                WIFI_SERVICE=str(root / "etc/systemd/system/wifi-daemon.service"),
                CLEANUP_WIFI_SERVICE=str(root / "etc/systemd/system/wifi-daemon.service"),
                CLEANUP_PROC_ROOT=str(root / "proc"),
+               # The stage-skip matrix below predates the persistent already-applied
+               # gate; opt out here and cover the gate in its own check after run 1.
+               SCOURGE_REAPPLY="1",
                md5sum=shutil.which("md5sum") or "md5sum")
     subprocess.run(["sh", str(packages / "compose.sh"), str(tree), "wifi1b,tweaks,wifi,battery"], env=env, check=True, capture_output=True)
     master_text = (tree / "run_stuff.sh").read_text()
@@ -246,7 +249,16 @@ exit 0
     assert not (stick / 'runtime_snapshot_battery_status.json').exists()
     assert 'status=OK' in (stick / 'wifi1b_result.txt').read_text()
 
-    # 2. Identical bundle re-run: every stage is skipped, nothing is rewritten.
+    # 2. A left-in stick with the same payload and inputs exits before any stage.
+    gate_env = dict(env)
+    gate_env.pop("SCOURGE_REAPPLY", None)
+    beeps_before_gate = len(beep_lines())
+    gate = subprocess.run(["sh", str(wrapper)], env=gate_env, capture_output=True, text=True)
+    assert gate.returncode == 0
+    assert "status=ALREADY_APPLIED" in (stick / "run_stuff_result.txt").read_text()
+    assert len(beep_lines()) == beeps_before_gate, "already-applied run must stay silent"
+
+    # 3. Identical bundle re-run with the test override: every stage is skipped.
     marker_md5 = hashlib.md5((root / "installed/wifi/file").read_bytes()).hexdigest()
     qml_before = {n: (qml_dir / n).read_bytes() for n in QML}
     assert run().returncode == 0

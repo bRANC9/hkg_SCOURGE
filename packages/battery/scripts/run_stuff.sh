@@ -131,6 +131,9 @@ if ! ( cd "$USB_DIR" && md5sum -c manifest.md5 ) > "$RW_DIR/manifest-check.log" 
 fi
 log "manifest OK"
 
+[ -f "$PAYLOAD/lib/components.sh" ] || fail "component registry missing from the payload"
+. "$PAYLOAD/lib/components.sh"
+
 # Pick the Advanced variant that matches what is on the car.
 cur="$QML_DIR/$ADV"
 ref="$BACKUP/AppHomeScreen/qml_eco3.0/$ADV"
@@ -169,14 +172,7 @@ else
     # left the file with foreign blocks), which stopped the whole combo at stage 2.
     # Keep the live menus and install only this package's own page and components -
     # the shared menu verdict then reports menus=0 menus_reason=foreign.
-    _foreign=""
-    for _m in BATTERY_PAYLOAD_260128 HELLO_PAYLOAD_260128 WIFI_PAYLOAD_260128 \
-              TWEAKS_PAYLOAD_260128 AMBIENT_TILE_V2 AMBIENT_PAYLOAD_260128 \
-              FAKE_ENGINE_TILE_V2 FAKE_ENGINE_PAYLOAD_260128 \
-              CAND_PAYLOAD_260128 CAND_PAGE_260128 SCOURGE_LAUNCHER_260128 \
-              SCOURGE_LAUNCHER_CARD_260128; do
-        grep -q -F -- "$_m" "$cur" 2>/dev/null && _foreign="$_foreign $_m"
-    done
+    _foreign=$(menu_markers_not_owned_by_package "$cur" battery)
     if [ -n "$_foreign" ]; then
         # Keep the live file: the blocks in it (hub card, ambient tiles, cand page)
         # belong to packages this payload cannot put back.  adv_keep_foreign is what
@@ -209,9 +205,6 @@ log "variant=$variant already_patched=$already hello_mismatch=$hello_mismatch"
 # every power-on, so an unpruned history fills /rw_data (docs/11).
 [ -f "$PAYLOAD/lib/install_io.sh" ] || fail "io helper missing from the payload"
 . "$PAYLOAD/lib/install_io.sh"
-# components.sh owns the shared-menu block registry and the swap verdict.
-[ -f "$PAYLOAD/lib/components.sh" ] || fail "component registry missing from the payload"
-. "$PAYLOAD/lib/components.sh"
 io_backup_begin "$RW_DIR/backup" || fail "cannot allocate a backup snapshot"
 BACKUP_HU="$IO_BACKUP_DIR"
 mkdir -p "$BACKUP_HU/HomeScreen" 2>/dev/null || fail "cannot create $BACKUP_HU"
@@ -505,7 +498,7 @@ _swap_verdict=$(menu_swap_verdict "$cur" "$src" BATTERY_PAYLOAD_260128 \
 adv_keep=0
 case "$_swap_verdict" in keep:*) adv_keep=1 ;; esac
 menus_reason=${_swap_verdict#*:}
-if [ "${adv_keep_foreign:-0}" = 1 ]; then
+if [ "${adv_keep_foreign:-0}" = 1 ] && [ "$_force_menu" != 1 ]; then
     # The variant detection already decided: the live file carries foreign blocks,
     # so keep it whatever the marker diff says.
     adv_keep=1
