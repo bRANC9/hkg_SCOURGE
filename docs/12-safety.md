@@ -102,11 +102,17 @@ keeps them as local references, and the battery payload now resolves them from
 the owner's own capture (`BATTERY_VARIANT_DIR`, `BATTERY_STOCK_QML`,
 falling back to `packages/battery/base/`) and fails closed without one. Nothing
 tracked ships OEM bytes, so `policy_check.py oem` has no backlog left to warn
-about. The already-pushed history still contains them: rewriting it
-(`git filter-repo` + force-push) breaks every clone and fork, so it is done on
-the fork first (`filter-repo --invert-paths` over these paths, then a forced
-push to the fork); the upstream history is left alone until its owner decides,
-and every clone that predates the rewrite keeps its old objects.
+about. The already-pushed history still contains them, and rewriting it
+(`git filter-repo` + force-push) breaks every clone and fork — which is why it
+was done on the fork only: `filter-repo --invert-paths` over these paths
+(`packages/battery/{backup,patches}`, `packages/{wifi,tweaks}/patches`,
+`packages/tweaks/base.unowned-*`, and the battery `QHMI_HomeScreenMain_Advanced*`
+variants) followed by `git push --mirror --force` to the fork, 2026-11-30:
+442 commits, `main`/`dev` 4cd1a23 → fc9ca3f, and a fresh clone of the fork
+carries none of those objects. The upstream history is untouched until its
+owner decides; every clone that predates the rewrite (including this checkout)
+keeps its old objects, and publishing from one of those needs a fresh clone of
+the rewritten remote.
 
 ## If a rights holder complains
 
