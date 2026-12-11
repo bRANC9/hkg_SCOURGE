@@ -93,6 +93,18 @@ public:
     TileImageProvider() : QQuickImageProvider(QQuickImageProvider::Pixmap) {}
     QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override {
         QString key = id.section(QLatin1Char('/'), -1);
+        static const QString iconDir = qEnvironmentVariable("QMLRENDER_ICON_DIR");
+        if (!iconDir.isEmpty()) {
+            QString file = key.endsWith(QLatin1String(".png")) ? key : key + QLatin1String(".png");
+            QImage fromFile(iconDir + QLatin1Char('/') + file);
+            if (!fromFile.isNull()) {
+                if (size) *size = fromFile.size();
+                if (requestedSize.width() > 0 && requestedSize.height() > 0
+                    && fromFile.size() != requestedSize)
+                    return fromFile.scaled(requestedSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+                return fromFile;
+            }
+        }
         if (key.startsWith(QLatin1String("home_"))) key = key.mid(5);
         if (key.endsWith(QLatin1String("_99_n"))) key = key.left(key.size() - 5);
         if (key.endsWith(QLatin1String("_n"))) key = key.left(key.size() - 2);
@@ -146,6 +158,7 @@ public slots:
         engine->rootContext()->setContextProperty("DEVICE_WIDTH", 1920);
         engine->rootContext()->setContextProperty("DEVICE_HEIGHT", 720);
         engine->addImageProvider(QStringLiteral("AppHomeScreen"), new TileImageProvider);
+        engine->addImageProvider(QStringLiteral("apphomescreen"), new TileImageProvider);
     }
 };
 QUICK_TEST_MAIN_WITH_SETUP(ambient_render, Setup)

@@ -182,12 +182,12 @@ STATUS = {
         # The real installed catalog (manifests, in order) so the light
         # glyph tiles render as on the car.
         "apps": [
-            {"id": "can", "title": "CAN monitor", "detail": "Signals · frames · live trace", "glyph": "CAN", "page": "CanPage.qml"},
-            {"id": "battery", "title": "Battery", "detail": "EV · preconditioning · charge door", "glyph": "EV", "page": "BatteryPage.qml"},
-            {"id": "wifi", "title": "Wi-Fi", "detail": "Client · AP · CarPlay radio", "glyph": "WiFi", "page": "WifiPage.qml"},
-            {"id": "ambient", "title": "Ambient", "detail": "Reactive ambient light", "glyph": "RGB", "page": "AmbientPage.qml"},
-            {"id": "fake-engine", "title": "Fake Engine", "detail": "Parked engine sound", "glyph": "SND", "page": "FakeEnginePage.qml"},
-            {"id": "reboot", "title": "Restart", "detail": "Restart head unit", "glyph": "REST", "page": "RebootPage.qml"},
+            {"id": "can", "title": "CAN monitor", "detail": "Signals · frames · live trace", "glyph": "CAN", "page": "CanPage.qml", "icon": "image://AppHomeScreen/home/99x99/home_info_eu_99_n.png"},
+            {"id": "battery", "title": "Battery", "detail": "EV · preconditioning · charge door", "glyph": "EV", "page": "BatteryPage.qml", "icon": "image://AppHomeScreen/home/99x99/home_ev_99_n.png"},
+            {"id": "wifi", "title": "Wi-Fi", "detail": "Client · AP · CarPlay radio", "glyph": "WiFi", "page": "WifiPage.qml", "icon": "image://AppHomeScreen/home/99x99/home_wifi_99_n.png"},
+            {"id": "ambient", "title": "Ambient", "detail": "Reactive ambient light", "glyph": "RGB", "page": "AmbientPage.qml", "icon": "image://AppHomeScreen/home/99x99/home_theme_layout_99_n.png"},
+            {"id": "fake-engine", "title": "Fake Engine", "detail": "Parked engine sound", "glyph": "SND", "page": "FakeEnginePage.qml", "icon": "image://AppHomeScreen/home/99x99/home_sound_99_n.png"},
+            {"id": "reboot", "title": "Restart", "detail": "Restart head unit", "glyph": "REST", "page": "RebootPage.qml", "icon": "image://AppHomeScreen/home/99x99/home_system_info_99_n.png"},
         ],
     },
     "battery": {
@@ -284,6 +284,102 @@ STATUS = {
         "build_id": "a0e89d836055ff21", "secure_console": 1, "vbt_needs_reboot": False,
     },
 }
+
+
+
+def _lz4_block_decompress(src: bytes, expected: int) -> bytes:
+    out = bytearray()
+    i = 0
+    while i < len(src):
+        token = src[i]
+        i += 1
+        lit = token >> 4
+        if lit == 15:
+            while True:
+                v = src[i]
+                i += 1
+                lit += v
+                if v != 255:
+                    break
+        out += src[i:i + lit]
+        i += lit
+        if i >= len(src):
+            break
+        off = src[i] | (src[i + 1] << 8)
+        i += 2
+        ml = (token & 15) + 4
+        if (token & 15) == 15:
+            while True:
+                v = src[i]
+                i += 1
+                ml += v
+                if v != 255:
+                    break
+        if off == 0 or off > len(out):
+            raise ValueError("bad offset")
+        for _ in range(ml):
+            out.append(out[-off])
+        if len(out) > expected:
+            raise ValueError("overflow")
+    if len(out) != expected:
+        raise ValueError("length mismatch")
+    return bytes(out)
+
+
+def _prepare_icons(status) -> Path | None:
+    """Decode the factory 99x99 icons the status references into PNG cache.
+
+    The unit ships them as split ASTC textures (16-byte header + raw LZ4
+    blockstream after a 23-byte vendor preamble in the .lz4 half). Reassemble
+    and decode with astcenc when available (ASTCENC env, PATH, /tmp/astcenc);
+    the render harness provider falls back to placeholders without them.
+    Decoded PNGs are OEM artwork: they stay in gitignored work/, never tracked.
+    """
+    import re
+    names = sorted(set(re.findall(r"home/99x99/([A-Za-z0-9_]+)", json.dumps(status))))
+    if not names:
+        return None
+    src_dir = ROOT / "work/rootfs/app/share/images/genesis/home/99x99"
+    if not src_dir.is_dir():
+        return None
+    astcenc = os.environ.get("ASTCENC") or shutil.which("astcenc") or "/tmp/astcenc"
+    if not (astcenc and Path(astcenc).is_file()):
+        return None
+    cache = ROOT / "work/qmlrender-icons"
+    cache.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        png = cache / (name + ".png")
+        if png.is_file():
+            continue
+        header = src_dir / (name + ".png.astc.header")
+        blocks = src_dir / (name + ".png.astc.lz4")
+        if not header.is_file() or not blocks.is_file():
+            continue
+        hdr = header.read_bytes()
+        if len(hdr) != 16 or hdr[:4] != b"\x13\xab\xa1\\":
+            continue
+        bx, by, bz = hdr[4], hdr[5], hdr[6]
+        dim = [int.from_bytes(hdr[7 + 3 * k:10 + 3 * k], "little") for k in range(3)]
+        expected = (((dim[0] + bx - 1) // bx) * ((dim[1] + by - 1) // by)
+                    * ((dim[2] + bz - 1) // bz) * 16)
+        raw = blocks.read_bytes()
+        plain = None
+        for off in range(0, 65):
+            try:
+                plain = _lz4_block_decompress(raw[off:], expected)
+                break
+            except (ValueError, IndexError):
+                continue
+        if plain is None:
+            continue
+        with tempfile.TemporaryDirectory(prefix="astc-icon-") as td:
+            astc_path = Path(td) / (name + ".astc")
+            astc_path.write_bytes(hdr + plain)
+            r = subprocess.run([astcenc, "-dl", str(astc_path), str(png)],
+                               capture_output=True, text=True, timeout=60)
+            if r.returncode != 0 and png.exists():
+                png.unlink()
+    return cache if any(cache.glob("*.png")) else None
 
 
 def build_tree(kind: str, work: Path) -> Path:
@@ -430,7 +526,16 @@ def render(kind: str, geom, out_dir: Path) -> int:
         work = Path(directory)
         build_tree(kind, work)
         text = TST
-        text = text.replace("__STATUS__", json.dumps(status_for(kind)))
+        status = status_for(kind)
+        icons = _prepare_icons(status)
+        if icons is not None:
+            for entry in status.get("apps", []):
+                url = entry.get("icon", "")
+                base = url.rsplit("/", 1)[-1] if url else ""
+                candidate = icons / base if base else None
+                if candidate is not None and candidate.is_file():
+                    entry["icon"] = candidate.as_uri()
+        text = text.replace("__STATUS__", json.dumps(status))
         text = text.replace("__OUT__", str(out_dir))
         text = text.replace("__GEOM__", json.dumps([[w, h] for w, h in geom]))
         text = text.replace("__PAGEBASE__", spec["page"].replace(".qml", ""))
