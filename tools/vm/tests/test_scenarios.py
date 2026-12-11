@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness.config import SCENARIO_NAMES
+from harness.config import SCENARIO_NAMES, load_profile, load_scenario, scenario_command
 from harness.scenarios import (profile_state, scenario_state,
                                validate_profile, validate_scenario)
 
@@ -39,6 +39,24 @@ class ScenarioContractTests(unittest.TestCase):
     def test_minimal_scenario_is_valid(self) -> None:
         with tempfile.TemporaryDirectory(prefix='vm-scenarios-') as tmp:
             self.assertEqual(validate_scenario('sample', valid_scenario(), Path(tmp)), [])
+
+    def test_aa_combo_all_vm_contract(self) -> None:
+        scenario = load_scenario('aa-combo-all-vm')
+        self.assertIn('payload', scenario['requires'])
+        self.assertEqual(scenario['requires_mode'], 'vendor')
+        transition = scenario['systemd_transition']
+        self.assertEqual(transition['final_marker'], 'AA_COMBO_INSTALL_DONE')
+        self.assertIn('AA_COMBO_VM_NO_RADIO_OVERRIDE=1', transition['required_markers'])
+        for marker in ('AA_COMBO_INSTALL_RC=0', 'AA_COMBO_STAGE_battery=OK',
+                       'AA_COMBO_STAGE_wifi=OK', 'AA_COMBO_STAGE_aa=OK',
+                       'AA_COMBO_STAGE_tweaks=OK', 'AA_COMBO_STAGE_ambient=OK',
+                       'AA_COMBO_STAGE_fake-engine=OK', 'AA_COMBO_AA_ARTIFACTS=OK'):
+            self.assertIn(marker, transition['required_markers'])
+        probe = VM / 'probes' / 'aa-combo-all-vm.sh'
+        subprocess.run(['bash', '-n', str(probe)], check=True)
+        command = scenario_command(scenario, load_profile('research'), kernel_target='vendor')
+        self.assertIn('P28_PREP_OK', command)
+        self.assertIn('AA_COMBO_INSTALL_DONE', command)
 
     def test_screenshot_checkpoints_contract(self) -> None:
         with tempfile.TemporaryDirectory(prefix='vm-scenarios-') as tmp:

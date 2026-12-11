@@ -23,7 +23,7 @@ spec.loader.exec_module(probe)
 
 class QtDebugTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix='qt-debug-test-', dir='/tmp/opencode')
+        self.temporary = tempfile.TemporaryDirectory(prefix='qt-debug-test-')
         self.root = Path(self.temporary.name)
         self.graphics = self.root / 'graphics'
         (self.graphics / 'runtime').mkdir(parents=True)

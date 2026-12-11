@@ -27,6 +27,7 @@ public:
 signals:
     void isWideScrChanged(); void isAtOtherAppChanged(); void sysPopupShowingChanged();
     void requestHomeByPPChanged(); void currentScreenChanged(); void currentHomeAdvancedPageIdxChanged();
+    void buttonBackClicked();
 };
 
 class Constants : public QObject {
@@ -45,11 +46,12 @@ class Constants : public QObject {
     Q_PROPERTY(int FONT_SIZE_18 MEMBER f18 CONSTANT)
     Q_PROPERTY(int FONT_SIZE_21 MEMBER f21 CONSTANT)
     Q_PROPERTY(int FONT_SIZE_24 MEMBER f24 CONSTANT)
+    Q_PROPERTY(int FONT_SIZE_39 MEMBER f39 CONSTANT)
 public:
     int width = 1280, top = 90;
     QString buttonGrey = "#222222", focusGrey = "#555555";
     QString progressBlue = "#2196F3", white = "#FFFFFF";
-    int f12 = 12, f15 = 15, f16 = 16, f17 = 17, f18 = 18, f21 = 21, f24 = 24, f40 = 40;
+    int f12 = 12, f15 = 15, f16 = 16, f17 = 17, f18 = 18, f21 = 21, f24 = 24, f39 = 39, f40 = 40;
 };
 
 class Theme : public QObject {

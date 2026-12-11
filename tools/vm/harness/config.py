@@ -19,7 +19,7 @@ SCENARIO_NAMES = ('boot', 'usb-discovery', 'dbus-ready', 'dmclient-events',
                   'recovery-reboot', 'recovery-no-space',
                   'recovery-corrupt-media', 'recovery-usb-removal',
                   'recovery-power-loss', 'vendor-systemd',
-                  'vendor-systemd-dbus', 'vendor-esinit',
+                  'vendor-systemd-dbus', 'aa-combo-all-vm', 'vendor-esinit',
                   'vendor-esinit-spi',
                   'vendor-esinit-fixture', 'update-preflight',
                   'update-preflight-negative', 'dmengine-startup',
@@ -115,6 +115,9 @@ if ! grep -qi 'no space' /tmp/no-space.log; then
 fi
 echo 'HARNESS_CHECK recovery-no-space PASS'
 '''
+    if name == 'aa-combo-all-vm':
+        return ((VM / 'probes' / 'vendor-systemd-dbus.sh').read_text() + '\n' +
+                (VM / 'probes' / 'aa-combo-all-vm.sh').read_text())
     if name == 'vendor-systemd-dbus':
         return (VM / 'probes' / 'vendor-systemd-dbus.sh').read_text()
     if name == 'vehicle-state':

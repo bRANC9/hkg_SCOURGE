@@ -7,52 +7,52 @@
   },
   "kernel": {
     "config": "/proc/config.gz",
-    "config_sha256": "51b2838124ce6c0bc657c44f2d4e9b3c38403d47ddd1f2927c70a4eb096341fc",
+    "config_sha256": "8104180863e8981eb2c3fd2bc7101011d2c2b2fc8610a7c18b5540dd83fd929d",
     "package": "linux-omarchy",
-    "version": "7.2.15-1-omarchy",
-    "vmlinuz": "/usr/lib/modules/7.2.15-1-omarchy/vmlinuz",
-    "vmlinuz_sha256": "b4aae0fbbcfe8893671f504b2971373c43350d029d28f1c9d69d8f516fae6756"
+    "version": "7.3.6-3-cachyos",
+    "vmlinuz": "/usr/lib/modules/7.3.6-3-cachyos/vmlinuz",
+    "vmlinuz_sha256": "4be72c004ac8a3c0970a9d9aea48950b17925ac4fb358fe70c69843be1e37e28"
   },
   "modules": {
     "9p": {
       "path": "kernel/fs/9p/9p.ko.zst",
-      "sha256": "2056fe2ea49d0d1e59bd5f2941567be4da6dba64543827bdf3399e6b1f71065f"
+      "sha256": "b7390b3dac734d9ac69f4196854a276dbc122d79d60aa5cae8bf6d584c089d5b"
     },
     "9pnet_virtio": {
       "path": "kernel/net/9p/9pnet_virtio.ko.zst",
-      "sha256": "2e6bf78925a09af7f284d85c667d93ce2aac2b65065e0a34cbc0c80cda2e2ae6"
+      "sha256": "4faf46522fc7c40aaaa957e27f8028ed9507c2d41919c55314227f5850176fa2"
     },
     "bochs": {
       "path": "kernel/drivers/gpu/drm/tiny/bochs.ko.zst",
-      "sha256": "3a39ece51a810358b07e215821f307ff807b2cfaa8b44b5ac7baae284d9ec0d8"
+      "sha256": "9800a748d6e0ab73bc2ef9cf2afbd6b8deb671ef4dee9b4eede6725684d1591c"
     },
     "snd_hda_codec_generic": {
       "path": "kernel/sound/hda/codecs/snd-hda-codec-generic.ko.zst",
-      "sha256": "c7a10f460db5d655606592101579a2b94a107a55371d63c2329ff9382df66f1f"
+      "sha256": "88cbb3c7e5f1b8989cc514cd12d239d9ea0866886350686d826f045a9f159cda"
     },
     "snd_hda_codec_hdmi": {
       "path": "kernel/sound/hda/codecs/hdmi/snd-hda-codec-hdmi.ko.zst",
-      "sha256": "f01808931f0cda09d194a9c3caeadb26a5712aad871b0ebc872512fd3dd9acf5"
+      "sha256": "9e8c352868518ae7a1520b5ce0ffa1428038ba61f76fb3e250a8bf0cd7812ceb"
     },
     "snd_hda_intel": {
       "path": "kernel/sound/hda/controllers/snd-hda-intel.ko.zst",
-      "sha256": "24f3aaa61c0eb630b83a8fd4f9e13920671d57c424786ab7843b1d661bc24515"
+      "sha256": "bfadb8657d91d4c9b41571cfbaa695ec269f20d3097b1366289549385d936e6e"
     },
     "usb_storage": {
       "path": "kernel/drivers/usb/storage/usb-storage.ko.zst",
-      "sha256": "8ce0acbf533c0ca19dbd310a987c9b3658fd40214c5b9763c0a4496d46b87572"
+      "sha256": "c9dea0ab585211142261e513a28e9048f3cacbce60cc6f5b317d66573f9a03a5"
     },
     "virtio_gpu": {
       "path": "kernel/drivers/gpu/drm/virtio/virtio-gpu.ko.zst",
-      "sha256": "f521ffd4bfdfd29cfd29c403100b25cea3ab06b55bb3f5dcaa575b3d0341bae9"
+      "sha256": "303a5551a17b6a1192df96c723d49feb1823631c14059360a156709b315e10fc"
     },
     "virtio_input": {
       "path": "kernel/drivers/virtio/virtio_input.ko.zst",
-      "sha256": "9ad083127cde9313952087f3097c7e5315f5aa39f86db96f26ca64f3fa89c0cd"
+      "sha256": "c2cbf50ce3c7b529edf753688c5a61e111522163e49f73a63cc139f845bf1227"
     },
     "virtio_net": {
       "path": "kernel/drivers/net/virtio_net.ko.zst",
-      "sha256": "ab23a8be01d7e15b557a9595531c29827b5ca6fbe9e560658a943431ced9c779"
+      "sha256": "98bfaaa1d0428948cf3d5ea8233af4207554ac23179ca832db9311730b5366f5"
     }
   },
   "schema": 1

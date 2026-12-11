@@ -26,7 +26,7 @@ from test_storage_audit import fixture_audit
 
 class GraphicsRuntimeTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix='update-runtime-', dir='/tmp/opencode')
+        self.temporary = tempfile.TemporaryDirectory(prefix='update-runtime-')
         self.root = Path(self.temporary.name)
         self.output = self.root / 'runtime'
         self.output.mkdir()
@@ -124,7 +124,7 @@ class UpdateScenarioTests(unittest.TestCase):
     def test_decrypt_probe_never_accepts_exit_zero_bytes_or_elf_as_stock_proof(self):
         # Execute our own probe logic with an inert shell stand-in, never a
         # firmware executable. Includes the no-trace path used in the real VM.
-        with tempfile.TemporaryDirectory(prefix='crypto-verdict-', dir='/tmp/opencode') as directory:
+        with tempfile.TemporaryDirectory(prefix='crypto-verdict-') as directory:
             root = Path(directory)
             fake = root / 'fake-decryptor'
             output = root / 'fixture-output'

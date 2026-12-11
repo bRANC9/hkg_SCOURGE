@@ -775,6 +775,36 @@ not on-demand client-triggered activation. The preparation is a **lab
 fixture**, not the vendor initramfs and not esinit; this is not stock boot
 equivalence.
 
+## Combo MODE=all installer test (Mode V)
+
+The `aa-combo-all-vm` scenario mounts a disposable ext4 payload as USB, prepares
+real systemd/D-Bus, then runs the full selected combo under a one-shot systemd
+unit. It checks each selected stage result and AA identity/session-daemon files;
+it does not exercise Bluetooth, Wi-Fi radio, TLS handshake or phone behavior.
+This avoids the Mode-C research init limitation: it has no systemd bus, so service
+installers stop at `systemd-restart-failed`. The probe adds a disposable WiFi
+service drop-in that skips only the unavailable `bcmdhd`/`wlan0` pre-start in QEMU;
+it does not simulate an AP or validate Bluetooth/TLS radio traffic.
+
+From `tools/vm/`, using local vendor images and the private combo built with
+`MODE=all`:
+
+```sh
+python3 -B launch.py run --kernel vendor --profile research \
+  --scenario aa-combo-all-vm \
+  --rootfs rootfs.20261201.img --kernel-image bzImage.20261201 \
+  --payload ../../work/aa-aasdk-modeall-usb --timeout 1200
+```
+
+A pass proves package installation under this VM systemd fixture only; the
+parked-car test remains necessary for the head-unit AP and stock-phone session.
+
+Current local result (2026-12-02): Mode V reached systemd/D-Bus; battery, WiFi and
+AA stages passed under the no-radio service-prestart override. Tweaks rolled back
+with `UI_ROLLED_BACK` because this headless VM has no running AppHomeScreen, so
+Ambient/Fake-engine were not reached and the all-mode scenario correctly fails.
+This is not a full-bundle pass or a radio/phone test.
+
 ## Vendor esinit partial boot (Mode V)
 
 ```sh

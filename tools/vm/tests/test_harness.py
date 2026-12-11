@@ -26,7 +26,7 @@ from harness.results import evaluate, phase_summary
 
 class TemporaryTest(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix='harness-test-', dir='/tmp/opencode')
+        self.temporary = tempfile.TemporaryDirectory(prefix='harness-test-')
         self.root = Path(self.temporary.name)
 
     def tearDown(self):

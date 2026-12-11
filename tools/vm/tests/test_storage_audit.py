@@ -22,7 +22,7 @@ from harness.storage import VOLUMES, cleanup_storage, create_storage, mount_scri
 
 class StorageTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix='storage-test-', dir='/tmp/opencode')
+        self.temporary = tempfile.TemporaryDirectory(prefix='storage-test-')
         self.root = Path(self.temporary.name)
 
     def tearDown(self):
