@@ -69,14 +69,20 @@ is `260121101627` (17 hits, like AU's tag on AU) instead of AU's
 - Car kit built with the profile (`work/hudnav-eu260128/car-kit`, ignored):
 static `hudnavd`/`hudnavd-diag`, `aa_shim.so`/`cp_hook.so` at
 GLIBC_2.14 or below, `target.env` pins = the EU stock hashes.
-Verdict stays **needs-review** until the VM/car gates below. Host smoke
+Verdict stays **needs-review** until the parked-car gates below. Host smoke
 with the EU-profile `aa_shim.so`: the upstream self-gate suite
-(`tests/test_aa_gate.py`, 10 checks) passes against the EU shim.
+(`tests/test_aa_gate.py`, 10 checks) and the AA nav probe (15 checks)
+pass against the EU shim.
+- VM loader proof (2026-12-11): in a disposable vendor-kernel QEMU guest
+(`tools/vm/probes/hudnav-vm-loader.sh`, run `1797009519387487170`) the EU
+`aa_shim.so`, preloaded via AppLauncher's environment, mapped into the
+stock AppProjection which stayed alive — `HUDNAV_VM_LOADER_OK`. Loader/
+binding only; no AA session or cluster TX validated.
 
 ## Next gates
 
 1. ~~Derive EU 260128 profile~~ (done 2026-12-11, above) and build with it.
-2. VM loader/binding proof on the vendor kernel, with stock controls.
+2. ~~VM loader/binding proof~~ (done 2026-12-11, above).
 3. Parked read-only capture, then `diag`, then `dry`; confirm real AA and
    CarPlay events, ownership changes and cluster frames.
 4. Only after owner sign-off: parked TX, short drive, soak and recovery proof.
