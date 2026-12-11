@@ -686,6 +686,15 @@ install_variant() {
 # (payload/lib/components.sh); the result line reports it either way.
 _force_menu=0
 [ -f "${SCOURGE_STICK_DIR:-$USB_DIR}/force_menu" ] && _force_menu=1
+# Factory menu tiles are not installed any more (owner decision,
+# 2026-12-11): the SCOURGE launcher is the only app entry point. Stock
+# menu files replace tile-carrying live files; the launcher card is
+# re-injected by the launcher stage afterwards. SCOURGE_FACTORY_TILES=1
+# restores the old tile variants.
+if [ "${SCOURGE_FACTORY_TILES:-0}" != 1 ]; then
+    adv_variant=stock; wide_variant=stock; all_variant=stock; setup_variant=stock; custom_variant=stock
+    _force_menu=1
+fi
 _staged_adv="$Q/HomeScreen/QHMI_HomeScreenMain_Advanced.$adv_variant.qml"
 _lost_blocks=$(menu_markers_lost "$cur_adv" "$_staged_adv")
 _swap_verdict=$(menu_swap_verdict "$cur_adv" "$_staged_adv" TWEAKS_PAYLOAD_260128 \
@@ -714,6 +723,17 @@ for f in HomeScreen/TweaksPage.qml HomeScreen/RebootPage.qml \
          component/TweaksZonePicker.qml; do
     install_qml "$Q/$f" "$QML_DIR/$f" "$cur_adv"
 done
+
+# The launcher lists Restart from a manifest (docs/33): the tile lives only
+# in the SCOURGE launcher, not in the factory menus.
+if [ -f "$PAYLOAD/lib/apps.sh" ]; then
+    . "$PAYLOAD/lib/apps.sh"
+    if apps_install_bundle "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0" "$QML_DIR"; then
+        log "apps: launcher catalog regenerated ($app_bundle_registered registered, $app_registry_count listed)"
+    else
+        log "WARNING: launcher catalog regeneration failed"
+    fi
+fi
 
 # AppStandbyClock disclaimer auto-accept. Takes effect on the next boot.
 # Skipped with the rest of the standby-clock work when asked: this QML is the
