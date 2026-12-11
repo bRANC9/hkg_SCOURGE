@@ -69,7 +69,9 @@ is `260121101627` (17 hits, like AU's tag on AU) instead of AU's
 - Car kit built with the profile (`work/hudnav-eu260128/car-kit`, ignored):
 static `hudnavd`/`hudnavd-diag`, `aa_shim.so`/`cp_hook.so` at
 GLIBC_2.14 or below, `target.env` pins = the EU stock hashes.
-Verdict stays **needs-review** until the VM/car gates below.
+Verdict stays **needs-review** until the VM/car gates below. Host smoke
+with the EU-profile `aa_shim.so`: the upstream self-gate suite
+(`tests/test_aa_gate.py`, 10 checks) passes against the EU shim.
 
 ## Next gates
 
