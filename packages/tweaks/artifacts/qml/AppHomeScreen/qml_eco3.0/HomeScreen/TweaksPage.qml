@@ -14,10 +14,12 @@ Item {
     z: 100
 
     signal closed()
+    signal goHome()
 
-    // The back button calls root.close(); the launcher contract expects
-    // either goHome or closed - emit closed so both hosts unload the page.
-    function close() { closed() }
+    // The back button calls root.close(). Both hosts unload on a close
+    // signal: the stock wrapper listens to goHome, the launcher Loader to
+    // goHome or closed - emit both (double-unload is a no-op for both).
+    function close() { closed(); goHome() }
 
     property bool serviceOk: false
     property bool clusterFix: true

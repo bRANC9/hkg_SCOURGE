@@ -69,11 +69,14 @@ Item {
     }
 
     function close() {
+        if (!requested) return
         requested = false
         mode = "confirm"
         popup.opacity = 0
         // Tell the host (launcher Loader) to unload us, like BatteryPage.
-        goHome()
+        // Stock-hosted the wrapper's onGoHome calls close() itself, so
+        // emitting there would recurse - only the launcher needs it.
+        if (launcherManaged) goHome()
     }
 
     function dismiss() {

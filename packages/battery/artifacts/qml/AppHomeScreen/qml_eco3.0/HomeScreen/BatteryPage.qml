@@ -60,10 +60,13 @@ Item {
         publishEv()
     }
     function close() {
+        if (!requested) return
         requested = false
         // Tell the host (launcher Loader) to unload us: without goHome the
         // tile stays "active" on an invisible page and reopening is dead.
-        goHome()
+        // Stock-hosted, the wrapper's own onGoHome calls close() again, so
+        // emitting there would recurse - only the launcher needs the signal.
+        if (launcherManaged) goHome()
     }
 
     // Factory-style back chevron, same place and weight as the stock Notifications
