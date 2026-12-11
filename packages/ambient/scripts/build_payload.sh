@@ -59,6 +59,8 @@ echo "== luce compiler: $ZIG (x86_64-linux-gnu.2.25)"
     -I"$HERE/src/include" -o "$OUT/payload/bin/luced" "$HERE/src/luced.c" -L"$SYSROOT" -ldbus-1 -lm -lpthread
 "$ZIG" cc -target x86_64-linux-gnu.2.25 -mcpu=x86_64 -O2 -Wall -Wextra \
     -o "$OUT/payload/bin/http_get" "$HERE/src/http_get.c" -lpthread
+"$ZIG" cc -target x86_64-linux-gnu.2.25 -mcpu=x86_64 -O2 -Wall -Wextra \
+    -o "$OUT/payload/bin/http_get" "$HERE/src/http_get.c" -lpthread
 for _bin in "$OUT/payload/bin/luced" "$OUT/payload/lib/libasound_module_pcm_tap.so"; do
     if objdump -d "$_bin" 2>/dev/null | grep -qE '\b(ymm|zmm|vmov|vadd|vmul|vxor|vpadd)'; then
         echo "ERROR: AVX instructions in $_bin (unit has SSE4.2 only)." >&2; exit 1

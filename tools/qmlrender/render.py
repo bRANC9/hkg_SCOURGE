@@ -84,9 +84,10 @@ PAGES = {
         "components": ["SCanModel.qml", "CanTile.qml"],
     },
     "scourge_apps": {
-        "dir": ROOT / "packages/cand/artifacts/qml/AppHomeScreen/qml_eco3.0",
+        "dir": ROOT / "packages/launcher/artifacts/qml/AppHomeScreen/qml_eco3.0",
         "page": "ScourgeAppsPage.qml",
-        "components": ["CanTile.qml"],
+        "components": ["STile.qml"],
+        "home": ["ScourgeAppsRegistry.qml"],
         "setup": ROOT / "tools/qmlrender/setup_generic.cpp",
     },
     "launcher": {

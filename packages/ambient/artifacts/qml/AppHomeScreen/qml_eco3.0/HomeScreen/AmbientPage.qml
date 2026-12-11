@@ -1053,21 +1053,21 @@ Item {
             Canvas {
                 id: upperGlowCanvas
                 anchors.fill: parent
-                visible: curMode !== "off"
-                opacity: Math.max(0.45, Math.min(1.0, curBright / 10.0 + 0.15))
+                visible: appRoot.curMode !== "off"
+                opacity: Math.max(0.45, Math.min(1.0, appRoot.curBright / 10.0 + 0.15))
                 property string maskUrl: Qt.resolvedUrl("cabin_mask_upper.png")
                 Component.onCompleted: loadImage(maskUrl)
                 onImageLoaded: requestPaint()
                 onPaint: {
                     var ctx = getContext("2d");
                     ctx.clearRect(0, 0, width, height);
-                    if (curMode === "off" || !isImageLoaded(maskUrl)) return;
+                    if (appRoot.curMode === "off" || !isImageLoaded(maskUrl)) return;
                     ctx.save();
                     ctx.globalCompositeOperation = "source-over";
                     ctx.globalAlpha = 1.0;
                     ctx.drawImage(maskUrl, 0, 0, width, height);
                     ctx.globalCompositeOperation = "source-in";
-                    ctx.fillStyle = upperHex;
+                    ctx.fillStyle = appRoot.upperHex;
                     ctx.fillRect(0, 0, width, height);
                     // Crisp bright optical LED hot-core boost (alpha^2 weighting via source-atop)
                     ctx.globalCompositeOperation = "source-atop";
@@ -1081,21 +1081,21 @@ Item {
             Canvas {
                 id: lowerGlowCanvas
                 anchors.fill: parent
-                visible: curMode !== "off"
-                opacity: Math.max(0.45, Math.min(1.0, curBright / 10.0 + 0.15))
+                visible: appRoot.curMode !== "off"
+                opacity: Math.max(0.45, Math.min(1.0, appRoot.curBright / 10.0 + 0.15))
                 property string maskUrl: Qt.resolvedUrl("cabin_mask_lower.png")
                 Component.onCompleted: loadImage(maskUrl)
                 onImageLoaded: requestPaint()
                 onPaint: {
                     var ctx = getContext("2d");
                     ctx.clearRect(0, 0, width, height);
-                    if (curMode === "off" || !isImageLoaded(maskUrl)) return;
+                    if (appRoot.curMode === "off" || !isImageLoaded(maskUrl)) return;
                     ctx.save();
                     ctx.globalCompositeOperation = "source-over";
                     ctx.globalAlpha = 1.0;
                     ctx.drawImage(maskUrl, 0, 0, width, height);
                     ctx.globalCompositeOperation = "source-in";
-                    ctx.fillStyle = lowerHex;
+                    ctx.fillStyle = appRoot.lowerHex;
                     ctx.fillRect(0, 0, width, height);
                     // Crisp bright optical LED hot-core boost
                     ctx.globalCompositeOperation = "source-atop";
