@@ -23,6 +23,9 @@ Item {
     // fall through to it, so the overlay closes itself instead of trying to
     // raise the window (which QML cannot do here).
     property bool requested: false
+    // Set by the SCOURGE launcher Loader when it hosts this page: the
+    // atOtherApp auto-close must not fight the launcher's own lifecycle.
+    property bool launcherManaged: false
     property bool atOtherApp: typeof AppHomeModel !== "undefined"
                                ? AppHomeModel.isAtOtherApp : false
     property int homeSeq: 0
@@ -43,7 +46,7 @@ Item {
         if (Date.now() - openedAt < 1200) return
         close()
     }
-    onAtOtherAppChanged: if (root.atOtherApp) root.autoClose()
+    onAtOtherAppChanged: if (root.atOtherApp && !root.launcherManaged) root.autoClose()
     focus: visible
     /* Stock rule: never fight a system popup for input (styleguide §4.6). */
     enabled: !(typeof AppHomeModel !== "undefined"
@@ -97,7 +100,7 @@ Item {
     Connections {
         target: (typeof AppHomeModel !== "undefined") ? AppHomeModel : null
         onButtonBackClicked: root.autoClose()
-        onIsAtOtherAppChanged: if (AppHomeModel.isAtOtherApp) root.autoClose()
+        onIsAtOtherAppChanged: if (AppHomeModel.isAtOtherApp && !root.launcherManaged) root.autoClose()
         onCurrentScreenChanged: root.autoClose()
         onCurrentHomeAdvancedPageIdxChanged: root.autoClose()
         onRequestHomeByPPChanged: if (AppHomeModel.requestHomeByPP) root.autoClose()

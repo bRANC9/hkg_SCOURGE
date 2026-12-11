@@ -15,6 +15,10 @@ Item {
 
     signal closed()
 
+    // The back button calls root.close(); the launcher contract expects
+    // either goHome or closed - emit closed so both hosts unload the page.
+    function close() { closed() }
+
     property bool serviceOk: false
     property bool clusterFix: true
     property bool infotainmentFix: true
@@ -256,7 +260,7 @@ Item {
         QText {
             anchors.centerIn: parent
             text: "\u2039"
-            font.pixelSize: 54
+            font.pixelSize: 36
             textBold: true
             color: "#D8D8D8"
         }

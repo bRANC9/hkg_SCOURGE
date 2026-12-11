@@ -28,12 +28,14 @@ Item {
     }
 
     property bool requested: false
+    // Set by the SCOURGE launcher Loader when it hosts this page.
+    property bool launcherManaged: false
     property bool atOtherApp: typeof AppHomeModel !== "undefined"
                                ? AppHomeModel.isAtOtherApp : false
     property bool sysPopupShowing: typeof AppHomeModel !== "undefined"
                                     ? AppHomeModel.sysPopupShowing : false
 
-    visible: requested && !atOtherApp
+    visible: requested && (launcherManaged || !atOtherApp)
     focus: visible
     enabled: !sysPopupShowing
     opacity: sysPopupShowing ? 0 : 1
@@ -232,7 +234,7 @@ Item {
     Connections {
         target: (typeof AppHomeModel !== "undefined") ? AppHomeModel : null
         onButtonBackClicked: root.close()
-        onIsAtOtherAppChanged: if (AppHomeModel.isAtOtherApp) root.close()
+        onIsAtOtherAppChanged: if (AppHomeModel.isAtOtherApp && !root.launcherManaged) root.close()
         onCurrentScreenChanged: root.close()
         onCurrentHomeAdvancedPageIdxChanged: root.close()
         onRequestHomeByPPChanged: if (AppHomeModel.requestHomeByPP) root.close()
