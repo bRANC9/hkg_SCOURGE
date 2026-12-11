@@ -178,6 +178,18 @@ STATUS = {
                      "detail": "Scroll test tile", "glyph": "%02d" % i}
                     for i in range(1, 28)]),
     },
+    "launcher": {
+        # The real installed catalog (manifests, in order) so the light
+        # glyph tiles render as on the car.
+        "apps": [
+            {"id": "can", "title": "CAN monitor", "detail": "Signals · frames · live trace", "glyph": "CAN", "page": "CanPage.qml"},
+            {"id": "battery", "title": "Battery", "detail": "EV · preconditioning · charge door", "glyph": "EV", "page": "BatteryPage.qml"},
+            {"id": "wifi", "title": "Wi-Fi", "detail": "Client · AP · CarPlay radio", "glyph": "WiFi", "page": "WifiPage.qml"},
+            {"id": "ambient", "title": "Ambient", "detail": "Reactive ambient light", "glyph": "RGB", "page": "AmbientPage.qml"},
+            {"id": "fake-engine", "title": "Fake Engine", "detail": "Parked engine sound", "glyph": "SND", "page": "FakeEnginePage.qml"},
+            {"id": "reboot", "title": "Restart", "detail": "Restart head unit", "glyph": "REST", "page": "RebootPage.qml"},
+        ],
+    },
     "battery": {
         "state": "idle", "precond_raw": 0, "precond_confirmed": False,
         "batt_min_c": 4, "batt_valid": True, "batt_raw": "00 00 04 00 00 00 00 4C",
