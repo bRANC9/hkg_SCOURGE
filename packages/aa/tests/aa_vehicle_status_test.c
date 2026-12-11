@@ -92,6 +92,12 @@ static void test_missing_soc(void)
                              AA_VEHICLE_STATUS_OK);
     check("nocap rejected", aa_vehicle_status_to_vehicle(&status, &vehicle) ==
                                 AA_VEHICLE_STATUS_ERR_RANGE);
+    check("nocap fallback rejected", aa_vehicle_status_to_vehicle_fb(&status, 0u, &vehicle) ==
+                                AA_VEHICLE_STATUS_ERR_RANGE);
+    check("nocap fallback ok", aa_vehicle_status_to_vehicle_fb(&status, 72600u, &vehicle) ==
+                                AA_VEHICLE_STATUS_OK);
+    check("nocap fallback capacity", vehicle.valid && vehicle.capacity_wh == 72600u &&
+                                         vehicle.soc_permille == 500);
 }
 
 static void test_bounds(void)

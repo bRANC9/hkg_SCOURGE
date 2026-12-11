@@ -149,18 +149,28 @@ aa_vehicle_status_result aa_vehicle_status_parse(const char *json, size_t len,
 aa_vehicle_status_result aa_vehicle_status_to_vehicle(const aa_vehicle_status *status,
                                                       aa_sensor_vehicle *vehicle)
 {
+    return aa_vehicle_status_to_vehicle_fb(status, 0u, vehicle);
+}
+
+aa_vehicle_status_result aa_vehicle_status_to_vehicle_fb(const aa_vehicle_status *status,
+                                                      uint32_t fallback_capacity_wh,
+                                                      aa_sensor_vehicle *vehicle)
+{
     if (status == NULL || vehicle == NULL)
         return AA_VEHICLE_STATUS_ERR_ARGUMENT;
     memset(vehicle, 0, sizeof *vehicle);
     if (!status->ev_valid || !status->soc_known)
         return AA_VEHICLE_STATUS_ERR_INVALID;
+    uint64_t capacity_wh = status->capacity_wh;
+    if (capacity_wh == 0u && fallback_capacity_wh > 0u)
+        capacity_wh = fallback_capacity_wh;
     if (status->soc_permille < 0 || status->soc_permille > 1000 ||
-        status->capacity_wh == 0u || status->capacity_wh > AA_VEHICLE_STATUS_MAX_CAPACITY_WH)
+        capacity_wh == 0u || capacity_wh > AA_VEHICLE_STATUS_MAX_CAPACITY_WH)
         return AA_VEHICLE_STATUS_ERR_RANGE;
 
     vehicle->valid = true;
     vehicle->soc_permille = (uint16_t)status->soc_permille;
-    vehicle->capacity_wh = (uint32_t)status->capacity_wh;
+    vehicle->capacity_wh = (uint32_t)capacity_wh;
     vehicle->range_m = 0u;              /* not published by Battery /status yet */
     vehicle->max_charge_power_w = -1;   /* unknown, not zero from the car */
     vehicle->max_discharge_power_w = -1;

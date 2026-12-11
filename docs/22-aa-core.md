@@ -717,15 +717,18 @@ translation cannot build the EV model until a real capacity source lands:
 curl -s http://127.0.0.1:8088/status | aa_dump status
 ```
 
-The status path needs `ev_valid`, `ev_soc_permille` and `ev_capacity_wh`; an old
-daemon without `ev_soc_permille` falls back to `soc_valid` + `soc_pct`. Absent
-EV data is refused instead of being replaced by zeros.  Current Battery builds
-publish `ev_capacity_wh = -1` on purpose: the factory `AppPHEVModel.batCapacity`
-is a 0–20 charge-level glyph step, not kWh.  Until a real pack-capacity source
-exists, use `ev-model` with the pack rating for a probe; the status path refuses
-the missing capacity instead of inventing one.  Range, max charge/discharge
-power and regen are likewise left unknown (the `ev-model` form can still set
-them for a probe).
+The status path needs `ev_valid` and `ev_soc_permille`; an old daemon without
+`ev_soc_permille` falls back to `soc_valid` + `soc_pct`. Absent EV data is
+refused instead of being replaced by zeros.  Current Battery builds publish
+`ev_capacity_wh = -1` on purpose: the factory `AppPHEVModel.batCapacity` is a
+0–20 charge-level glyph step, not kWh.  For a **verified** vehicle profile the
+session daemon therefore falls back to the profile pack capacity
+(`ioniq5-2021-lr-rwd`: 72600 Wh usable) when the daemon publishes no real
+capacity; a daemon-supplied capacity always wins.  Without a verified profile
+the status path still refuses instead of inventing one.  Range, max
+charge/discharge power and regen are likewise left unknown (the `ev-model`
+form can still set them for a probe), so Maps gets live SoC energy without a
+fabricated consumption rate.
 
 That is the probe for the "state of charge does not appear in Maps" question: run
 it on the unit with the values `BatteryPage` shows, hand the bytes to a phone

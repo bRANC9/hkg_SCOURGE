@@ -56,6 +56,13 @@ aa_vehicle_status_result aa_vehicle_status_parse(const char *json, size_t len,
 aa_vehicle_status_result aa_vehicle_status_to_vehicle(const aa_vehicle_status *status,
                                                       aa_sensor_vehicle *vehicle);
 
+/* As to_vehicle, but when the daemon published no usable capacity, fall back
+ * to the verified profile's pack capacity (0 keeps the strict refusal). A
+ * daemon-supplied capacity always wins over the fallback. */
+aa_vehicle_status_result aa_vehicle_status_to_vehicle_fb(const aa_vehicle_status *status,
+                                                      uint32_t fallback_capacity_wh,
+                                                      aa_sensor_vehicle *vehicle);
+
 const char *aa_vehicle_status_result_name(aa_vehicle_status_result result);
 
 #ifdef __cplusplus

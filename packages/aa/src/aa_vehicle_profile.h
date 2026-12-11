@@ -24,6 +24,11 @@ typedef struct {
     uint16_t model_year;
     const char *pack;
     const char *drivetrain;
+    /* Usable pack energy in Wh for this verified profile; 0 = unknown.
+     * A profile fact, consulted only when the Battery daemon publishes no
+     * real capacity (its ev_capacity_wh is -1 today). Live SoC remains
+     * telemetry. */
+    uint32_t pack_capacity_wh;
 } aa_vehicle_profile;
 
 /* Returns a read-only registry entry, or NULL for an unsupported profile ID. */

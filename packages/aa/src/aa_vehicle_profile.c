@@ -11,7 +11,7 @@
 
 static const aa_vehicle_profile g_profiles[] = {
     {AA_VEHICLE_PROFILE_IONIQ5_2021_LR_RWD, "Hyundai", "IONIQ 5", 2021u,
-     "Long Range 72.4/72.6 kWh", "RWD"},
+     "Long Range 72.4/72.6 kWh", "RWD", 72600u},
 };
 
 const aa_vehicle_profile *aa_vehicle_profile_find(const char *id)

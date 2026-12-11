@@ -85,8 +85,12 @@ static void refresh_vehicle(void *opaque)
         }
         if (read_ok && len != 0u) {
             aa_vehicle_status parsed;
-            if (aa_vehicle_status_parse(json, len, &parsed) == AA_VEHICLE_STATUS_OK)
-                (void)aa_vehicle_status_to_vehicle(&parsed, &next);
+            if (aa_vehicle_status_parse(json, len, &parsed) == AA_VEHICLE_STATUS_OK) {
+                const aa_vehicle_profile *profile = aa_vehicle_profile_find(context->profile_id);
+                (void)aa_vehicle_status_to_vehicle_fb(&parsed,
+                                                      profile != NULL ? profile->pack_capacity_wh : 0u,
+                                                      &next);
+            }
         }
     }
       if (!vehicle_equal(&context->session->vehicle, &next))
