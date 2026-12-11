@@ -1059,7 +1059,10 @@ for f in "$ADV" "$WIDE" "$ALL" "$SETUP" "$CUSTOM" "$THEME"; do
 done
 # Keep the first pre-install tree as the restore point.
 new_restore_point=0
-grep -q 'WIFI_PAYLOAD_260128' "$cur_adv" 2>/dev/null || new_restore_point=1
+# The restore point is recorded once: while a latest symlink exists it is
+# never repointed (variant markers vary by installed variant; repointing
+# would lose the pre-SCOURGE snapshot the retention prune protects).
+if [ ! -e "$RW_DIR/backup/latest" ] && [ ! -L "$RW_DIR/backup/latest" ]; then new_restore_point=1; fi
 log "HU backup: $BACKUP_HU"
 
 # ---- rootfs rw ---------------------------------------------------------
@@ -1724,8 +1727,9 @@ _swap_verdict=$(menu_swap_verdict "$cur_adv" "$_staged_adv" WIFI_PAYLOAD_260128 
     "$_force_menu" "${SCOURGE_SUBSET_RUN:-0}")
 case "$_swap_verdict" in keep:*) install_menus=0 ;; *) install_menus=1 ;; esac
 menus_reason=${_swap_verdict#*:}
-if [ "${SCOURGE_FACTORY_TILES:-0}" != 1 ]; then
+if [ "${SCOURGE_FACTORY_TILES:-0}" != 1 ] && [ "$_force_menu" != 1 ]; then
     install_menus=0
+    menus_reason=launcher-only
     log "menus kept: factory tiles disabled (launcher-only entry point)"
 fi
 case "$menus_reason" in

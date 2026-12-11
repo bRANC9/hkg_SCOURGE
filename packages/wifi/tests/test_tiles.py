@@ -38,6 +38,9 @@ def image_is_mint(path: Path) -> bool:
 
 
 def main() -> int:
+    if not (QML / "HomeScreen/QHMI_HomeScreenMain_Advanced.hello_battery_wifi.qml").is_file():
+        print("SKIP: generated Advanced variants absent (run scripts/build_artifacts.py)")
+        return 0
     combined = text("HomeScreen/QHMI_HomeScreenMain_Advanced.hello_battery_wifi.qml")
     require(combined.count("WifiTile {") == 3, "WiFi tile must be present on all three pages")
     require(combined.count("HelloTile {") == 3, "Hello tile must be present on all three pages")

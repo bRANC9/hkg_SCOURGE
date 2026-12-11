@@ -1339,6 +1339,20 @@ static bool valid_wifi_channel(int ch)
     return ch == 149 || ch == 153 || ch == 157 || ch == 161 || ch == 165;
 }
 
+/* Band and channel must agree (2.4 GHz band=1 with ch 1-13, 5 GHz band=2
+ * with a UNII-3 channel); repair a mismatched pair from a hand-edited or
+ * legacy config instead of letting it reach wl as "Bad Channel". */
+static void normalize_band_channel(void)
+{
+    if (g_cfg.cp_band == 1) {
+        if (!valid_wifi_channel(g_cfg.cp_channel) || g_cfg.cp_channel > 13)
+            g_cfg.cp_channel = 6;
+    } else {
+        if (!valid_wifi_channel(g_cfg.cp_channel) || g_cfg.cp_channel < 32)
+            g_cfg.cp_channel = 149;
+    }
+}
+
 static void config_defaults(void)
 {
     memset(&g_cfg, 0, sizeof(g_cfg));
@@ -1486,6 +1500,7 @@ static void config_load(void)
         if (total == 0) g_cfg.net_count = 1;          /* empty primary */
         else if (total > g_cfg.net_count) g_cfg.net_count = total;
     }
+    normalize_band_channel();
 }
 
 static bool config_save(void)
@@ -1718,8 +1733,7 @@ static bool parse_wifi_txt(const char *path)
 
     if (!g_cfg.cp_psk[0]) random_psk(g_cfg.cp_psk, sizeof(g_cfg.cp_psk));
     if (g_cfg.cp_max_sta < 1) g_cfg.cp_max_sta = 2;
-    if (g_cfg.cp_channel <= 0)
-        g_cfg.cp_channel = g_cfg.cp_band == 1 ? 6 : 149;
+    normalize_band_channel();
 
     str_copy(g_cfg.imported_from, sizeof(g_cfg.imported_from), path);
     g_cfg.imported = true;
@@ -7998,6 +8012,7 @@ static void http_handle(int fd)
                 g_cfg.aa_ap = g_cfg.ap_purpose == AP_PURPOSE_AA;
             }
         }
+        normalize_band_channel();
         if (!config_save()) {
             code = 500;
             snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"cannot persist AP profile\"}\n");

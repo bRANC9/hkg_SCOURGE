@@ -168,8 +168,8 @@ class Fixture:
                  for p in sorted((self.usb / "payload").rglob("*")) if p.is_file()]
         (self.usb / "manifest.md5").write_text("".join(lines))
 
-    def run(self, restore=False, failure="", success=True):
-        env = dict(self.env, FAIL_POINT=failure)
+    def run(self, restore=False, failure="", success=True, env_extra=None):
+        env = dict(self.env, FAIL_POINT=failure, **(env_extra or {}))
         if failure in ("label", "qml-label"):
             (self.root / "proc/mounts").write_text(f"device {self.root} ext4 rw 0 0\nsmackfs /sys/fs/smackfs smackfs rw 0 0\n")
         script = self.path / ("run_stuff_restore.sh" if restore else "run_stuff.sh")
@@ -475,19 +475,19 @@ if KIND == "stock":
     # force_menu still overrides, but reports what it dropped.
     with tempfile.TemporaryDirectory(prefix="wifi-foreign-menu-") as directory:
         fixture = Fixture(directory)
-        fixture.run()
+        fixture.run(env_extra={"SCOURGE_FACTORY_TILES": "1"})
         advanced = fixture.qml / "HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
         assert "WIFI_PAYLOAD_260128" in advanced.read_text()
         with advanced.open("a", encoding="utf-8") as handle:
             handle.write("\n// SCOURGE_APPS_CAROUSEL_260128\n// AMBIENT_TILE_V2\n")
         before = advanced.read_bytes()
-        fixture.run()
+        fixture.run(env_extra={"SCOURGE_FACTORY_TILES": "1"})
         report = (fixture.usb / "run_stuff_result.txt").read_text()
         assert "menus=0" in report and "menus_reason=foreign" in report, report
         assert advanced.read_bytes() == before, "the foreign home-screen blocks were deleted"
         assert (fixture.qml / "HomeScreen/WifiPage.qml").exists()
         (fixture.usb / "force_menu").write_text("")
-        fixture.run()
+        fixture.run(env_extra={"SCOURGE_FACTORY_TILES": "1"})
         report = (fixture.usb / "run_stuff_result.txt").read_text()
         assert "menus=1" in report and "menus_reason=force_menu" in report, report
         assert "menus_dropped=AMBIENT_TILE_V2,SCOURGE_APPS_CAROUSEL_260128" in report, report

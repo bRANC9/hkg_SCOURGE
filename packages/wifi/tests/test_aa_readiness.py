@@ -57,7 +57,9 @@ class AaReadiness(unittest.TestCase):
         self.assertIn('drivingRestriction === false', page)
         wifi = WIFI_PAGE.read_text()
         self.assertIn('property bool launcherManaged: false', wifi)
-        self.assertGreaterEqual(wifi.count('visible: !root.launcherManaged'), 5)
+        # Wi-Fi controls must stay visible in the launcher (test_home.js /
+        # test_projection_ui.py pin the same contract from the other side).
+        self.assertNotIn('visible: !root.launcherManaged', wifi)
 
 
 if __name__ == "__main__":
