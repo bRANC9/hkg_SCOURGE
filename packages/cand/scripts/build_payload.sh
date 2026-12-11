@@ -42,9 +42,12 @@ QML_OUT="$OUT/payload/qml/AppHomeScreen/qml_eco3.0"
 mkdir -p "$QML_OUT/HomeScreen" "$QML_OUT/component"
 cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/CanPage.qml" \
     "$QML_OUT/HomeScreen/"
-cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsPage.qml" \
+# The hub page/registry are the launcher package's single source (no divergent
+# cand copy): stage them from there so standalone cand installs carry the
+# same hub the combo installs.
+cp -f "$HERE/../launcher/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsPage.qml" \
     "$QML_OUT/HomeScreen/"
-cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsRegistry.qml" \
+cp -f "$HERE/../launcher/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsRegistry.qml" \
     "$QML_OUT/HomeScreen/"
 cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/component/SCanModel.qml" \
     "$QML_OUT/component/"
