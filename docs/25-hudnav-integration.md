@@ -90,6 +90,14 @@ capture exactly those while wired CarPlay/AA plays (their
 `scripts/capture-cluster.sh` pattern). Facts only; no code copied
 (GPL/LIVI boundary, see the publishing rule). Our own capture probe:
 `packages/hudnav/scripts/capture-cluster-bus.sh`.
+- Spot test (prepared 2026-12-11, needs the parked car):
+  `packages/hudnav/scripts/cluster-spot-test.sh --yes-tx` sends the four
+  2D candidates (turn right/straight, bar, destination) one at a time via
+  the battery package's whitelisted `micom-send`; the owner watches the
+  cluster/HUD and reports which candidate number shows. Frames come from
+  the tracked `tools/aa/cluster_spot.c` printer over the repo codec; a
+  static musl build sits in the car kit. If nothing shows, the variant is
+  likely 3gen and the capture decides the backend.
 - Cluster variant warning (2026-12-11, same source): the IONIQ 5/6 cluster
 is the `3gen` family (`0x4CC`/`0x4E8`/`0x6E7`, the ids in docs/34), while
 the `0x115`/`0x123`/`0x1E7`/`0x49B` codec in this repo matches the `2D`
