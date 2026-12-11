@@ -27,6 +27,7 @@ smack_open "$RUN"
 
 # 1. Shared-memory ring for the ALSA tap (created by luced on first start
 #    if absent; pre-create with the open label so the tap plugin can open it).
+mkdir -p /dev/shm 2>/dev/null || true
 if [ ! -e /dev/shm/ambient_pcm_ring ]; then
     : > /dev/shm/ambient_pcm_ring
 fi
