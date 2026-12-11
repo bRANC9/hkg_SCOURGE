@@ -260,6 +260,8 @@ class DaemonTests(unittest.TestCase):
             combined = completed.stdout + completed.stderr
             if "another VM boot holds" in combined or "lock timeout" in combined:
                 self.skipTest("VM lab is busy with another run")
+            if "compat kernel pin mismatch" in combined:
+                self.skipTest("compat kernel pin does not match this host; run compat/pin-kernel.sh")
             self.assertNotEqual(completed.returncode, 0)
             status = json.loads((daemon_dir / "status.json").read_text())
             self.assertEqual(status["state"], "error")
