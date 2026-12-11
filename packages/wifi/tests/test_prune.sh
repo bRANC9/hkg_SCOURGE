@@ -16,7 +16,7 @@
 
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-TMP=$(mktemp -d "${TMPDIR:-/tmp/opencode}/wifi-prune.XXXXXX")
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/wifi-prune.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 BIN="$TMP/daemon"
 gcc -O1 -DWIFI_TEST -DAPP_DIR="\"$TMP/state\"" "$ROOT/src/wifi_daemon.c" -o "$BIN"

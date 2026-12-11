@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix="wifi-apdiag-", dir="/tmp/opencode") as temporary:
+with tempfile.TemporaryDirectory(prefix="wifi-apdiag-") as temporary:
     root = Path(temporary)
     tools = root / "tools"
     tools.mkdir()

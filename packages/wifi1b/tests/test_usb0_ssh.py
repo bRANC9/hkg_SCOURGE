@@ -8,7 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
-with tempfile.TemporaryDirectory(prefix="wifi1b-usb0-", dir="/tmp/opencode") as d:
+with tempfile.TemporaryDirectory(prefix="wifi1b-usb0-") as d:
     tmp = Path(d)
     app = tmp / "app"
     (app / "bin").mkdir(parents=True)

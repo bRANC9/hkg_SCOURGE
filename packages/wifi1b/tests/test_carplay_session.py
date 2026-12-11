@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Build and run cp_session integration tests, plus source-policy checks.
 
-Artifacts are created under /tmp/opencode only. The normal build treats
+Artifacts are created under the temp dir only. The normal build treats
 warnings as errors; an ASan/UBSan build re-runs the same two-engine tests.
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ TEST = ROOT / "tests" / "test_carplay_session.c"
 LINK = ROOT / "src" / "carplay" / "cp_link.c"
 BOOT = ROOT / "src" / "carplay" / "cp_bootstrap.c"
 WIRE = ROOT / "src" / "carplay" / "cp_wire.c"
-BUILD_ROOT = Path("/tmp/opencode")
+BUILD_ROOT = Path(tempfile.gettempdir())
 
 COMMON = [
     "-std=c11",

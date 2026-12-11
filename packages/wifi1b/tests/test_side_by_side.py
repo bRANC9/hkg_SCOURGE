@@ -372,7 +372,7 @@ class Fixture:
 
 
 def exercise(tweaks: bool) -> None:
-    with tempfile.TemporaryDirectory(prefix="wifi1b-side-", dir="/tmp/opencode") as directory:
+    with tempfile.TemporaryDirectory(prefix="wifi1b-side-") as directory:
         fixture = Fixture(Path(directory), tweaks=tweaks)
         report = fixture.run(fixture.install)
         assert "status=OK" in report or "status=REBOOT_REQUIRED" in report, report
@@ -435,7 +435,7 @@ def exercise(tweaks: bool) -> None:
 
 def exercise_hardening() -> None:
     """The two on-car install failures must be non-fatal in Wifi1b."""
-    with tempfile.TemporaryDirectory(prefix="wifi1b-hard-", dir="/tmp/opencode") as directory:
+    with tempfile.TemporaryDirectory(prefix="wifi1b-hard-") as directory:
         fixture = Fixture(Path(directory), tweaks=True)
         # A wifi.txt at the stick root makes the installer run the daemon's
         # --import-file; the stub fails it.  The install must still succeed:
@@ -447,7 +447,7 @@ def exercise_hardening() -> None:
         assert (fixture.qml / "HomeScreen/Wifi1bPage.qml").exists()
         assert (fixture.root / "etc/systemd/system/wifi1b-daemon.service").exists()
 
-    with tempfile.TemporaryDirectory(prefix="wifi1b-sysfail-", dir="/tmp/opencode") as directory:
+    with tempfile.TemporaryDirectory(prefix="wifi1b-sysfail-") as directory:
         fixture = Fixture(Path(directory), tweaks=True)
         try:
             report = fixture.run(fixture.install, fail_point="systemd")
@@ -466,7 +466,7 @@ exercise(False)
 exercise(True)
 exercise_hardening()
 for failure in ('qml', 'icons', 'unknown'):
-    with tempfile.TemporaryDirectory(prefix='wifi1b-failure-', dir='/tmp/opencode') as directory:
+    with tempfile.TemporaryDirectory(prefix='wifi1b-failure-') as directory:
         fixture = Fixture(Path(directory), tweaks=True)
         advanced = fixture.qml / 'HomeScreen/QHMI_HomeScreenMain_Advanced.qml'
         inode = advanced.stat().st_ino
@@ -490,7 +490,7 @@ print("PASS: Wifi1b installs beside WiFi/Tweaks, survives import and systemd fai
 
 def exercise_standalone() -> None:
     """Wifi1b must install and restore with no WiFi app present at all."""
-    with tempfile.TemporaryDirectory(prefix="wifi1b-standalone-", dir="/tmp/opencode") as directory:
+    with tempfile.TemporaryDirectory(prefix="wifi1b-standalone-") as directory:
         fixture = Fixture(Path(directory), standalone=True)
         # Owner key material must survive install and restore even though the
         # payload ships no key at the stick root.
@@ -534,7 +534,7 @@ def exercise_service_restore() -> None:
     install transaction; a foreign-modified service is never removed."""
     original = b"# owner service\n[Service]\nExecStart=/bin/true\n"
     for enabled in ("enabled", "disabled"):
-        with tempfile.TemporaryDirectory(prefix="wifi1b-svc-", dir="/tmp/opencode") as directory:
+        with tempfile.TemporaryDirectory(prefix="wifi1b-svc-") as directory:
             fixture = Fixture(Path(directory), tweaks=True)
             service = fixture.root / "etc/systemd/system/wifi1b-daemon.service"
             service.write_bytes(original)
@@ -551,7 +551,7 @@ def exercise_service_restore() -> None:
             assert service.read_bytes() == original, "pre-existing service bytes not restored"
             state = json.loads(statefile.read_text())
             assert state["enabled"]["wifi1b-daemon.service"] == enabled, state
-    with tempfile.TemporaryDirectory(prefix="wifi1b-svc-foreign-", dir="/tmp/opencode") as directory:
+    with tempfile.TemporaryDirectory(prefix="wifi1b-svc-foreign-") as directory:
         fixture = Fixture(Path(directory), tweaks=True)
         report = fixture.run(fixture.install)
         assert "status=OK" in report or "status=REBOOT_REQUIRED" in report, report
@@ -587,7 +587,7 @@ ExecStart=
 ExecStart=/usr/sbin/connmand -n --nodnsproxy --nobacktrace --nodevice=rmnet_usb0,rmnet_usb1,rmnet_usb2,rmnet_usb3,rmnet_usb4,rmnet_usb5,rmnet_usb6,rmnet_usb7,wwan0,usb0,dbg0,dbg1,dbg2,can0,eth1,eth2,ncmF0,usb1,eth0,tem0,br0,br0:0,ncm0
 """
 
-with tempfile.TemporaryDirectory(prefix="wifi1b-connman-", dir="/tmp/opencode") as directory:
+with tempfile.TemporaryDirectory(prefix="wifi1b-connman-") as directory:
     fixture = Fixture(Path(directory), tweaks=True)
     dropin = (fixture.root /
               "etc/systemd/system/connman.service.d/60-scourge-nodevice.conf")
@@ -604,7 +604,7 @@ with tempfile.TemporaryDirectory(prefix="wifi1b-connman-", dir="/tmp/opencode") 
 print("PASS: known V21 ConnMan drop-in upgrades; unknown owner override still refused")
 
 for prior in ('identical', 'unknown'):
-    with tempfile.TemporaryDirectory(prefix='wifi1b-mdns-', dir='/tmp/opencode') as directory:
+    with tempfile.TemporaryDirectory(prefix='wifi1b-mdns-') as directory:
         fixture = Fixture(Path(directory), tweaks=True)
         dropin = fixture.root / 'etc/systemd/system/carplay_mdnsd.service.d/60-wifi1b-foreground.conf'
         dropin.parent.mkdir(parents=True)

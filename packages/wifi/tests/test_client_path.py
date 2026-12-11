@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix="wifi-client-", dir="/tmp/opencode") as temporary:
+with tempfile.TemporaryDirectory(prefix="wifi-client-") as temporary:
     root = Path(temporary)
     binary = root / "client_path"
     subprocess.run(["gcc", "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-function",

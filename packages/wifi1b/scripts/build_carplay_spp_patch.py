@@ -31,7 +31,7 @@ What it does:
 
 Usage:
   python3 packages/wifi1b/scripts/build_carplay_spp_patch.py \
-      --input /path/to/vbtd-63 --out /tmp/opencode/carplay-spp-patch
+      --input /path/to/vbtd-63 --out "$TMPDIR/carplay-spp-patch"
 """
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ REPO_ROOT = PKG_ROOT.parent.parent
 HOOK_SOURCE = PKG_ROOT / "src" / "carplay" / "cp_spp_rx_hook.c"
 HOOK_HEADER = PKG_ROOT / "src" / "carplay" / "cp_spp_rx.h"
 DEFAULT_LOCKS = REPO_ROOT / "config" / "firmware_locks.env"
-BUILD_ROOT = Path("/tmp/opencode")
+BUILD_ROOT = Path(tempfile.gettempdir())
 
 # The true extent of vbtd-63 VBTSppReceivedDataCfm, not the Ghidra function
 # boundary and not a cold-cave approximation.
@@ -827,7 +827,7 @@ def build_patch(input_path: Path, out_dir: Path,
     if not _is_ignored_outdir(out_dir):
         raise BuildError(
             "output directory is not ignored by Git and is not under "
-            "/tmp/opencode"
+            (os.environ.get("TMPDIR") or "/tmp")
         )
 
     output_file = out_dir / "vbtd-63.spp-rx.patched"

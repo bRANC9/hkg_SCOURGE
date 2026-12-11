@@ -513,11 +513,26 @@ readiness → DHCP (pool .10-.200) → owned firewall rules.
 
 The daemon's actual AP-start check runs only when AP mode is requested: it waits for
 `AP_WAIT_READY`, requires `ap_dhcpd_ensure()`, and logs `static AP: up ... freq=...`
-only after the AP is ready. The installer's `probe_radio fast` is read-only and does
-not start an AP; a client-mode install therefore cannot be treated as a 5 GHz AP
-startup test.
+only after the AP is ready. A client-mode install therefore cannot be treated as a
+5 GHz AP startup test.
 
-### Three AP products, one radio role
+`/status` reports associated stations, not DHCP leases. It reads
+`iw dev wlan0 station dump` first and checks the Broadcom `wl -i wlan0 assoclist`
+when nl80211 returns an empty or unavailable table:
+`ap_clients_known` distinguishes a measured zero from a failed measurement,
+`ap_client_list` is a comma-separated list of associated station MACs,
+`ap_client_list_truncated` marks a bounded list, and `ap_max_clients` is the
+configured `carplay_max_sta`. Zero clients means the AP is up with no associated
+stations; it is not itself an AP failure. ConnMan `tether=-1` means its Wi-Fi
+property is unavailable, not that the static AP failed; only an explicit false
+property is a disagreement.
+
+A successful install skips the extra end-of-install radio dump after the daemon
+binary is verified. Set `SCOURGE_DIAGNOSTICS=1` when invoking the installer to
+collect it anyway; a failed daemon verification still captures the bounded report.
+The much larger AA probe is already one-shot opt-in via the `aa_probe` or
+`aa_probe_full` marker on the stick. Runtime AP readiness and watchdog checks are
+not skipped.
 
 `ap_role()` in `src/wifi_daemon.c` is the single decision point. Every identity,
 band, service and watchdog rule derives from it; no call site repeats the old
@@ -630,12 +645,21 @@ CarPlay mode does:
 7. set `ENABLE_WIRELESS_CARPLAY=true` in `/app/data/vbt/VBTConfig.json` and
    restart `vbtd` only if the file changed.
 
-**Android Auto AP is not a working Android Auto session yet.** The WiFi page button
-only starts the 5 GHz AP; it sets `app_info=0` (or `--appinfo 0` for a direct
-vendor tether request), so the phone must not classify that AP as CarPlay. The
-wireless-AA Bluetooth SDP/RFCOMM bootstrap shim and protocol session are not wired
-into this action. Exported vendor `vbtd` SDP/RFCOMM symbols and a ready AP are
-prerequisites, not proof that pairing/AA works.
+**Phone Projection** is available from the SCOURGE Apps registry when the
+launcher and WiFi package are both installed. **Factory projection** sends the
+native AppHomeScreen item event regardless of daemon status; starting the AA
+AP only requests the network, not an AA session. The CarPlay control uses the
+existing pairing route. When launched through SCOURGE Apps, Wi-Fi hides the
+projection and Bluetooth controls; the old Wi-Fi tile path retains them until
+the launcher migration is validated.
+
+The read-only log tabs show recent allowlisted wireless AA daemon/WPP events,
+Bluetooth SDP/RFCOMM and selected `vbtd` journal events, or USB accessory
+detection plus matching
+AppProjection journal events. Raw payloads, keys and phone identifiers are not
+shown. Wired projection still uses the stock app; DLT-only messages may not
+be present in journald. Neither a ready AP nor USB accessory enumeration
+proves a projected session.
 
 **Start CarPlay AP** (on the CarPlay AP tab) additionally:
 
@@ -670,6 +694,10 @@ and the adapter introspection XML so the candidate list can be updated.
   errors do not cause a blind frequency retry. The watchdog backs off; pending
   observations receive a 30-second grace period, stale/unknown probes do not
   trigger radio resets, and recovery reuses an existing AP.
+  - If a client-mode apply is still waiting for a station association, an explicit
+    AP or Off choice cancels that worker and starts the requested successor. The
+    UI leaves AP/Off controls available during this client join; AP-to-client
+    transitions remain serialized to protect radio teardown.
 - Explicit Stop, Restart and switching to client mode may stop a real AP, but
   must confirm actual non-AP state and `Tethering=False` before another enable.
   Off is not successful merely because the property is false.
@@ -885,3 +913,40 @@ radio, live SMACK policy and iPhone transitions must be tested again.
 - SSH password auth uses a known default password. Change it.
 - The app is a QML page inside `AppHomeScreen`, not a separate AppLauncher
   app ID/process (same limitation as Hello/Battery).
+
+### On-screen log history
+
+Use **Logs** on the Wi-Fi page to open the full-width daemon console. Select
+Wi-Fi, Supplicant, SSH, WPP or TCP relay, with an optional **Errors only** filter. Scrolling to
+the top loads an older page; **Older** also works when a filtered page is too
+short to scroll. **Latest** jumps back to the live tail. The console keeps the
+viewport on the entry being read and only polls for new entries at the live end.
+
+History is limited to the currently retained files, not a persistent archive.
+If a log is truncated, use **Latest** to start with the new file contents. The
+updated AA WIP runtime mirrors its WPP and TCP relay journal events into
+private, 1 MiB-capped logs for this page. The journal remains available.
+
+### SSH upgrade instead of USB
+
+On an already provisioned, parked HU with trusted root-capable SSH and an
+active Wi-Fi daemon, build the normal Wi-Fi payload, then run:
+
+	normal_out="$PWD/packages/wifi/out/usb"
+	make -C packages/wifi payload
+	bash tools/wifi/deploy_hu.sh install USER@HU 2222 "$normal_out" "$HOME/hu-backups"
+
+An optional final argument selects an existing OpenSSH control socket. The
+script uses strict host-key checking. Restore the experimental AA runtime
+before starting. The SSH session can drop when Wi-Fi restarts; the installer
+runs as a detached systemd unit. After reconnecting, inspect the printed HU
+stage directory's `installer.exit`, `run_stuff_result.txt` and `installer.log`
+before treating the upgrade as successful. The exit code alone is not the
+Wi-Fi service verdict.
+
+The laptop gets a verified pre-install tar of installed QML, Wi-Fi assets,
+binaries and the Wi-Fi unit, plus the HU stage/unit reference. It does not
+copy Wi-Fi credentials, SSH keys, shadow files or full transaction state.
+The normal installer still makes its own HU-side rollback backups, including
+its metadata. Keep the laptop archive private; it is not a full HU restore
+image. Only the Wi-Fi payload is deployed, not the experimental AA bundle.

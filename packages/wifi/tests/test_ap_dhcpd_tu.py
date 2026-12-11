@@ -17,7 +17,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 TU = ROOT / "tests" / "ap_dhcpd_tu.c"
 
-with tempfile.TemporaryDirectory(prefix="wifi-apdhcpd-", dir="/tmp/opencode") as tmp:
+with tempfile.TemporaryDirectory(prefix="wifi-apdhcpd-") as tmp:
     binary = Path(tmp) / "ap_dhcpd_tu"
     subprocess.run(["gcc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                     "-Wformat-truncation=2", str(TU), "-o", str(binary)], check=True)

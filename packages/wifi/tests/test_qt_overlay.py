@@ -45,3 +45,7 @@ page = (ROOT / "artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/WifiPage.qml")
 assert page.count('"Key: "') >= 2, "AP key is not shown on the Status tab"
 assert 'textBold: true' in page.split('text: "Access point"')[1].split('SSH')[0], \
     "Status-tab key line is not emphasized"
+assert 'function canSelectAp()' in page and 'return !applying || mode === "client"' in page, \
+    "AP controls must remain available to cancel a client-mode apply"
+assert page.count('buttonEnabled: root.canSelectAp()') >= 4, \
+    "all AP product buttons must use the client-apply override"

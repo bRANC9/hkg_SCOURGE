@@ -28,6 +28,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 SCRIPT = Path(__file__).resolve()
 WIFI1B = SCRIPT.parents[1]
@@ -269,10 +270,10 @@ def ensure_output_dir(out: Path) -> None:
                 f"output directory is not git-ignored: {resolved}")
         return
     try:
-        resolved.relative_to(Path("/tmp/opencode").resolve())
+        resolved.relative_to((Path(tempfile.gettempdir())).resolve())
     except ValueError:
         raise BuildError(
-            f"output directory must be git-ignored or under /tmp/opencode: "
+            f"output directory must be git-ignored or under the temp dir: "
             f"{resolved}") from None
 
 

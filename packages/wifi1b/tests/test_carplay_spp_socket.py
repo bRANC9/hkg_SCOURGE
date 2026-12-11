@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src/carplay"
-with tempfile.TemporaryDirectory(prefix="cp-spp-socket-", dir="/tmp/opencode") as tmp:
+with tempfile.TemporaryDirectory(prefix="cp-spp-socket-") as tmp:
     directory = Path(tmp)
     fixture = directory / "fixture"
     fixture.mkdir(mode=0o700)

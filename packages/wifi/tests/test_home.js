@@ -134,7 +134,9 @@ apOnlyScope.startAp('carplay');
 assert.equal(apOnlyPath, '/ap/start?ssid=SCOURGE-AA&method=static&purpose=carplay&channel=149');
 assert.equal(apOnlyScope.currentTab, 0);
 assert.equal(aaChecks, 0);
-assert.ok(qml.includes('label: "AA full not wired"'));
+assert.ok(qml.includes('label: "Phone Projection"'));
+// The launcher hosts the same Wi-Fi page; every mode control must stay visible.
+assert.ok(!qml.includes('visible: !root.launcherManaged'));
 
 // Page-level callbacks/state must be on the actual outer Item. The old QML
 // nested them under `content` but called root.startAp5Only()/root.aaCheck(),
@@ -152,4 +154,83 @@ assert.match(qml, /onClicked:\s*root\.startAp\("aa"\)/);
 assert.match(qml, /if \(root\.currentTab === 4\) root\.aaCheck\(\)/);
 assert.match(qml, /label: "Restart daemon"/);
 assert.match(qml, /onClicked:\s*root\.post\("\/daemon\/restart"\)/);
-console.log('PASS: QML root-scope actions, Home lifecycle, AP profile identity, compatibility fallback and 1280/1920 geometry (not a Qt hit-test)');
+const clientScope = {observationsFresh: true, apRole: "aa", apActive: true, apClientsKnown: true, apClients: 1,
+  apMaxClients: 2, apClientList: 'aa:bb:cc:dd:ee:ff', apClientListTruncated: false};
+vm.createContext(clientScope);
+vm.runInContext('function apRunningFor(role) {' + body('function apRunningFor(') + '}', clientScope);
+vm.runInContext('function apClientText(role) {' + body('function apClientText(') + '}', clientScope);
+assert.equal(clientScope.apClientText('aa'), 'Clients: 1/2 · aa:bb:cc:dd:ee:ff');
+assert.equal(clientScope.apClientText('carplay'), 'Clients: AP not active');
+clientScope.apRole = 'carplay';
+assert.equal(clientScope.apClientText('aa'), 'Clients: AP not active');
+assert.equal(clientScope.apClientText('carplay'), 'Clients: 1/2 · aa:bb:cc:dd:ee:ff');
+clientScope.observationsFresh = false;
+assert.equal(clientScope.apClientText('carplay'), 'Clients: checking…');
+clientScope.observationsFresh = true;
+clientScope.apClientList = '';
+assert.equal(clientScope.apClientText('carplay'), 'Clients: 1/2 · none');
+clientScope.apClientsKnown = false;
+assert.equal(clientScope.apClientText('carplay'), 'Clients: status unavailable');
+assert.match(qml, /Max clients: .*root\.apMaxClients/);
+assert.match(qml, /d\.ap_client_list/);
+console.log('PASS: QML AP client count, MAC list, unknown state and configured maximum');
+
+const rows = [], pendingLogs = [], scrollActions = [];
+class LogRequest {
+  static DONE = 4;
+  open(method, url) { this.url = url; }
+  send() { pendingLogs.push(this); }
+  reply(data) {
+    this.readyState = LogRequest.DONE;
+    this.status = 200;
+    this.responseText = JSON.stringify(data);
+    this.onreadystatechange();
+  }
+}
+const logs = {
+  XMLHttpRequest: LogRequest, ListView: {Beginning: 0}, showConsole: true,
+  daemonBase: 'http://127.0.0.1:8090', consoleSource: 'daemon', consoleErrorsOnly: false,
+  consoleBusy: false, consoleRequest: 0, consoleStart: -1, consoleEnd: -1, consoleToken: '',
+  consoleView: {atYEnd: true, moving: false, contentY: 0, indexAt() { return 0; },
+    forceLayout() {}, positionViewAtEnd() { scrollActions.push('end'); },
+    positionViewAtIndex(i) { scrollActions.push(i); }},
+  consoleModel: {get count() { return rows.length; }, clear() { rows.length = 0; },
+    append(row) { rows.push(row.line); }, insert(i, row) { rows.splice(i, 0, row.line); }},
+};
+vm.createContext(logs);
+for (const [name,args] of [['refreshConsole',''], ['loadOlderConsole',''],
+                           ['requestConsolePage','direction'], ['setConsoleSource','source, errorsOnly']]) {
+  vm.runInContext('function ' + name + '(' + args + ') {' + body('function ' + name + '(') + '}', logs);
+}
+logs.refreshConsole();
+assert.match(pendingLogs[0].url, /page=1&source=daemon$/);
+pendingLogs.shift().reply({start: 20, end: 40, token: 'log-a', log: 'newer'});
+logs.consoleView.atYEnd = false;
+logs.refreshConsole();
+assert.equal(pendingLogs.length, 0, 'live polling must not disturb history');
+logs.loadOlderConsole();
+assert.match(pendingLogs[0].url, /before=20&token=log-a$/);
+pendingLogs.shift().reply({start: 0, end: 20, token: 'log-a', log: 'older'});
+assert.deepEqual(rows, ['older', 'newer']);
+assert.deepEqual(scrollActions, ['end', 1]);
+logs.loadOlderConsole();
+assert.equal(pendingLogs.length, 0, 'oldest page reached');
+logs.consoleView.atYEnd = true;
+logs.refreshConsole();
+assert.match(pendingLogs[0].url, /after=40&token=log-a$/);
+logs.consoleView.atYEnd = false;  // User starts reading history before response arrives.
+pendingLogs.shift().reply({start: 40, end: 60, token: 'log-a', log: 'fresh'});
+assert.deepEqual(scrollActions, ['end', 1]);
+logs.setConsoleSource('ssh', true);
+assert.match(pendingLogs[0].url, /page=1&source=ssh$/);
+pendingLogs.shift().reply({start: 0, end: 15, token: 'log-b', log: 'listening\nconnect failed\n'});
+assert.deepEqual(rows, ['connect failed']);
+for (const source of ['wpp', 'relay']) {
+  assert.ok(qml.includes('root.setConsoleSource("' + source + '", root.consoleErrorsOnly)'));
+  logs.setConsoleSource(source, true);
+  assert.match(pendingLogs[0].url, new RegExp('page=1&source=' + source + '$'));
+  pendingLogs.shift().reply({start: 0, end: 42, token: source,
+    log: 'event=wpp_record result=ok\nevent=wpp_record result=channel\nevent=session_closed reason=core_connect_failed\n'});
+  assert.deepEqual(rows, ['event=wpp_record result=channel', 'event=session_closed reason=core_connect_failed']);
+}
+console.log('PASS: paged log console, scroll position and touch filters');

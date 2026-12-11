@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix="wifi1b-daemon-", dir="/tmp/opencode") as d:
+with tempfile.TemporaryDirectory(prefix="wifi1b-daemon-") as d:
     tmp = Path(d)
     app = tmp / "app"
     app.mkdir()

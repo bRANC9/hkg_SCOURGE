@@ -167,7 +167,8 @@ ssh_port=2222
 ### 6.2 `/rw_data/wifi/status.json`
 
 Fields: `ok`, `mode`, `wlan_on`, `driver`, `iface`, `ip`, `ssid`, `signal`,
-`ap_active`, `ap_ssid`, `ap_clients`, `carplay_ready`, `carplay_iap2`,
+`ap_active`, `ap_ssid`, `ap_clients`, `ap_clients_known`,
+`ap_max_clients`, `ap_client_list`, `ap_client_list_truncated`, `carplay_ready`, `carplay_iap2`,
 `carplay_mdns`, `ssh_active`, `ssh_enabled`, `ssh_port`, `ssh_port_fallback`,
 `vendor_ssh_22`, `secure_console`, `debug_console`, `imported`,
 `imported_from`, `client_ssid`, `carplay_ssid`, `carplay_psk`,

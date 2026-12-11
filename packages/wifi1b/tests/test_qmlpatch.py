@@ -82,7 +82,7 @@ def run_case(tmp: Path, name: str, adv_src: Path, wide_src: Path, menu_src: Path
         assert path.read_bytes() == data, path
 
 
-with tempfile.TemporaryDirectory(prefix="wifi1b-patch-", dir="/tmp/opencode") as d:
+with tempfile.TemporaryDirectory(prefix="wifi1b-patch-") as d:
     tmp = Path(d)
     run_case(tmp, "wifi",
              WIFI / "HomeScreen/QHMI_HomeScreenMain_Advanced.hello_battery_tile_wifi.qml",

@@ -28,6 +28,15 @@ def image_is_blue(path: Path) -> bool:
     return avg[2] > avg[0] + 80 and avg[2] > avg[1] + 40
 
 
+def image_is_mint(path: Path) -> bool:
+    im = Image.open(path).convert("RGBA")
+    px = [p for p in im.getdata() if p[3] > 0]
+    if not px:
+        return False
+    avg = tuple(sum(p[i] for p in px) // len(px) for i in range(3))
+    return avg[1] > avg[0] + 40 and avg[2] > avg[0] + 30
+
+
 def main() -> int:
     combined = text("HomeScreen/QHMI_HomeScreenMain_Advanced.hello_battery_wifi.qml")
     require(combined.count("WifiTile {") == 3, "WiFi tile must be present on all three pages")
@@ -163,7 +172,7 @@ def main() -> int:
         require("visible: false\n        z: 2000" not in host,
                 f"{rel}: host still overrides the overlay's visibility")
 
-    require(image_is_blue(ROOT / "artifacts/assets/wifi/wifi_icon_n.png"), "WiFi icon is not blue")
+    require(image_is_mint(ROOT / "artifacts/assets/wifi/wifi_icon_n.png"), "WiFi icon is not mint gradient")
     require(image_is_blue(ROOT / "artifacts/assets/hello/hello_icon_n.png"), "Hello icon is not blue")
     require(image_is_blue(ROOT / "artifacts/assets/battery/battery_icon_n.png"), "Battery icon is not blue")
 

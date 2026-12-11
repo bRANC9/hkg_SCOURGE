@@ -5,7 +5,7 @@
 
 Everything here uses first-party mock .so files and mock Unix servers.  No
 OEM library is loaded or executed on the host, and outputs stay in
-/tmp/opencode.  The target clean build is verified separately by the build
+the temp dir.  The target clean build is verified separately by the build
 script against the owner's rootfs; this test exercises its hash/symbol gates
 with mocks.
 """
@@ -697,7 +697,7 @@ def static_checks() -> None:
 def main() -> int:
     static_checks()
     build_module = load_build_module()
-    output_root = Path("/tmp/opencode")
+    output_root = Path(tempfile.gettempdir())
     output_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="carplay-c3-",
                                      dir=str(output_root)) as tmp_name:

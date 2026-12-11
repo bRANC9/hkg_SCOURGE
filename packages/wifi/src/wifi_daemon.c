@@ -56,13 +56,19 @@
 #define CONFIG_PATH    APP_DIR "/config.conf"
 #define STATUS_PATH    APP_DIR "/status.json"
 #define LOG_PATH       APP_DIR "/daemon.log"
+#ifndef AA_WIP_LOG_DIR
+#define AA_WIP_LOG_DIR "/rw_data/aa/wireless-aa-state"
+#endif
+#ifndef AA_RADIO_GUARD
+#define AA_RADIO_GUARD "/run/scourge-aa-radio-guard"
+#endif
 #define WIFI_TXT_COPY  APP_DIR "/wifi.txt"
 /* The Android Auto bootstrap (tools/aa/aa_bootstrap.c) runs inside vbtd and
  * needs the AP endpoint.  It is written only while the AA AP is up and removed
  * otherwise, so the key does not sit on disk for a CarPlay or plain AP. */
 #define AA_ENDPOINT    APP_DIR "/aa_endpoint.conf"
-/* The wireless AA bootstrap announces this port to the phone; the AA core uses
- * the same default (packages/aa/src/aa_ap.h). */
+/* Legacy raw-WPP/TLS bootstrap port. The native AppProjection profile uses
+ * the separate 5277 relay; its SPP daemon overrides this endpoint port. */
 #define AA_AP_PORT_DEFAULT 5288u
 #define SSH_DIR        APP_DIR "/ssh"
 /* The AA probe writes the vendor BT symbol measurement next to the WiFi state. */
@@ -223,6 +229,7 @@ static int64_t g_last_status_ms;
 static bool g_apply_failed;
 static int64_t g_start_ms;
 static pid_t g_apply_pid;
+static wifi_mode_t g_apply_mode = MODE_OFF; /* mode snapshot for the active worker */
 static int64_t g_apply_start_ms;
 static bool g_in_child;
 static int64_t g_last_autodump_ms;
@@ -230,6 +237,7 @@ static int64_t g_last_dump_try_ms;
 static bool g_boot_dumped;
 static int g_ssh_active_port;
 static bool g_ssh_port_fallback;
+static bool g_ap_station_fallback;
 /* The listen spec of the running listener, e.g. "-p <station-ip>:2222 -p <ap-ip>:2222". */
 static char g_ssh_bound_ip[192];
 static bool g_config_migrated;
@@ -282,6 +290,8 @@ static bool g_ap_conf_active;
 #define TETHER_REJECT_COOLDOWN_MS 600000
 
 typedef enum { AP_UNKNOWN, AP_ABSENT, AP_INTERFACE_UP, AP_READY } ap_state_t;
+#define AP_CLIENT_LIST_MAX 128
+#define AP_CLIENT_LIST_SIZE (AP_CLIENT_LIST_MAX * 18 + 1)
 typedef struct {
     ap_state_t state;
     int role, tether; /* -1 unknown, 0 absent/non-AP or false, 1 AP or true */
@@ -299,6 +309,8 @@ typedef struct {
     ap_probe_t ap;
     bool vendor_ssh_22, debug_console;
     int signal, clients, secure_console;
+    bool clients_known, clients_truncated;
+    char client_list[AP_CLIENT_LIST_SIZE];
     char ip[64], ssid[80], ap_ssid[80];
 } observation_t;
 static observation_t g_observed;
@@ -866,6 +878,83 @@ static int read_tail(const char *path, char *buf, size_t n)
     return (int)strlen(buf);
 }
 
+#define LOG_PAGE_BYTES 4096
+
+typedef struct {
+    char text[LOG_PAGE_BYTES + 1];
+    char token[80];
+    off_t start, end;
+} log_page_t;
+
+/* Negative cursors select the latest page. A changed token or an offset past
+ * EOF invalidates a cursor (the bounded logs are truncated in place). */
+static int read_log_page(const char *path, off_t before, off_t after,
+                         const char *token, log_page_t *page)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return -1;
+    struct stat st;
+    int result = -1;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) goto done;
+    unsigned char head[64];
+    size_t head_len = st.st_size < (off_t)sizeof(head) ? (size_t)st.st_size : sizeof(head);
+    if (pread(fd, head, head_len, 0) != (ssize_t)head_len) goto done;
+    unsigned long fingerprint = 5381;
+    for (size_t i = 0; i < head_len; i++) {
+        fingerprint = fingerprint * 33 + head[i];
+        if (head[i] == '\n') break;
+    }
+    snprintf(page->token, sizeof(page->token), "%llx-%llx-%lx",
+             (unsigned long long)st.st_dev, (unsigned long long)st.st_ino, fingerprint);
+    if (before > st.st_size || after > st.st_size ||
+        ((before >= 0 || after >= 0) && strcmp(token, page->token))) {
+        result = 1;
+        goto done;
+    }
+    off_t end = before >= 0 ? before : st.st_size;
+    if (after >= 0 && end - after > LOG_PAGE_BYTES) end = after + LOG_PAGE_BYTES;
+    off_t start = after >= 0 ? after : end > LOG_PAGE_BYTES ? end - LOG_PAGE_BYTES : 0;
+    size_t len = (size_t)(end - start);
+    if (pread(fd, page->text, len, start) != (ssize_t)len) goto done;
+    off_t data_start = start;
+    if (len && start > 0) {
+        char previous;
+        if (pread(fd, &previous, 1, start - 1) != 1) goto done;
+        if (previous != '\n') {
+            char *nl = memchr(page->text, '\n', len);
+            size_t skip = nl ? (size_t)(nl - page->text) + 1 : len;
+            if (!nl && after >= 0 && len < LOG_PAGE_BYTES) skip = 0;
+            data_start += (off_t)skip;
+            if (skip) memmove(page->text, page->text + skip, len - skip);
+            len -= skip;
+            if (after < 0 && len) start = data_start;
+        }
+    }
+    if (len && page->text[len - 1] != '\n') {
+        size_t last = len;
+        while (last && page->text[last - 1] != '\n') last--;
+        /* Skip an oversized line in bounded chunks instead of exposing fragments. */
+        if (!last && end - data_start == LOG_PAGE_BYTES) data_start = end;
+        len = last;
+    }
+    page->text[len] = 0;
+    page->start = start;
+    page->end = before >= 0 ? before : data_start + (off_t)len;
+    result = 0;
+done:
+    close(fd);
+    return result;
+}
+
+static bool log_offset(const char *text, off_t *offset)
+{
+    if (!text[0] || strspn(text, "0123456789") != strlen(text)) return false;
+    errno = 0;
+    long long value = strtoll(text, NULL, 10);
+    *offset = (off_t)value;
+    return !errno && *offset >= 0 && (long long)*offset == value;
+}
+
 /* Copy the last non-empty line of a log file into out. */
 static void log_tail(const char *path, char *out, size_t n)
 {
@@ -1054,19 +1143,66 @@ static void wlan_link(char *ssid, size_t ssid_n, int *signal)
     }
 }
 
-/* Count AP clients. */
-static int ap_clients(void)
+/* A successful empty association table is zero, not a DHCP lease count. */
+static bool parse_ap_clients(char *buf, bool vendor, int *count,
+                             char *list, size_t list_size, bool *truncated)
 {
-    char buf[8192];
-    if (sh_out(buf, sizeof(buf), "iw dev wlan0 station dump 2>/dev/null") != 0)
-        return 0;
-    int n = 0;
-    char *p = buf;
-    while ((p = strstr(p, "Station "))) {
-        n++;
-        p += 8;
+    *count = 0;
+    list[0] = 0;
+    if (truncated) *truncated = false;
+    const char *prefix = vendor ? "assoclist " : "Station ";
+    const size_t prefix_len = strlen(prefix);
+    bool complete = true, list_full = false;
+    size_t used = 0;
+    char *save = NULL;
+    for (char *line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        while (isspace((unsigned char)*line)) line++;
+        if (!*line) continue;
+        if (strncmp(line, prefix, prefix_len)) {
+            if (vendor) complete = false; /* wl prints only assoclist records */
+            continue;
+        }
+        const char *mac = line + prefix_len;
+        while (isspace((unsigned char)*mac)) mac++;
+        bool valid = strlen(mac) >= 17;
+        for (size_t i = 0; valid && i < 17; i++)
+            valid = (i % 3) == 2 ? mac[i] == ':' : isxdigit((unsigned char)mac[i]) != 0;
+        if (!valid || (mac[17] && !isspace((unsigned char)mac[17]))) {
+            complete = false;
+            continue;
+        }
+        size_t needed = 17 + (used != 0);
+        if (!list_full && *count < AP_CLIENT_LIST_MAX && needed < list_size - used) {
+            if (used) list[used++] = ',';
+            memcpy(list + used, mac, 17);
+            used += 17;
+            list[used] = 0;
+        } else {
+            list_full = true;
+            if (truncated) *truncated = true;
+        }
+        (*count)++;
     }
-    return n;
+    return complete;
+}
+
+static bool ap_clients(int *count, char *list, size_t list_size, bool *truncated)
+{
+    if (!count || !list || list_size == 0) return false;
+    char buf[16384];
+    const bool iw_ok = sh_out(buf, sizeof(buf), "iw dev wlan0 station dump 2>/dev/null") == 0 &&
+                       parse_ap_clients(buf, false, count, list, list_size, truncated);
+    if (iw_ok && *count > 0) return true;
+
+    /* Fullmac may expose associations via the vendor tool even when nl80211
+     * has an empty or unsupported station dump. Neither command changes AP state. */
+    if (sh_out(buf, sizeof(buf), "wl -i wlan0 assoclist 2>/dev/null") == 0 &&
+        parse_ap_clients(buf, true, count, list, list_size, truncated))
+        return true;
+    *count = 0;
+    list[0] = 0;
+    if (truncated) *truncated = false;
+    return iw_ok;
 }
 
 /* The configured identifier is diagnostic data, never broadcast evidence. */
@@ -2559,7 +2695,8 @@ static ap_wait_t ap_wait_ready(bool seen, ap_probe_t *last)
         }
         if (last->state == AP_READY) {
             if (++ready >= 3) {
-                if (last->tether != 1) ap_evidence("ready-property-disagreement", last);
+                if (last->tether == 0) ap_evidence("ready-tether-property-disagreement", last);
+                else if (last->tether < 0) ap_evidence("ready-connman-unavailable", last);
                 return AP_WAIT_READY;
             }
         } else ready = 0;
@@ -2694,9 +2831,9 @@ static bool write_aa_endpoint(void)
     if (!g_cfg.cp_ssid[0] || !g_cfg.cp_psk[0]) return false;
     char buf[1024];
     int len = snprintf(buf, sizeof(buf),
-                       "ssid=%s\nkey=%s\nbssid=%s\naddress=%s\nport=%u\n",
+                       "ssid=%s\nkey=%s\nbssid=%s\naddress=%s\nport=%u\nchannel_mhz=%d\n",
                        g_cfg.cp_ssid, g_cfg.cp_psk, bssid, AP_DHCP_IP,
-                       (unsigned)AA_AP_PORT_DEFAULT);
+                       (unsigned)AA_AP_PORT_DEFAULT, channel_to_freq());
     if (len <= 0 || (size_t)len >= sizeof(buf)) return false;
     if (write_file_atomic(AA_ENDPOINT, buf, 0600) != 0) {
         memset(buf, 0, sizeof(buf));
@@ -5215,8 +5352,9 @@ static bool ssh_start(void)
         /* There is no AP address to listen on when the vendor refused the
          * tether.  A station address on the same interface serves SSH just as
          * well and is the only way to reach the box during the cooldown. */
-        else if (tether_rejected_active() && wlan_ip(ip, sizeof(ip))) {
-            log_msg("ssh: AP refused by the vendor; listening on station address %s", ip);
+        else if (p.state == AP_ABSENT && (g_ap_station_fallback || tether_rejected_active()) &&
+                 wlan_ip_station(ip, sizeof(ip))) {
+            log_msg("ssh: AP unavailable; listening on fallback station address %s", ip);
             ready = true;
         }
     } else if (g_cfg.wlan_on && wlan_ip_station(ip, sizeof(ip))) {
@@ -5428,8 +5566,18 @@ static bool iface_confirmed_down(void)
  * config: it reports observed adjustments (band fallback, chosen SSH port)
  * as "set key=value" lines and the parent alone persists them, so a canceled
  * or stale child cannot save a config it did not apply. */
+static bool aa_radio_guarded(void)
+{
+    return file_exists(AA_RADIO_GUARD);
+}
+
 static bool apply_mode_work(bool pair)
 {
+    if (aa_radio_guarded()) {
+        set_msg("Restore Wireless AA test runtime before changing or restarting Wi-Fi mode");
+        return false;
+    }
+    g_ap_station_fallback = false;
     bool active = g_cfg.wlan_on && g_cfg.mode != MODE_OFF;
     /* Tag every transition: the on-car log could show "Applying mode..." and a
      * stage-level failure, but never WHERE the worker was when it stalled. */
@@ -5545,6 +5693,7 @@ static bool apply_mode_work(bool pair)
         if (left < 0) left = 0;
         log_msg("apply: phase=station_fallback (AP tether refused; retry in %ld s)", left);
         bool cok = client_connect();
+        g_ap_station_fallback = cok;
         if (cok && g_cfg.ssh_enabled) ssh_start();
         else if (!cok) ssh_stop();
         set_msg(cok ? "AP refused by the vendor; running as a station (AP retry in %ld s)"
@@ -5601,6 +5750,7 @@ static bool apply_mode_work(bool pair)
          * hand (ARP INCOMPLETE until a power cycle).  The tether-refused path
          * above already falls back; this one now does too. */
         bool cok = client_connect();
+        g_ap_station_fallback = cok;
         if (cok && g_cfg.ssh_enabled) ssh_start();
         else if (!cok) ssh_stop();
         set_msg("CarPlay AP failed to start (SSID=%s): %s%s", g_cfg.cp_ssid, why,
@@ -5641,6 +5791,7 @@ static bool apply_mode_work(bool pair)
         /* Same stranded-state rule as a failed ap_start(): the AP is gone, so the
          * box must not be left with no radio role at all. */
         bool cok = client_connect();
+        g_ap_station_fallback = cok;
         if (cok && g_cfg.ssh_enabled) ssh_start();
         set_msg("CarPlay AP lost readiness during service setup%s",
                 cok ? " - running as a station" : "");
@@ -5710,6 +5861,7 @@ static bool accept_apply_result(char *buf)
         else if (!strcmp(line, "carplay_ie")) g_carplay_ie = v == 1;
         else if (!strcmp(line, "ssh_active_port")) g_ssh_active_port = v;
         else if (!strcmp(line, "ssh_fallback")) g_ssh_port_fallback = v == 1;
+        else if (!strcmp(line, "ap_station_fallback")) g_ap_station_fallback = v == 1;
         else if (!strcmp(line, "bt_discoverable")) g_bt_discoverable = v == 1;
         else if (!strcmp(line, "bt_pairable")) g_bt_pairable = v == 1;
         else if (!strcmp(line, "pair_stop_ok") && v == 1) g_pairing_stop_requested = false;
@@ -5740,6 +5892,32 @@ static bool accept_apply_result(char *buf)
 static void request_work(work_t kind, bool pair)
 {
     if (!g_cfg.wlan_on || g_cfg.mode != MODE_CARPLAY) g_ap_restart_requested = false;
+    /* Explicit client -> AP/Off requests cancel a long station join instead of
+     * waiting through every retry window. The successor still performs the normal
+     * disconnect/supplicant/interface cleanup before taking the AP role. Other mode
+     * transitions stay serialized because cancelling AP bring-up left wlan0 partial. */
+    if (kind == WORK_MODE && g_apply_pid > 0 && g_work_kind == WORK_MODE &&
+        g_apply_mode == MODE_CLIENT && g_cfg.mode != MODE_CLIENT) {
+        g_pending_kind = kind;
+        g_pending_pair = pair;
+        g_work_pending = true;
+        g_apply_gen++;
+        g_last_apply_ms = now_ms();
+        g_last_mode_ms = g_last_apply_ms;
+        g_apply_failed = false;
+        g_network_failed = false;
+        g_apply_fail_reason[0] = 0;
+        (void)config_save();
+        set_msg("Switching from client join to %s",
+                g_cfg.mode == MODE_OFF ? "WiFi off" : "AP");
+        log_msg("apply: preempting client-mode worker for target=%s purpose=%s",
+                g_cfg.mode == MODE_OFF ? "off" : "ap", ap_role_name(ap_role()));
+        if (!g_apply_cancelled)
+            apply_cancel();
+        write_status();
+        return;
+    }
+
     if (kind == WORK_DUMP && (g_apply_pid > 0 || g_work_pending)) {
         g_dump_requested = true;
         return;
@@ -5752,13 +5930,9 @@ static void request_work(work_t kind, bool pair)
         kind = WORK_MODE;
         pair = g_current_pair || g_pending_pair;
     }
-    /* A mode/AP change requested while a mode apply is already running WAITS for
-     * it instead of killing it.  Cancelling left the radio half-built: on
-     * 2026-11-30 16:34 the client apply was cancelled 6.4 s in ("worker command
-     * cancelled after 6428 ms"), the AP apply then hit its budgets on the
-     * transitional state, ap_start_static() was never reached and the UI showed a
-     * dead AP for minutes.  The queued request coalesces into the successor apply,
-     * which start_pending_work() launches as soon as the running one is reaped. */
+      /* Other mode changes requested while an apply runs wait for it because
+       * cancelling AP bring-up left wlan0 half-configured. The explicit client->AP/Off
+       * escape above is the bounded exception for an unfinished station join. */
     if (kind == WORK_MODE && (g_apply_pid > 0 || g_work_pending) &&
         (g_work_kind == WORK_MODE || g_pending_kind == WORK_MODE)) {
         g_pending_kind = kind;
@@ -5800,6 +5974,7 @@ static void start_pending_work(void)
     if (g_apply_pid > 0 || !g_work_pending || g_stop) return;
     g_work_kind = g_pending_kind;
     g_current_pair = g_pending_pair;
+      g_apply_mode = g_work_kind == WORK_MODE ? g_cfg.mode : MODE_OFF;
     g_work_pending = false;
     g_apply_cancelled = false;
     unlink(APPLY_RESULT);
@@ -5859,13 +6034,13 @@ static void start_pending_work(void)
         snprintf(buf, sizeof(buf), "%d %d\n%s\ncp_band=%d\ncp_channel=%d\n"
                  "ssh_port=%d\ncarplay_ie=%d\nssh_active_port=%d\nssh_fallback=%d\n"
                  "bt_discoverable=%d\nbt_pairable=%d\npair_stop_ok=%d\nbt_address=%s\ncp_id=%s\npair_message=%s\n"
-                 "tether_rejected=%d\ntether_rejected_ms=%lld\n",
+                 "tether_rejected=%d\ntether_rejected_ms=%lld\nap_station_fallback=%d\n",
                  g_apply_gen, ok ? 1 : 0, g_last_msg,
                  g_cfg.cp_band, g_cfg.cp_channel, g_cfg.ssh_port,
                  g_carplay_ie, g_ssh_active_port, g_ssh_port_fallback,
                  g_bt_discoverable, g_bt_pairable, g_pair_stop_confirmed,
                  g_cfg.cp_btaddr, g_cfg.cp_id, g_pair_msg,
-                 g_tether_rejected ? 1 : 0, (long long)g_tether_rejected_ms);
+                 g_tether_rejected ? 1 : 0, (long long)g_tether_rejected_ms, g_ap_station_fallback);
         if (!g_stop) write_file_atomic(APPLY_RESULT, buf, 0600);
         _exit(0);
     }
@@ -6039,7 +6214,8 @@ static void watchdog(void)
         g_ap_unready_gen = g_apply_gen;
         g_ap_unready_ms = 0;
     }
-    if (g_cfg.mode == MODE_CARPLAY && !g_observed.ap_on) {
+    if (g_cfg.mode == MODE_CARPLAY && !g_observed.ap_on &&
+        !(g_ap_station_fallback && g_observed.ap.state == AP_ABSENT && g_observed.ip[0])) {
         if (g_observed.ap.state == AP_UNKNOWN) {
             g_ap_unready_ms = 0;
             if (g_observed.ssh_ours) request_work(WORK_SSH, false);
@@ -6067,7 +6243,8 @@ static void watchdog(void)
                           (ap_role() != AP_PURPOSE_CARPLAY ||
                            (g_carplay_ie && g_observed.carplay_svc && g_observed.mdns_svc));
     if (g_apply_pid == 0 &&
-        g_cfg.mode == MODE_CARPLAY && !tether_rejected_active() &&
+        g_cfg.mode == MODE_CARPLAY && !tether_rejected_active() && !aa_radio_guarded() &&
+        !(g_ap_station_fallback && g_observed.ip[0] && g_observed.ap.state == AP_ABSENT) &&
         !ap_contract_ok) {
         if (now - g_last_mode_ms > retry_ms) {
             log_msg("watchdog: CarPlay AP down; re-applying (backoff=%ds)",
@@ -6100,7 +6277,8 @@ static void watchdog(void)
         /* An address is the readiness that matters for listening; the
          * association flag is the vendor stack's opinion, and it disagrees. */
         bool role_ready = (g_cfg.mode == MODE_CARPLAY &&
-                           (g_observed.ap_on || tether_rejected_active())) ||
+                           (g_observed.ap_on || (g_observed.ap.state == AP_ABSENT &&
+                              (g_ap_station_fallback || tether_rejected_active())))) ||
                           (g_cfg.mode == MODE_CLIENT &&
                            (g_observed.associated || g_observed.ip[0]));
         if (g_observed.ip[0] && role_ready) {
@@ -6108,13 +6286,18 @@ static void watchdog(void)
                 log_msg("watchdog: SSH down; restarting");
                 request_work(WORK_SSH, false);
             } else {
-                char bound[64] = "";
+                char bound[192] = "";
                 if (read_file(SSH_BOUND, bound, sizeof(bound)) > 0) {
                     char *b = trim(bound);
-                    if (*b && strcmp(b, g_observed.ip)) {
-                        /* dropbear is bound to the old address; rebind. */
-                        log_msg("watchdog: wlan IP changed %s -> %s; rebinding SSH",
-                                b, g_observed.ip);
+                    char want[192] = "";
+                    int port = g_ssh_active_port ? g_ssh_active_port : g_cfg.ssh_port;
+                    wlan_listen_specs("wlan0", port, g_observed.ip, want, sizeof(want));
+                    if (*b && *want && strcmp(b, want)) {
+                        /* SSH_BOUND stores Dropbear's full -p address:port list,
+                         * not a bare IP. Compare it with the current interface
+                         * binding so a healthy listener is not restarted each tick. */
+                        log_msg("watchdog: wlan listen addresses changed %s -> %s; rebinding SSH",
+                                b, want);
                         request_work(WORK_SSH, false);
                     }
                 }
@@ -6141,7 +6324,13 @@ static void collect_observation(observation_t *o)
     ap_probe(&o->ap);
     o->ap_on = o->ap.state == AP_READY;
     str_copy(o->ap_ssid, sizeof(o->ap_ssid), o->ap.ssid);
-    o->clients = o->ap_on ? ap_clients() : 0;
+    o->clients_known = !o->ap_on;
+    o->clients = 0;
+    o->client_list[0] = 0;
+    o->clients_truncated = false;
+    if (o->ap_on)
+        o->clients_known = ap_clients(&o->clients, o->client_list,
+                                      sizeof(o->client_list), &o->clients_truncated);
     /* Radio truth first.  An IPv4 on wlan0 is proof of a working link; the
      * association flag and ConnMan's service list are opinions that disagree on
      * this unit (the supplicant owns the link, ConnMan has no wifi technology).
@@ -6152,7 +6341,9 @@ static void collect_observation(observation_t *o)
     o->associated = g_cfg.mode == MODE_CLIENT && client_associated();
     if (g_cfg.wlan_on && g_cfg.mode == MODE_CARPLAY && o->ap_on)
         str_copy(o->ip, sizeof(o->ip), o->ap.ip);
-    if (g_cfg.wlan_on && g_cfg.mode == MODE_CLIENT) {
+    if (g_cfg.wlan_on && (g_cfg.mode == MODE_CLIENT ||
+        (g_cfg.mode == MODE_CARPLAY && o->ap.state == AP_ABSENT &&
+         (g_ap_station_fallback || tether_rejected_active())))) {
         wlan_ip_station(o->ip, sizeof(o->ip));
         if (o->ip[0]) o->associated = true;
     }
@@ -6229,6 +6420,7 @@ static void build_status(char *out, size_t n)
     char imp_e[512], cps_e[256], cpsk_e[256], bt_e[128], id_e[128];
     char client_e[256], pair_e[512], nets_e[640];
     char role_e[320];
+    char ap_client_list_e[AP_CLIENT_LIST_SIZE];
     char ap_bssid_e[32] = "";
     char nets_raw[512];
     char radio_owner[32];
@@ -6259,6 +6451,7 @@ static void build_status(char *out, size_t n)
     }
     json_escape(nets_e, sizeof(nets_e), nets_raw);
     json_escape(role_e, sizeof(role_e), ap_role_note(ap_role()));
+    json_escape(ap_client_list_e, sizeof(ap_client_list_e), o->client_list);
     /* Why the AP is not up.  Prefer the recorded apply failure; otherwise the last
      * message the daemon set (ap_start_static and the AP wait both say why). */
     char fail_e[320];
@@ -6301,6 +6494,10 @@ static void build_status(char *out, size_t n)
              "\"ap_tether_field\":%d,"
              "\"ap_ssid\":\"%s\","
              "\"ap_clients\":%d,"
+             "\"ap_clients_known\":%s,"
+             "\"ap_max_clients\":%d,"
+             "\"ap_client_list\":\"%s\","
+             "\"ap_client_list_truncated\":%s,"
              /* How the AP is asked to come up, and what it really is: the UI must
               * never claim an AP that the chosen method cannot create. */
              "\"ap_method\":\"%s\","
@@ -6356,6 +6553,8 @@ static void build_status(char *out, size_t n)
              ap_role() == AP_PURPOSE_AA ? "true" : "false",
              o->ap_on ? "true" : "false", o->ap.role == 1 ? "true" : "false",
              o->ap.state, fresh ? o->ap.tether : -1, ap_e, o->clients,
+             o->clients_known ? "true" : "false", g_cfg.cp_max_sta,
+             ap_client_list_e, o->clients_truncated ? "true" : "false",
              g_cfg.ap_method == AP_METHOD_TETHER ? "tether" : "static",
              ap_role_name(ap_role()), ap_role_name(ap_role()), role_e, fail_e, ap_bssid_e,
              AP_DHCP_IP, AP_DHCP_POOL_FIRST, AP_DHCP_POOL_LAST,
@@ -7071,6 +7270,145 @@ static bool query_get(const char *query, const char *name, char *out, size_t n)
     return false;
 }
 
+/* Deliberately expose only known event descriptions, never raw logs: vendor
+ * messages can contain phone identifiers, and AA traffic can include AP keys. */
+static const char *projection_event(const char *source, const char *line)
+{
+    if (!strcmp(source, "usb")) {
+        if (strcasestr(line, "aoap") || strcasestr(line, "accessory mode"))
+            return "AppProjection: USB accessory event";
+        if ((strcasestr(line, "android auto") || strcasestr(line, "androidauto")) &&
+            strcasestr(line, "usb"))
+            return "AppProjection: USB Android Auto event";
+        return NULL;
+    }
+    if (!strcmp(source, "bt")) {
+        if (!strncmp(line, "rfcomm: event ", 14)) {
+            if (strstr(line, "(open)")) return "AA Bluetooth: RFCOMM opened";
+            if (strstr(line, "(close)")) return "AA Bluetooth: RFCOMM closed";
+            if (strstr(line, "(error)")) return "AA Bluetooth: RFCOMM error";
+        }
+        if (strstr(line, "sdp: protocol list published")) return "AA Bluetooth: local SDP registration reported";
+        if (strstr(line, "rfcomm: create channel 8 -> rc=0 ")) return "AA Bluetooth: local RFCOMM listener registered";
+        if (strstr(line, "vendor readiness timed out")) return "AA Bluetooth: vendor stack readiness timed out";
+        if (strstr(line, "aa_bootstrap: registration failed")) return "AA Bluetooth: registration failed";
+        if (strcasestr(line, "vbtd.service: main process exited"))
+            return "Vendor Bluetooth: service process exited";
+        if (strcasestr(line, "HFP connected")) return "Vendor Bluetooth: hands-free connected";
+        if (strcasestr(line, "HFP disconnected")) return "Vendor Bluetooth: hands-free disconnected";
+        return NULL;
+    }
+    if (strstr(line, "wpp: sent start request")) return "Wireless AA: WPP start sent";
+    if (strstr(line, "wpp: wrote ")) return "Wireless AA: WPP reply sent";
+    if (strstr(line, "ap: requested AA AP")) return "Wireless AA: access point requested";
+    if (strstr(line, "endpoint did not become ready")) return "Wireless AA: access point readiness timed out";
+    if (strstr(line, "wpp: unpack failed")) return "Wireless AA: invalid or incomplete WPP frame";
+    if (strstr(line, "wpp: refusing to start") || strstr(line, "withholding WifiInfoResponse"))
+        return "Wireless AA: prerequisites missing; WPP did not continue";
+    if (strstr(line, "sessiond: started") || strstr(line, "sessiond: adopting existing listener"))
+        return "AA daemon: TCP listener started";
+    if (strstr(line, "TLS configuration rejected")) return "AA daemon: TLS configuration rejected";
+    if (strstr(line, "listener open failed")) return "AA daemon: TCP listener could not start";
+    if (!strncmp(line, "session=", 8)) return "AA daemon: protocol session ended; see daemon diagnostics";
+    return NULL;
+}
+
+static void projection_append_events(char *body, size_t size, const char *source, char *log, bool *first)
+{
+    const char *recent[10] = {0};
+    size_t count = 0;
+    char *save = NULL;
+    for (char *line = strtok_r(log, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        const char *event = projection_event(source, line);
+        if (event) recent[count++ % 10] = event;
+    }
+    for (size_t i = count > 10 ? count - 10 : 0; i < count; ++i) {
+        size_t used = strlen(body);
+        snprintf(body + used, size - used, "%s\"%s\"", *first ? "" : ",", recent[i % 10]);
+        *first = false;
+    }
+}
+
+static bool projection_usb_accessory(const char *root)
+{
+    DIR *usb = opendir(root);
+    if (!usb) return false;
+    bool found = false;
+    struct dirent *entry;
+    for (unsigned scanned = 0; scanned < 128 && (entry = readdir(usb)); ++scanned) {
+        if (!isdigit((unsigned char)entry->d_name[0]) || strchr(entry->d_name, ':')) continue;
+        char path[512], id[32];
+        snprintf(path, sizeof(path), "%s/%s/idVendor", root, entry->d_name);
+        if (read_file(path, id, sizeof(id)) <= 0 || strcmp(trim(id), "18d1")) continue;
+        snprintf(path, sizeof(path), "%s/%s/idProduct", root, entry->d_name);
+        if (read_file(path, id, sizeof(id)) <= 0) continue;
+        char *pid = trim(id);
+        if (!strcmp(pid, "2d00") || !strcmp(pid, "2d01") || !strcmp(pid, "2d04") || !strcmp(pid, "2d05")) {
+            found = true;
+            break;
+        }
+    }
+    closedir(usb);
+    return found;
+}
+
+static int projection_diagnostics(const char *source, char *body, size_t size)
+{
+    char log[8192] = "";
+    const char *summary;
+    bool usb = !strcmp(source, "usb");
+    bool bluetooth = !strcmp(source, "bt");
+    const char *journal_error = NULL;
+    if (usb) {
+        /* DLT-only messages may be absent from journald. The USB accessory
+         * identity is independent evidence, not proof of an AA session. */
+        bool accessory = projection_usb_accessory("/sys/bus/usb/devices");
+        summary = accessory ? "USB accessory detected; projection not verified"
+                            : "No Android USB accessory detected";
+        if (sh_out_to(350, log, sizeof(log),
+                      "journalctl -b --no-pager -o cat -n 40 _COMM=AppProjection 2>/dev/null") != 0) {
+            journal_error = "AppProjection journal unavailable";
+            log[0] = 0;
+        }
+    } else if (bluetooth || !strcmp(source, "aa")) {
+        if (bluetooth) {
+            bool active = pid_by_comm("vbtd-51") > 0 || pid_by_comm("vbtd-63") > 0 || pid_by_comm("vbtd") > 0;
+            summary = active ? "Vendor Bluetooth running; recent AA Bluetooth events"
+                             : "Vendor Bluetooth not seen; recent AA Bluetooth events";
+        } else {
+            bool ready = ap_role() == AP_PURPOSE_AA && g_observed.ap.state == AP_READY &&
+                         g_observed_ms > 0 && now_ms() - g_observed_ms < 15000;
+            summary = ready ? "AA access point ready; recent AA events (not session proof)"
+                            : "AA access point not confirmed; recent AA events";
+        }
+        (void)read_tail(APP_DIR "/../aa/aa_bootstrap.log", log, sizeof(log));
+    } else {
+        snprintf(body, size, "{\"ok\":false,\"error\":\"unknown projection diagnostic source\"}\n");
+        return 400;
+    }
+    snprintf(body, size, "{\"ok\":true,\"summary\":\"%s\",\"events\":[", summary);
+    bool first = true;
+    projection_append_events(body, size, source, log, &first);
+    if (bluetooth) {
+        if (sh_out_to(350, log, sizeof(log),
+                      "journalctl -b --no-pager -o cat -n 40 -u vbtd.service 2>/dev/null") == 0)
+            projection_append_events(body, size, source, log, &first);
+        else
+            journal_error = "Vendor Bluetooth journal unavailable";
+    } else if (!usb) {
+        log[0] = 0;
+        (void)read_tail(APP_DIR "/../aa/sessiond.log", log, sizeof(log));
+        projection_append_events(body, size, source, log, &first);
+    }
+    size_t used = strlen(body);
+    if (journal_error) {
+        snprintf(body + used, size - used, "%s\"%s\"", first ? "" : ",", journal_error);
+        used = strlen(body);
+    }
+    snprintf(body + used, size - used, "]}\n");
+    return 200;
+}
+
 static void http_handle(int fd)
 {
     char req[4096];
@@ -7101,6 +7439,17 @@ static void http_handle(int fd)
     char body[32768];
     int code = 200;
     bool changed = false;
+
+    if (!strcmp(method, "POST") && aa_radio_guarded() &&
+        (!strcmp(path, "/mode") || !strcmp(path, "/wlan") ||
+         !strcmp(path, "/import") || !strcmp(path, "/restart") || !strcmp(path, "/daemon/restart") ||
+         !strncmp(path, "/ap/", 4) || !strncmp(path, "/client/", 8) ||
+         !strncmp(path, "/carplay/", 9))) {
+        set_msg("Restore Wireless AA test runtime before changing Wi-Fi mode");
+        http_reply(fd, 409, "{\"ok\":false,\"error\":\"Restore Wireless AA test runtime before changing Wi-Fi mode\"}\n");
+        close(fd);
+        return;
+    }
 
     if (!strcmp(method, "GET") && (!strcmp(path, "/status") || !strcmp(path, "/"))) {
         build_status(body, sizeof(body));
@@ -7153,6 +7502,40 @@ static void http_handle(int fd)
             log_path = WPA_LOG;
         else if (!strcmp(src, "ssh"))
             log_path = APP_DIR "/ssh.log";
+        char paging[8] = "";
+        if (query_get(query, "page", paging, sizeof(paging)) && !strcmp(paging, "1")) {
+            if (!strcmp(src, "wpp")) log_path = AA_WIP_LOG_DIR "/wpp.log";
+            else if (!strcmp(src, "relay")) log_path = AA_WIP_LOG_DIR "/tcp-relay.log";
+            char cursor[32], token[80] = "";
+            off_t before = -1, after = -1;
+            bool valid = true;
+            if (query_get(query, "before", cursor, sizeof(cursor))) valid = log_offset(cursor, &before);
+            if (query_get(query, "after", cursor, sizeof(cursor))) valid = log_offset(cursor, &after) && valid;
+            query_get(query, "token", token, sizeof(token));
+            log_page_t page;
+            if (!valid || (before >= 0 && after >= 0)) {
+                code = 400;
+                snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"invalid log cursor\"}\n");
+            } else {
+                int rc = read_log_page(log_path, before, after, token, &page);
+                if (rc != 0) {
+                    code = rc > 0 ? 409 : 404;
+                    snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"%s\"}\n",
+                             rc > 0 ? "log changed" : "log unavailable");
+                } else {
+                    for (int i = 0; i < WIFI_NETS_MAX; i++) redact_secret(page.text, net_psk(i));
+                    scrub_snapshot(page.text);
+                    char esc[LOG_PAGE_BYTES * 6 + 1];
+                    json_escape(esc, sizeof(esc), page.text);
+                    snprintf(body, sizeof(body), "{\"ok\":true,\"start\":%lld,\"end\":%lld,"
+                             "\"token\":\"%s\",\"log\":\"%s\"}\n",
+                             (long long)page.start, (long long)page.end, page.token, esc);
+                }
+            }
+            http_reply(fd, code, body);
+            close(fd);
+            return;
+        }
         char log[16384] = "";
         int n = read_tail(log_path, log, sizeof(log));
         if (n < 0) {
@@ -7226,7 +7609,14 @@ static void http_handle(int fd)
         char ap_ssid[96];
         int tether = tethering_state(ap_ssid, sizeof(ap_ssid));
         bool bluezd = sh("command -v bluetoothd >/dev/null 2>&1") == 0;
-        bool vbtd = sh("pidof vbtd >/dev/null 2>&1") == 0;
+        /* The vendor wrapper's executable basename follows the shipped ABI:
+         * current units run vbtd-51 (and older images vbtd-63), not the
+         * unversioned "vbtd" name. pidof only matches the exact comm, so the
+         * old test reported Bluetooth missing while the vendor BT stack was
+         * live and the shim had already registered SDP/RFCOMM. */
+        bool vbtd = sh("pidof vbtd >/dev/null 2>&1 || "
+                       "pidof vbtd-51 >/dev/null 2>&1 || "
+                       "pidof vbtd-63 >/dev/null 2>&1") == 0;
         /* Readiness must not require the ConnMan tether property: the product AP
          * is our own static wpa_supplicant + DHCP, where the vendor tether field
          * stays -1.  Demanding tether==1 made /aa/check answer "5 GHz AP not up"
@@ -7291,6 +7681,19 @@ static void http_handle(int fd)
                  vbtd ? "true" : "false", sdp_api ? "true" : "false",
                  rfcomm_api ? "true" : "false", bt_measured ? "true" : "false",
                  cp_e, verdict, verdict_reason);
+    } else if (!strcmp(method, "GET") && !strcmp(path, "/projection/diagnostics")) {
+        char source[16];
+        query_get(query, "source", source, sizeof(source));
+        code = projection_diagnostics(source, body, sizeof(body));
+    } else if (!strcmp(method, "POST") && !strcmp(path, "/projection/open")) {
+        /* AppLauncher::launch only spawns AppProjection; it does not perform
+         * the native AppHomeScreen/ApplicationManager foreground transition.
+         * The projection QML button emits EVT_MAIN_LIST_ITEMCLICKED for the stock
+         * Phone Projection item (SetupDB item_ID 502), which is the real path. */
+        log_msg("projection/open rejected: use native AppHomeScreen item event");
+        code = 409;
+        snprintf(body, sizeof(body),
+                 "{\"ok\":false,\"error\":\"Use the native Phone Projection item event\"}\n");
     } else if (!strcmp(method, "POST") && !strcmp(path, "/client/pair")) {
         /* Manual join from the on-screen keyboard: the same validation the
          * import path applies, so a typo cannot store a key that can never

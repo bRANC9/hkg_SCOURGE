@@ -4,8 +4,8 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
-BIN=/tmp/opencode/test_wifi1b_apconfig.$$
-APP=/tmp/opencode/wifi1b_apconfig_app.$$
+BIN=${TMPDIR:-/tmp}/test_wifi1b_apconfig.$$
+APP=${TMPDIR:-/tmp}/wifi1b_apconfig_app.$$
 rm -rf "$APP"
 gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation \
     -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable \

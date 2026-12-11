@@ -17,6 +17,7 @@ payload: daemon
 	sh scripts/build_payload.sh
 
 test: payload
+	python3 tests/test_ssh_deploy.py
 	python3 ../common/test_install_io.py
 	python3 ../common/test_combo.py
 	python3 tests/test_release.py

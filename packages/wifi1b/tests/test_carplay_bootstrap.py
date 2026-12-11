@@ -4,7 +4,7 @@
 """Independent oracle and build/runner for the C1 CarPlay bootstrap tests.
 
 The wire frames below are built and parsed by this file, independently of the
-C encoder.  The C test binary is compiled into /tmp/opencode only and must
+C encoder.  The C test binary is compiled into the temp dir only and must
 agree with these fixtures.  Nothing here touches a vehicle, phone, radio,
 socket or OEM artifact.
 """
@@ -444,7 +444,7 @@ def main() -> int:
     verify_start(EXPECTED["start_wpa3"], 4)
     verify_start(EXPECTED["start_readback"], None, "CarPlay-AP", 149)
 
-    output_root = Path("/tmp/opencode")
+    output_root = Path(tempfile.gettempdir())
     output_root.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"

@@ -212,7 +212,7 @@ def main() -> int:
     if len(sys.argv) >= 4 and sys.argv[1] == "--inner":
         return inner(Path(sys.argv[2]), Path(sys.argv[3]))
 
-    with tempfile.TemporaryDirectory(prefix="wifi1b-c2-", dir="/tmp/opencode") as tmp:
+    with tempfile.TemporaryDirectory(prefix="wifi1b-c2-") as tmp:
         tmp_path = Path(tmp)
         app = tmp_path / "app"
         app.mkdir()

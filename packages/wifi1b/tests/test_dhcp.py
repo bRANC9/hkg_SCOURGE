@@ -46,7 +46,7 @@ def parse(data):
     return op, socket.inet_ntoa(struct.pack("!I", yi)), out
 
 
-with tempfile.TemporaryDirectory(prefix="wifi1b-dhcp-", dir="/tmp/opencode") as d:
+with tempfile.TemporaryDirectory(prefix="wifi1b-dhcp-") as d:
     tmp = Path(d)
     app = tmp / "app"
     app.mkdir()

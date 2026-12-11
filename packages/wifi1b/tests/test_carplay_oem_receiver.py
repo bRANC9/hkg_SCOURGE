@@ -4,7 +4,7 @@
 """Offline checks for the passive OEM receiver probe.
 
 No network, OEM execution, real keychain access or OEM binaries are used.
-All build products and fixtures stay under /tmp/opencode.
+All build products and fixtures stay under the temp dir.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ def expect_failure(argv: list[str], code: int, needle: str) -> None:
 
 
 def main() -> int:
-    base = Path("/tmp/opencode")
+    base = Path(tempfile.gettempdir())
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="cp-oem-receiver-", dir=base) as tmp:
         tmp_path = Path(tmp)

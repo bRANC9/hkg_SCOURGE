@@ -6,7 +6,7 @@
 No OEM binary is executed.  The synthetic ELF tests prove the hash, ELF
 offset-mapping, span, alias, and readback gates without committing OEM bytes.
 The optional real-firmware test only reads an owner-supplied rootfs and writes
-a patched copy under /tmp/opencode; it never executes the OEM binary.
+a patched copy under the temp dir; it never executes the OEM binary.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ PKG = ROOT / "packages" / "wifi1b"
 SRC = PKG / "src" / "carplay"
 SCRIPTS = PKG / "scripts"
 TESTS = PKG / "tests"
-BUILD_ROOT = Path("/tmp/opencode")
+BUILD_ROOT = Path(tempfile.gettempdir())
 
 BUILDER_PATH = SCRIPTS / "build_carplay_spp_patch.py"
 HOOK_C = SRC / "cp_spp_rx_hook.c"
@@ -553,7 +553,7 @@ def test_synthetic_builder() -> None:
         expect_refusal(BUILDER.build_patch, input_path, symlink_out, locks,
                        allow_test_geometry=True)
 
-        # Output outside /tmp/opencode and not Git-ignored.
+        # Output outside the temp dir and not Git-ignored.
         with tempfile.TemporaryDirectory(prefix="cp-spp-unignored-",
                                          dir="/tmp") as bad_raw:
             expect_refusal(BUILDER.build_patch, input_path, Path(bad_raw), locks,

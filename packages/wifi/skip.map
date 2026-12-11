@@ -10,6 +10,7 @@ payload/bin/wifi_daemon|/rw_data/wifi/wifi_daemon
 payload/bin/dropbearmulti|/rw_data/wifi/bin/dropbearmulti
 payload/systemd/wifi-daemon.service|/etc/systemd/system/wifi-daemon.service
 payload/qml/AppHomeScreen/qml_eco3.0/HomeScreen/WifiPage.qml|/app/share/AppHomeScreen/qml_eco3.0/HomeScreen/WifiPage.qml
+payload/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ProjectionPage.qml|/app/share/AppHomeScreen/qml_eco3.0/HomeScreen/ProjectionPage.qml
 payload/qml/AppHomeScreen/qml_eco3.0/component/WifiTile.qml|/app/share/AppHomeScreen/qml_eco3.0/component/WifiTile.qml
 payload/qml/AppHomeScreen/qml_eco3.0/component/WifiSwitch.qml|/app/share/AppHomeScreen/qml_eco3.0/component/WifiSwitch.qml
 payload/qml/AppHomeScreen/qml_eco3.0/component/WifiButton.qml|/app/share/AppHomeScreen/qml_eco3.0/component/WifiButton.qml

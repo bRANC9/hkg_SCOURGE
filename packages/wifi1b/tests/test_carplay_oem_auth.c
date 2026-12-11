@@ -247,7 +247,7 @@ static void test_open_gate(void)
     size_t out_len = 99u;
 
     memset(&config, 0, sizeof(config));
-    config.socket_path = "/tmp/opencode/nonexistent-auth.sock";
+    config.socket_path = "/tmp/nonexistent-auth.sock";
     config.experimental = false;
     CHECK_EQ(cp_oem_auth_open_rpc(&auth, &config), CP_OEM_AUTH_ERR_DISABLED);
     CHECK_EQ(cp_oem_auth_last_error(&auth), CP_OEM_AUTH_ERR_DISABLED);
@@ -271,7 +271,7 @@ static void test_open_gate(void)
     CHECK_EQ(cp_oem_auth_last_error(&auth), CP_OEM_AUTH_ERR_ARGUMENT);
     cp_oem_auth_destroy(&auth);
 
-    config.socket_path = "/tmp/opencode/no-server.sock";
+    config.socket_path = "/tmp/no-server.sock";
     config.timeout_ms = CP_OEM_AUTH_RPC_MAX_TIMEOUT_MS + 1u;
     CHECK_EQ(cp_oem_auth_open_rpc(&auth, &config), CP_OEM_AUTH_ERR_ARGUMENT);
     cp_oem_auth_destroy(&auth);
@@ -694,7 +694,7 @@ static void test_rpc_no_server(void)
     size_t out_len = 0u;
 
     memset(&config, 0, sizeof(config));
-    config.socket_path = "/tmp/opencode/cp-oem-auth-no-server/auth.sock";
+    config.socket_path = "/tmp/cp-oem-auth-no-server/auth.sock";
     config.timeout_ms = 100u;
     config.experimental = true;
     config.expected_peer_uid = (uint32_t)geteuid();

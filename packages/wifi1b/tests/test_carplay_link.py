@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Build and run the standalone cp_link C tests, plus source-policy checks.
 
-Build artifacts live under /tmp/opencode only. The normal build treats
+Build artifacts live under the temp dir only. The normal build treats
 warnings as errors; the optional ASan/UBSan build re-runs the same binary
 logic with runtime checking enabled.
 """
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "carplay" / "cp_link.c"
 HDR = ROOT / "src" / "carplay" / "cp_link.h"
 TEST = ROOT / "tests" / "test_carplay_link.c"
-BUILD_ROOT = Path("/tmp/opencode")
+BUILD_ROOT = Path(tempfile.gettempdir())
 
 COMMON = [
     "-std=c11",

@@ -5,7 +5,7 @@
 
 The mock server speaks the published helper wire directly in Python.  No OEM
 library, native helper, I2C, radio, real network or deployment is used.  All
-outputs live under /tmp/opencode.
+outputs live under the temp dir.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ TEST_C = ROOT / "tests" / "test_carplay_oem_auth_async.c"
 HEADER = SRC / "cp_oem_auth_async.h"
 SOURCE = SRC / "cp_oem_auth_async.c"
 PY_TEST = Path(__file__).resolve()
-OUTPUT_ROOT = Path("/tmp/opencode")
+OUTPUT_ROOT = Path(tempfile.gettempdir())
 
 MAGIC = 0x53434131
 VERSION = 1

@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix="wifi1b-qt-", dir="/tmp/opencode") as directory:
+with tempfile.TemporaryDirectory(prefix="wifi1b-qt-") as directory:
     temporary = Path(directory)
     qml = ROOT / "artifacts/qml/AppHomeScreen/qml_eco3.0"
     (temporary / "HomeScreen").mkdir()

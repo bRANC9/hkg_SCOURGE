@@ -29,6 +29,9 @@ static const char *services_reply;
 static const char *iw_reply, *wext_reply, *ip_reply;
 static const char *service_reply;
 static const char *station_status;
+static const char *station_dump_reply;
+static bool fail_station_dump;
+static const char *wl_assoc_reply;
 static bool dhcp_sport_rule_missing, fail_dhcp_sport_add;
 static int dhcp_sport_adds;
 static int wpa_stop_attempts;
@@ -71,6 +74,14 @@ static int mock_command(char *out, size_t n, const char *cmd)
     else if (strstr(cmd, "services wifi_")) reply = service_reply;
     else if (strstr(cmd, "connmanctl services ")) reply = services_reply;
     else if (strstr(cmd, "iwconfig wlan0")) reply = wext_reply;
+    else if (strstr(cmd, "iw dev wlan0 station dump")) {
+        reply = station_dump_reply ? station_dump_reply : "";
+        if (fail_station_dump) command_rc = 1;
+    }
+    else if (strstr(cmd, "wl -i wlan0 assoclist")) {
+        reply = wl_assoc_reply ? wl_assoc_reply : "";
+        if (!wl_assoc_reply) command_rc = 1;
+    }
     else if (strstr(cmd, "iw dev wlan0 info")) reply = iw_reply ? iw_reply : unknown_role ? "" : ap_active ?
         no_actual_ssid ? "type AP\n" : "type AP\nssid IONIQ5-CarPlay\n" : "type managed\n";
     else if (strstr(cmd, "ifconfig wlan0")) reply = ip_reply ? ip_reply : station_intrusion && station_status ? "inet addr:192.0.2.10\n" : ap_active && active_probes > delay_ip ?
@@ -146,17 +157,130 @@ static void reset_ap_fixture(void)
     g_cfg.ap_purpose = AP_PURPOSE_CARPLAY;
     g_tether_rejected = false;
     g_tether_rejected_ms = 0;
+    g_ap_station_fallback = false;
     transient_ip = ap_after_off = station_intrusion = false;
     success_request = ap_requests = active_probes = delay_ip = lose_after = off_requests = disconnects = 0;
     power_enables = 0;
     wpa_stop_attempts = 0;
     tether_field = -1;
-    services_reply = station_status = NULL;
+    services_reply = station_status = station_dump_reply = NULL;
+    fail_station_dump = false;
+    wl_assoc_reply = NULL;
     iw_reply = wext_reply = ip_reply = NULL;
     powered = true;
     unlink(AP_STATION_IP);
     g_cfg.mode = MODE_CARPLAY; g_cfg.wlan_on = true;
     g_cfg.cp_band = 2; g_cfg.cp_channel = 36;
+}
+
+static void test_log_paging(void)
+{
+    const char *path = APP_DIR "/paging.log";
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0600);
+    assert(fd >= 0);
+    for (int i = 0; i < 900; i++) assert(dprintf(fd, "line %04d fixture\n", i) > 0);
+    assert(dprintf(fd, "unfinished") > 0);
+    log_page_t latest, older, forward;
+    assert(read_log_page(path, -1, -1, "", &latest) == 0);
+    assert(latest.start > 0 && !strncmp(latest.text, "line ", 5));
+    assert(strstr(latest.text, "line 0899 fixture\n") && !strstr(latest.text, "unfinished"));
+    off_t end = latest.start;
+    int pages = 0;
+    while (end > 0) {
+        assert(read_log_page(path, end, -1, latest.token, &older) == 0);
+        assert(older.start < end && older.end == end && !strncmp(older.text, "line ", 5));
+        end = older.start;
+        assert(++pages < 10);
+    }
+    assert(!strncmp(older.text, "line 0000 fixture\n", 18));
+    assert(dprintf(fd, " complete\nnew\n") > 0);
+    assert(read_log_page(path, -1, latest.end, latest.token, &forward) == 0);
+    assert(forward.start == latest.end && !strcmp(forward.text, "unfinished complete\nnew\n"));
+    assert(read_log_page(path, -1, forward.end, latest.token, &older) == 0 && !older.text[0]);
+    assert(ftruncate(fd, 0) == 0);
+    assert(dprintf(fd, "new generation\n") > 0);
+    assert(read_log_page(path, latest.start, -1, latest.token, &older) == 1);
+    assert(read_log_page(path, -1, 0, latest.token, &older) == 1);
+    close(fd);
+    unlink(path);
+
+    /* An archive page is still a sanitized, read-only log response. */
+    const char request[] = "GET /logs?page=1&source=daemon HTTP/1.1\r\n\r\n";
+    assert(write_file_atomic(LOG_PATH, "normal log entry\nTetheringPassphrase = old-fixture-key\n", 0600) == 0);
+    int pair[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    assert(write(pair[0], request, sizeof(request) - 1) == (ssize_t)(sizeof(request) - 1));
+    http_handle(pair[1]);
+    char response[1024] = "";
+    assert(read(pair[0], response, sizeof(response) - 1) > 0);
+    close(pair[0]);
+    assert(strstr(response, "HTTP/1.1 200") && strstr(response, "normal log entry") && strstr(response, "\"token\":"));
+    assert(!strstr(response, "old-fixture-key"));
+    unlink(LOG_PATH);
+
+    const char *sources[] = { "wpp", "relay" };
+    const char *paths[] = { AA_WIP_LOG_DIR "/wpp.log", AA_WIP_LOG_DIR "/tcp-relay.log" };
+    for (size_t i = 0; i < 2; i++) {
+        char aa_request[100];
+        int len = snprintf(aa_request, sizeof aa_request,
+                           "GET /logs?page=1&source=%s HTTP/1.1\r\n\r\n", sources[i]);
+        assert(write_file_atomic(paths[i], sources[i], 0600) == 0);
+        fd = open(paths[i], O_WRONLY | O_APPEND);
+        assert(fd >= 0 && write(fd, " event=fixture\n", 15) == 15);
+        close(fd);
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+        assert(write(pair[0], aa_request, (size_t)len) == len);
+        http_handle(pair[1]);
+        memset(response, 0, sizeof response);
+        assert(read(pair[0], response, sizeof(response) - 1) > 0);
+        close(pair[0]);
+        assert(strstr(response, "HTTP/1.1 200") && strstr(response, "event=fixture") &&
+               strstr(response, sources[i]));
+        unlink(paths[i]);
+    }
+
+    off_t offset = -1;
+    assert(log_offset("123", &offset) && offset == 123);
+    assert(!log_offset("-1", &offset) && !log_offset("9999999999999999999999", &offset));
+}
+
+static void test_ap_client_list(void)
+{
+    int count = -1;
+    bool truncated = true;
+    char list[64];
+    station_dump_reply = "Station aa:bb:cc:dd:ee:ff (on wlan0)\n"
+                         "    inactive time: 10 ms\n"
+                         "Station 12:34:56:78:9a:bc (on wlan0)\n";
+    fail_station_dump = false;
+    assert(ap_clients(&count, list, sizeof(list), &truncated));
+    assert(count == 2 && !truncated);
+    assert(!strcmp(list, "aa:bb:cc:dd:ee:ff,12:34:56:78:9a:bc"));
+
+    station_dump_reply = "";
+    assert(ap_clients(&count, list, sizeof(list), &truncated));
+    assert(count == 0 && list[0] == 0 && !truncated); /* measured empty */
+
+    station_dump_reply = "Station aa:bb:cc:dd:ee:ff (on wlan0)\n";
+    char short_list[8];
+    assert(ap_clients(&count, short_list, sizeof(short_list), &truncated));
+    assert(count == 1 && truncated && short_list[0] == 0);
+
+    station_dump_reply = "";
+    wl_assoc_reply = "assoclist aa:bb:cc:dd:ee:ff\nassoclist 12:34:56:78:9a:bc\n";
+    assert(ap_clients(&count, list, sizeof(list), &truncated));
+    assert(count == 2 && !strcmp(list, "aa:bb:cc:dd:ee:ff,12:34:56:78:9a:bc"));
+
+    fail_station_dump = true;
+    assert(ap_clients(&count, list, sizeof(list), &truncated) && count == 2);
+    wl_assoc_reply = "wl: unsupported\n";
+    assert(!ap_clients(&count, list, sizeof(list), &truncated));
+    assert(count == 0 && list[0] == 0); /* unavailable is not a measured zero */
+    wl_assoc_reply = "";
+    assert(ap_clients(&count, list, sizeof(list), &truncated) && count == 0);
+    wl_assoc_reply = NULL;
+    fail_station_dump = false;
+    station_dump_reply = NULL;
 }
 
 static void test_ap_states(void)
@@ -327,6 +451,21 @@ static void test_ap_states(void)
     collect_observation(&o);
     assert(!o.ap_on && !o.ip[0]);
     assert(!ssh_start() && strstr(g_last_msg, "role/address not ready"));
+    g_ap_station_fallback = true;
+    collect_observation(&o);
+    assert(!o.ap_on && o.ap.state == AP_ABSENT && !strcmp(o.ip, "192.0.2.10"));
+    assert(write_file_atomic(AA_RADIO_GUARD, "reserved", 0600) == 0);
+    const char request[] = "POST /mode?value=client HTTP/1.1\r\n\r\n";
+    int sockets[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+    assert(write(sockets[0], request, sizeof(request) - 1) == (ssize_t)(sizeof(request) - 1));
+    http_handle(sockets[1]);
+    char response[512] = "";
+    assert(read(sockets[0], response, sizeof(response) - 1) > 0);
+    close(sockets[0]);
+    assert(strstr(response, "HTTP/1.1 409") && g_cfg.mode == MODE_CARPLAY);
+    assert(!apply_mode_work(false));
+    unlink(AA_RADIO_GUARD);
 
     reset_ap_fixture(); ap_active = stuck_off = true; tether_field = 0;
     assert(!ap_stop());
@@ -418,6 +557,40 @@ static void test_ap_states(void)
     g_observed_ms = 0; g_ap_unready_ms = 0;
 }
 
+static void test_projection_diagnostics(void)
+{
+    char body[32768];
+    assert(projection_diagnostics("../../private", body, sizeof(body)) == 400);
+    assert(!strstr(body, "private"));
+    assert(mkdir(APP_DIR "/../aa", 0700) == 0);
+    assert(write_file_atomic(APP_DIR "/../aa/aa_bootstrap.log",
+        "rfcomm: event 1 (open) port=2 private-id\nwpp: sent start request (6 bytes) private-key\n"
+        "unknown secret-data\n", 0600) == 0);
+    assert(write_file_atomic(APP_DIR "/../aa/sessiond.log",
+        "aa_sessiond: TLS configuration rejected private-cert\n", 0600) == 0);
+    assert(projection_diagnostics("aa", body, sizeof(body)) == 200);
+    assert(strstr(body, "WPP start sent") && strstr(body, "TLS configuration rejected"));
+    assert(!strstr(body, "RFCOMM opened") && !strstr(body, "private") && !strstr(body, "secret"));
+    assert(projection_diagnostics("bt", body, sizeof(body)) == 200);
+    assert(strstr(body, "RFCOMM opened") && !strstr(body, "WPP start sent") && !strstr(body, "private"));
+    char log[] = "AppProjection: AOAP connected phone=private-id\nAA daemon: TLS started\n";
+    bool first = true;
+    snprintf(body, sizeof(body), "[");
+    projection_append_events(body, sizeof(body), "usb", log, &first);
+    assert(!strcmp(body, "[\"AppProjection: USB accessory event\""));
+
+    assert(!strcmp(projection_event("bt", "HFP connected peer=private-id"),
+                   "Vendor Bluetooth: hands-free connected"));
+    assert(mkdir(APP_DIR "/usb", 0700) == 0);
+    assert(mkdir(APP_DIR "/usb/1-1", 0700) == 0);
+    assert(write_file_atomic(APP_DIR "/usb/1-1/idVendor", "18d1\n", 0600) == 0);
+    assert(write_file_atomic(APP_DIR "/usb/1-1/idProduct", "2d02\n", 0600) == 0);
+    assert(!projection_usb_accessory(APP_DIR "/usb"));
+    assert(write_file_atomic(APP_DIR "/usb/1-1/idProduct", "2d00\n", 0600) == 0);
+    assert(projection_usb_accessory(APP_DIR "/usb"));
+    puts("PASS: Projection diagnostics separate transports and suppress raw fields");
+}
+
 int main(int argc, char **argv)
 {
     (void)argc;
@@ -431,9 +604,12 @@ int main(int argc, char **argv)
     if (!strcmp(base ? base + 1 : argv[0], "supplicantmanager")) { for (;;) pause(); }
     mkdir(APP_DIR, 0700);
     config_defaults();
+    test_projection_diagnostics();
     g_log_stderr = false;
     signal(SIGTERM, on_signal); signal(SIGPIPE, SIG_IGN);
     test_command = mock_command;
+    test_ap_client_list();
+    test_log_paging();
     pid_t oem = fork();
     if (oem == 0) { execlp("supplicantmanager", "supplicantmanager", (char *)NULL); _exit(127); }
     assert(oem > 0);
@@ -572,9 +748,18 @@ int main(int argc, char **argv)
     g_cfg.mode = MODE_CARPLAY; g_cfg.wlan_on = true;
     g_observed.gen = g_apply_gen; g_observed_ms = now_ms();
     g_observed.ap_on = g_observed.carplay_svc = g_observed.mdns_svc = true;
+    g_observed.clients_known = true;
+    g_observed.clients = 1;
+    str_copy(g_observed.client_list, sizeof(g_observed.client_list), "aa:bb:cc:dd:ee:ff");
+    g_observed.clients_truncated = false;
     char status[8192];
     commands = 0; build_status(status, sizeof(status));
     assert(commands == 0 && strstr(status, "\"carplay_ready\":true"));
+    assert(strstr(status, "\"ap_clients\":1"));
+    assert(strstr(status, "\"ap_clients_known\":true"));
+    assert(strstr(status, "\"ap_max_clients\":2"));
+    assert(strstr(status, "\"ap_client_list\":\"aa:bb:cc:dd:ee:ff\""));
+    assert(strstr(status, "\"ap_client_list_truncated\":false"));
     g_observed_ms -= 16000;
     build_status(status, sizeof(status));
     assert(strstr(status, "\"carplay_ready\":false") && strstr(status, "\"observations_fresh\":false"));

@@ -21,7 +21,7 @@ locks = {
 assert hashlib.sha256(stock).hexdigest() == locks["MDNSD_STOCK_SHA256"]
 assert patch(stock, locks) == data
 assert data[0x43C2:0x43C7] == b"\x90" * 5
-with tempfile.TemporaryDirectory(prefix="mdns-pin-", dir="/tmp/opencode") as d:
+with tempfile.TemporaryDirectory(prefix="mdns-pin-") as d:
     source, output = Path(d) / "foreign", Path(d) / "output"
     source.write_bytes(b"foreign firmware")
     result = subprocess.run([sys.executable, str(ROOT / "scripts/patch_mdnsd.py"), str(source), str(output)], capture_output=True)

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  *
  * Offline tests for the nonblocking MFi helper client.  All network fixtures
- * are private first-party AF_UNIX sockets under /tmp/opencode.  No OEM code,
+ * are private first-party AF_UNIX sockets under the temp dir.  No OEM code,
  * helper binary, I2C, radio or real network is used.
  */
 
@@ -54,7 +54,7 @@ typedef struct {
 
 static bool fixture_open(fixture *fixture_out, const char *suffix)
 {
-    static const char prefix[] = "/tmp/opencode/cp-async-XXXXXX";
+    static const char prefix[] = "/tmp/cp-async-XXXXXX";
     struct sockaddr_un addr;
     size_t dir_len;
     size_t suffix_len;

@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-"""WiFi glyph: mint + soft glow, matching the Ambience/Fake-engine set."""
+"""Mint-gradient Wi-Fi and phone-projection launcher glyphs."""
 from PIL import Image, ImageDraw, ImageFilter
 import os
 
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                     "artifacts", "assets", "wifi")
-MINT = (104, 236, 222)
-DIM = (120, 140, 140)
+MINT_TOP = (196, 255, 242)
+MINT_BOTTOM = (28, 166, 146)
+MINT_GLOW = (96, 230, 210)
+DIM_TOP = (150, 178, 174)
+DIM_BOTTOM = (64, 92, 92)
+DIM_GLOW = (80, 110, 108)
+SIZE = (198, 198)
 
 
 def glow(img, color, blur=5, alpha=110):
@@ -18,29 +23,49 @@ def glow(img, color, blur=5, alpha=110):
     return Image.alpha_composite(layer, img)
 
 
-def make(color):
-    im = Image.new("RGBA", (99, 99), (0, 0, 0, 0))
+def gradient(top, bottom):
+    im = Image.new("RGBA", SIZE, (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.ellipse((44, 66, 55, 77), fill=color)
-    d.arc((27, 48, 72, 93), 225, 315, fill=color, width=7)
-    d.arc((17, 33, 82, 98), 225, 315, fill=color, width=7)
-    d.arc((7, 18, 92, 103), 225, 315, fill=color, width=7)
+    for y in range(SIZE[1]):
+        t = y / (SIZE[1] - 1)
+        color = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
+        d.line((0, y, SIZE[0], y), fill=(*color, 255))
     return im
 
 
-def make_projection(color):
-    """Phone projection: a screen with the AA/CarPlay cast arrow."""
-    im = Image.new("RGBA", (99, 99), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle((10, 24, 89, 70), radius=8, outline=color, width=6)
-    d.polygon((40, 38, 62, 47, 40, 56), fill=color)
-    d.line((30, 80, 69, 80), fill=color, width=6)
+def wifi_mask():
+    mask = Image.new("L", SIZE, 0)
+    d = ImageDraw.Draw(mask)
+    d.ellipse((87, 139, 111, 163), fill=255)
+    d.arc((59, 102, 139, 182), 220, 320, fill=255, width=12)
+    d.arc((34, 76, 164, 206), 220, 320, fill=255, width=12)
+    d.arc((9, 50, 189, 230), 220, 320, fill=255, width=12)
+    return mask
+
+
+def projection_mask():
+    mask = Image.new("L", SIZE, 0)
+    d = ImageDraw.Draw(mask)
+    d.rounded_rectangle((48, 12, 150, 186), radius=22, outline=255, width=10)
+    d.rounded_rectangle((62, 34, 136, 145), radius=6, outline=255, width=6)
+    d.polygon((83, 66, 121, 89, 83, 112), fill=255)
+    d.rounded_rectangle((88, 158, 110, 164), radius=3, fill=255)
+    return mask
+
+
+def glyph(mask, top, bottom):
+    im = Image.new("RGBA", SIZE, (0, 0, 0, 0))
+    im.paste(gradient(top, bottom), (0, 0), mask)
     return im
 
 
 os.makedirs(OUT, exist_ok=True)
-glow(make((*MINT, 255)), MINT).save(os.path.join(OUT, "wifi_icon_n.png"))
-glow(make((*DIM, 255)), DIM, alpha=60).save(os.path.join(OUT, "wifi_icon_d.png"))
-glow(make_projection((*MINT, 255)), MINT).save(os.path.join(OUT, "projection_icon_n.png"))
-glow(make_projection((*DIM, 255)), DIM, alpha=60).save(os.path.join(OUT, "projection_icon_d.png"))
+glow(glyph(wifi_mask(), MINT_TOP, MINT_BOTTOM), MINT_GLOW).save(
+    os.path.join(OUT, "wifi_icon_n.png"))
+glow(glyph(wifi_mask(), DIM_TOP, DIM_BOTTOM), DIM_GLOW, alpha=60).save(
+    os.path.join(OUT, "wifi_icon_d.png"))
+glow(glyph(projection_mask(), MINT_TOP, MINT_BOTTOM), MINT_GLOW).save(
+    os.path.join(OUT, "projection_icon_n.png"))
+glow(glyph(projection_mask(), DIM_TOP, DIM_BOTTOM), DIM_GLOW, alpha=60).save(
+    os.path.join(OUT, "projection_icon_d.png"))
 print("wrote", OUT)

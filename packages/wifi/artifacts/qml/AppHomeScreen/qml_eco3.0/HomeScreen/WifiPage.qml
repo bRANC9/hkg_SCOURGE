@@ -14,6 +14,9 @@ Item {
 
     signal closed()
 
+    // The launcher has a separate Projection page; legacy tiles keep these controls.
+    property bool launcherManaged: false
+
     // ---- overlay / foreground ownership ------------------------------
     // The page owns its visibility: callers use open()/close(), never
     // .visible.  Never paint while another app owns the Wayland surface,
@@ -136,9 +139,15 @@ Item {
         homeMonitor = d.monitor === true
     }
 
-    // Live log console on the right; only wide (1920) layouts have room.
-    readonly property bool showConsole: width >= 1700
+    readonly property bool showConsole: currentTab === 6
     property string consoleSource: "daemon"
+    property bool consoleErrorsOnly: false
+    property bool consoleBusy: false
+    property int consoleRequest: 0
+    property double consoleStart: -1
+    property double consoleEnd: -1
+    property string consoleToken: ""
+    property string consoleNote: ""
 
     // ---- daemon state -------------------------------------------------
     property bool serviceOk: false
@@ -164,23 +173,33 @@ Item {
     // What the daemon says this AP is for.  One author for the answer ("what does
     // this AP actually do"): the daemon writes ap_role/ap_role_note, the page only
     // renders them, so the two can never describe different products.
-    property string apRole: "carplay"
+    property string apRole: ""
     property string apRoleNote: ""
     // Why the AP is not up (daemon ap_fail_reason): a dead apply worker and a
     // vendor-refused tether look identical on screen otherwise.
     property string apFailReason: ""
     property string apDhcpPool: "10.42.0.1 .10-.200"
     property int apDhcpLeases: 0
+    property int apMaxClients: 2
+    property bool apClientsKnown: false
+    property string apClientList: ""
+    property bool apClientListTruncated: false
     readonly property bool aaBandMismatch: apPurpose === "aa" && carplayBand !== 2
     function apMethodText() {
         return (apMethod === "tether" ? "ConnMan tether" : "static") +
                "   \u00b7   DHCP " + apDhcpPool +
                (apActive ? "   \u00b7   " + apDhcpLeases + " lease(s)" : "")
     }
-    function apVerdictText() {
-        if (apPurpose !== "aa") return ""
-        if (aaBandMismatch) return "Android Auto needs 5 GHz - the phone will not join this AP"
-        return apActive ? "Android Auto AP on 5 GHz" : "Android Auto AP is not running"
+    function apRunningFor(role) {
+        return observationsFresh && apActive && apRole === role
+    }
+    function apClientText(role) {
+        if (!observationsFresh) return "Clients: checking…"
+        if (!apRunningFor(role)) return "Clients: AP not active"
+        if (!apClientsKnown) return "Clients: status unavailable"
+        var macs = apClientList.length ? apClientList.split(",").join(", ") : "none"
+        if (apClientListTruncated) macs += ", …"
+        return "Clients: " + apClients + "/" + apMaxClients + " · " + macs
     }
     property string apSsid: ""
     property int apClients: 0
@@ -258,7 +277,11 @@ Item {
         signalLevel = d.signal
         apActive = d.ap_active
         apSsid = d.ap_ssid
-        apClients = d.ap_clients
+        if (d.ap_clients !== undefined) apClients = d.ap_clients
+        if (d.ap_clients_known !== undefined) apClientsKnown = d.ap_clients_known === true
+        if (d.ap_client_list !== undefined) apClientList = "" + d.ap_client_list
+        if (d.ap_client_list_truncated !== undefined) apClientListTruncated = d.ap_client_list_truncated === true
+        if (d.ap_max_clients !== undefined) apMaxClients = d.ap_max_clients
         carplayReady = d.carplay_ready
         if (d.vbt_needs_reboot !== undefined) vbtNeedsReboot = d.vbt_needs_reboot === true
         carplayIe = d.carplay_ie === true
@@ -432,64 +455,85 @@ Item {
         xhr.send()
     }
 
-    function logUrl() {
-        if (logSource === "install") return "/install?source=wifi"
-        if (logSource === "stages") return "/install?source=stages"
-        if (logSource === "battery" || logSource === "tweaks" || logSource === "root")
-            return "/install?source=" + logSource
-        return "/logs?source=" + logSource
-    }
-    function cycleLogSource() {
-        var i = logSources.indexOf(logSource)
-        logSource = logSources[(i + 1) % logSources.length]
+    function openConsole() {
+        currentTab = 6
         refreshConsole()
     }
 
-    // Installer logs are plain files, and the loader writes /rw_data/combo/combo.log
-    // from its first second - long before any of our daemons runs.  Reading them
-    // through file:// is what makes the popup live from the very beginning.
-    function fileLogPath() {
-        if (logSource === "root") return "file:///rw_data/combo/combo.log"
-        if (logSource === "stages") return "file:///rw_data/combo/stages.log"
-        if (logSource === "battery") return "file:///rw_data/battery/install.log"
-        if (logSource === "tweaks") return "file:///rw_data/tweaks/install.log"
-        if (logSource === "install") return "file:///rw_data/wifi/install.log"
-        return ""
-    }
-
-    function showLines(t) {
-        // Keep the tail: QML cannot seek, so a big log is sliced after the read.
-        if (t.length > 200000) t = t.substring(t.length - 200000)
-        var lines = t.split("\n")
-        var start = Math.max(0, lines.length - 40)
+    function setConsoleSource(source, errorsOnly) {
+        consoleRequest++
+        consoleBusy = false
+        consoleSource = source
+        consoleErrorsOnly = errorsOnly
+        consoleStart = -1
+        consoleEnd = -1
+        consoleToken = ""
+        consoleNote = ""
         consoleModel.clear()
-        for (var i = start; i < lines.length; i++) {
-            if (lines[i].length > 0)
-                consoleModel.append({ line: lines[i] })
-        }
+        refreshConsole()
     }
 
     function refreshConsole() {
-        // The activity popup renders the same model, so refreshing must not depend
-        // on the right-hand console being open.
-        if (!showConsole) return
-        var filePath = ""
+        if (!showConsole || consoleBusy || consoleView.moving || (consoleEnd >= 0 && !consoleView.atYEnd)) return
+        requestConsolePage(consoleEnd < 0 ? "latest" : "after")
+    }
+
+    function loadOlderConsole() {
+        if (consoleStart > 0) requestConsolePage("before")
+    }
+
+    function requestConsolePage(direction) {
+        if (consoleBusy || !showConsole) return
+        var url = daemonBase + "/logs?page=1&source=" + consoleSource
+        if (direction === "before") url += "&before=" + consoleStart + "&token=" + consoleToken
+        if (direction === "after") url += "&after=" + consoleEnd + "&token=" + consoleToken
+        var serial = ++consoleRequest
+        consoleBusy = true
         var xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function() {
-            if (xhr.readyState !== XMLHttpRequest.DONE) return
-            if (xhr.status !== 200 && xhr.status !== 0) return
-            var body = xhr.responseText || ""
-            if (filePath !== "") { showLines(body); return }
+            if (xhr.readyState !== XMLHttpRequest.DONE || serial !== consoleRequest) return
+            consoleBusy = false
+            if (xhr.status === 409) {
+                if (direction === "after" && consoleView.atYEnd) {
+                    requestConsolePage("latest")
+                } else {
+                    consoleNote = "Log rotated. Tap Latest to reload."
+                    consoleStart = 0
+                }
+                return
+            }
+            if (xhr.status !== 200) { consoleNote = "Log unavailable"; return }
             try {
-                var d = JSON.parse(body)
-                showLines(d.log || "")
-            } catch (e) {}
+                var d = JSON.parse(xhr.responseText)
+                if (typeof d.start !== "number" || typeof d.end !== "number" || !d.token) {
+                    consoleNote = "Log history requires an updated Wi-Fi daemon"
+                    return
+                }
+                var follow = consoleView.atYEnd && !consoleView.moving
+                var anchor = direction === "before" ? Math.max(0, consoleView.indexAt(1, consoleView.contentY + 1)) : 0
+                var lines = (d.log || "").split("\n")
+                var inserted = 0
+                if (direction === "latest") consoleModel.clear()
+                for (var n = 0; n < lines.length; n++) {
+                    if (!lines[n] || (consoleErrorsOnly && !/error|failed|failure|timeout|fatal|denied|result=(?!ok\b)/i.test(lines[n]))) continue
+                    if (direction === "before") consoleModel.insert(inserted++, { line: lines[n] })
+                    else consoleModel.append({ line: lines[n] })
+                }
+                if (direction !== "after") consoleStart = d.start
+                if (direction !== "before") consoleEnd = d.end
+                consoleToken = d.token
+                consoleNote = consoleStart === 0
+                    ? (consoleModel.count ? "Start of retained log" : "No matching log entries")
+                    : "Scroll to the top for older entries"
+                if (direction === "before" && inserted && consoleModel.count > inserted) {
+                    consoleView.forceLayout()
+                    consoleView.positionViewAtIndex(anchor + inserted, ListView.Beginning)
+                } else if (direction === "latest" || (direction === "after" && follow)) {
+                    consoleView.positionViewAtEnd()
+                }
+            } catch (e) { consoleNote = "Could not read log page" }
         }
-        if (filePath !== "") {
-            xhr.open("GET", filePath)
-        } else {
-            xhr.open("GET", daemonBase + "/logs?source=" + consoleSource)
-        }
+        xhr.open("GET", url)
         xhr.send()
     }
 
@@ -607,6 +651,12 @@ Item {
         else if (role === "plain") url += "&channel=6"
         else url += "&channel=" + carplayChannel
         post(url)
+    }
+
+    // A user-selected AP/Off role may cancel a stalled client join; a second
+    // station request still waits for the current apply to avoid radio contention.
+    function canSelectAp() {
+        return !applying || mode === "client"
     }
 
     function apSelected(role) {
@@ -771,12 +821,11 @@ Item {
     Item {
         id: content
         z: 2
-        width: root.showConsole ? root.width - 436 - 16 - 20
-                 : Math.min(1520, Math.max(1180, root.width - 100))
+        width: Math.min(1520, Math.max(1180, root.width - 100))
         height: root.height
         property int columnGap: 40
         property int columnWidth: (width - columnGap) / 2
-        x: root.showConsole ? 16 : (root.width - width) / 2
+        x: (root.width - width) / 2
 
         Image {
             id: headerIcon
@@ -802,7 +851,7 @@ Item {
             id: subtitle
             x: 138
             y: 72
-            text: "WLAN \u00b7 Wireless CarPlay \u00b7 SSH"
+            text: "Wi-Fi \u00b7 CarPlay \u00b7 AA test \u00b7 SSH"
             font.pixelSize: 22
             color: "#9A9A9A"
         }
@@ -814,26 +863,22 @@ Item {
             y: 110
             spacing: 10
 
-            // Tab widths are sized so the five tabs AND the page-level action row
-            // fit on one line: at 190/170 the fifth tab sat exactly under Import
-            // USB, which is why "Android Auto" was unreachable on the car.
-            // The five tabs end at 780 (130+130+180+110+190 + 4*10). Keep the action
-            // row right-aligned with a 44px trailing margin at the 1280px baseline.
+            // Six tabs end at 780px, leaving room for the shared action row.
             WifiButton {
-                width: 130
+                width: 110
                 label: "Status"
                 selected: root.currentTab === 0
                 onClicked: root.currentTab = 0
             }
             WifiButton {
-                width: 130
+                width: 110
                 label: "Client"
                 selected: root.currentTab === 1
                 onClicked: root.currentTab = 1
             }
             WifiButton {
-                width: 180
-                label: "CarPlay AP"
+                width: 150
+                label: "CarPlay"
                 selected: root.currentTab === 2
                 onClicked: root.currentTab = 2
             }
@@ -844,10 +889,16 @@ Item {
                 onClicked: root.currentTab = 3
             }
             WifiButton {
-                width: 190
-                label: "Android Auto"
+                width: 130
+                label: "AA test"
                 selected: root.currentTab === 4
                 onClicked: { root.currentTab = 4; root.aaCheck() }
+            }
+            WifiButton {
+                width: 120
+                label: "AP"
+                selected: root.currentTab === 5
+                onClicked: root.currentTab = 5
             }
         }
 
@@ -867,9 +918,9 @@ Item {
             }
             WifiButton {
                 width: 96
-                label: "Save logs"
-                buttonEnabled: root.serviceOk
-                onClicked: root.post("/logs/dump")
+                label: "Logs"
+                selected: root.showConsole
+                onClicked: root.openConsole()
             }
             WifiButton {
                 width: 120
@@ -963,7 +1014,11 @@ Item {
                 QText {
                     x: 28
                     y: 100
-                    text: "IP " + root.ipText()
+                    width: parent.width - 56
+                    elide: Text.ElideRight
+                    text: "IP " + root.ipText() + "   ·   SSH " +
+                          (!root.serviceOk || !root.observationsFresh ? "status unknown" :
+                           root.sshActive ? "listening :" + root.sshPort : "stopped")
                     font.pixelSize: 18
                     color: "#7A7A7A"
                 }
@@ -985,9 +1040,8 @@ Item {
                     width: 110
                     label: root.applying ? "Apply fut\u2026" : "Client"
                     selected: root.mode === "client" && root.wlanOn
-                    // A mode change waits for the running apply; tapping again would
-                    // only queue behind it, so the button is disabled until the
-                    // daemon reports applying=false (2026-11-30).
+                    // A second station join waits, but the AP and Off controls may
+                    // supersede a client join that is stuck at startup.
                     buttonEnabled: root.serviceOk && !root.applying
                     onClicked: root.post("/mode?value=client")
                 }
@@ -997,25 +1051,27 @@ Item {
               // once, 2026-11-24).
               WifiButton {
                     width: 140
-                    label: root.applying ? "Apply fut\u2026" : "CarPlay AP"
+                    label: root.applying && root.mode === "client" ? "Switch to AP" :
+                           root.applying ? "Apply fut\u2026" : "CarPlay AP"
                     selected: root.apSelected("carplay")
-                    buttonEnabled: root.serviceOk && !root.applying
+                    buttonEnabled: root.canSelectAp()
                     onClicked: root.startAp("carplay")
                 }
                 WifiButton {
-                  width: 120
-                  label: root.apSelected("aa") && root.apActive ? "AA AP (on)" : "AA AP"
+                  width: 150
+                  label: root.applying && root.mode === "client" ? "Switch to AA AP" :
+                         root.apSelected("aa") && root.apActive ? "AA AP (on)" : "AA AP"
                   selected: root.apSelected("aa")
                   // Not gated on serviceOk: starting the AP is how a stuck stack
                   // is recovered, and the verdict line reports the real outcome.
-                  buttonEnabled: !root.applying
+                  buttonEnabled: root.canSelectAp()
                   onClicked: root.startAp("aa")
               }
               WifiButton {
                     width: 120
                     label: "Plain AP"
                     selected: root.apSelected("plain")
-                    buttonEnabled: !root.applying
+                    buttonEnabled: root.canSelectAp()
                     onClicked: root.startAp("plain")
               }
               // Bluetooth pairing window, WLAN-neutral: the wireless-AA bootstrap
@@ -1110,7 +1166,8 @@ Item {
                     x: 24
                     y: 44
                     text: root.apActive
-                          ? (root.apSsid + "  \u00b7  " + root.apClients + " client(s)")
+                          ? (root.apSsid + "  \u00b7  " + (root.apClientsKnown
+                               ? root.apClients + " client(s)" : "client count unavailable"))
                           : "Not running"
                     font.pixelSize: 24
                     color: root.apActive ? "#4CAF50" : "#FFFFFF"
@@ -1295,7 +1352,7 @@ Item {
                 QText {
                     x: 24
                     y: 10
-                    text: "Scan results"
+                    text: "Nearby Wi-Fi networks"
                     font.pixelSize: 24
                     color: "#9A9A9A"
                 }
@@ -1528,6 +1585,118 @@ Item {
             }
           }
 
+          // ================= SHARED AP ================================
+          Item {
+            id: apTab
+            x: 0
+            y: 170
+            width: content.width
+            height: 450
+            visible: root.currentTab === 5
+
+            Rectangle {
+                x: 0
+                y: 0
+                width: content.width
+                height: 370
+                radius: 14
+                color: "#1B1B1B"
+                border.color: "#333333"
+                border.width: 1
+
+                QText {
+                    x: 24
+                    y: 16
+                    text: "Shared Wi-Fi access point"
+                    font.pixelSize: 28
+                    color: "#9A9A9A"
+                }
+                QText {
+                    x: 24
+                    y: 58
+                    text: root.observationsFresh && root.apActive ? root.apSsid : (root.observationsFresh ? "AP not active" : "Checking AP…")
+                    font.pixelSize: 40
+                    textBold: true
+                    color: "#FFFFFF"
+                    width: parent.width - 48
+                    elide: Text.ElideRight
+                }
+                QText {
+                    x: 24
+                    y: 112
+                    visible: root.observationsFresh && root.apActive
+                    text: "Key: " + (root.carplayPsk ? root.carplayPsk : "(not set)")
+                    font.pixelSize: 22
+                    color: "#7A7A7A"
+                }
+                QText {
+                    x: 24
+                    y: 142
+                    visible: root.observationsFresh && root.apActive
+                    text: "Band: " + root.bandText(root.carplayBand) +
+                          "   \u00b7   Channel: " + root.carplayChannel +
+                          "   \u00b7   Max clients: " + (root.apMaxClients)
+                    font.pixelSize: 21
+                    color: "#B0B0B0"
+                }
+                SLabel {
+                    x: 24
+                    y: 168
+                    width: parent.width - 48
+                    visible: root.observationsFresh && root.apActive
+                    text: root.apBssid.length ? ("BSSID: " + root.apBssid) : "BSSID: (not read)"
+                    fontSize: 18
+                    elide: Text.ElideRight
+                    textColor: root.apBssid.length ? "#7A7A7A" : "#FFB300"
+                }
+                Flickable {
+                    x: 24
+                    y: 222
+                    width: parent.width - 48
+                    height: 66
+                    clip: true
+                    contentHeight: clientListText.implicitHeight
+                    flickableDirection: Flickable.VerticalFlick
+
+                    QText {
+                        id: clientListText
+                        width: parent.width
+                        text: root.apClientText(root.apRole)
+                        font.pixelSize: 18
+                        wrapMode: Text.Wrap
+                        color: root.apClientsKnown ? "#B0B0B0" : "#FFB300"
+                    }
+                }
+                QText {
+                    x: 24
+                    y: 194
+                    text: root.observationsFresh && root.apActive ? root.apMethodText() : ""
+                    font.pixelSize: 19
+                    color: "#7A7A7A"
+                }
+                // The daemon states what this AP is for (identity, band policy,
+                // services).  The page only renders it, so the label can never
+                // promise a different product than the one being started.
+                SStatusLine {
+                    x: 24
+                    y: 304
+                    width: parent.width - 48
+                    visible: root.mode === "carplay" && root.apRoleNote.length > 0
+                    text: root.modeText() + " · " + root.apRoleNote
+                }
+                // Only shown when the AP is not up.
+                SStatusLine {
+                    x: 24
+                    y: 336
+                    width: parent.width - 48
+                    visible: root.mode === "carplay" && root.apFailReason.length > 0
+                             && !root.apActive
+                    text: "AP error: " + root.apFailReason
+                    textColor: "#FF7043"
+                }
+            }
+          }
+
           // ================= CARPLAY ===================================
           Item {
             id: carplayTab
@@ -1541,7 +1710,7 @@ Item {
                 x: 0
                 y: 0
                 width: content.columnWidth
-                height: 286
+                height: 240
                 radius: 14
                 color: "#1B1B1B"
                 border.color: "#333333"
@@ -1550,90 +1719,26 @@ Item {
                 QText {
                     x: 24
                     y: 16
-                    text: "Access point"
+                    text: "CarPlay access point"
                     font.pixelSize: 28
                     color: "#9A9A9A"
                 }
                 QText {
                     x: 24
-                    y: 58
-                    text: root.carplaySsid
-                    font.pixelSize: 40
-                    textBold: true
+                    y: 68
+                    width: content.columnWidth - 50
+                    text: root.apRunningFor("carplay") ? root.apSsid : "CarPlay AP not active"
+                    font.pixelSize: 28
                     color: "#FFFFFF"
-                    width: content.columnWidth - 50
                     elide: Text.ElideRight
                 }
-                QText {
+                WifiButton {
                     x: 24
-                    y: 112
-                    text: "Key: " + (root.carplayPsk ? root.carplayPsk : "(not set)")
-                    font.pixelSize: 22
-                    color: "#7A7A7A"
+                    y: 146
+                    width: 220
+                    label: "AP network details"
+                    onClicked: root.currentTab = 5
                 }
-                QText {
-                    x: 24
-                    y: 142
-                    text: "Band: " + root.bandText(root.carplayBand) +
-                          "   \u00b7   Channel: " + root.carplayChannel +
-                          "   \u00b7   Max clients: " + (root.apActive ? root.apClients : 2)
-                    font.pixelSize: 21
-                    color: "#B0B0B0"
-                }
-                SLabel {
-                    x: 24
-                    y: 168
-                    width: content.columnWidth - 50
-                    text: root.apBssid.length ? ("BSSID: " + root.apBssid) : "BSSID: (not read)"
-                    fontSize: 18
-                    elide: Text.ElideRight
-                    textColor: root.apBssid.length ? "#7A7A7A" : "#FFB300"
-                }
-                QText {
-                    x: 24
-                    y: 194
-                    text: root.apMethodText()
-                    font.pixelSize: 19
-                    color: "#7A7A7A"
-                }
-                QText {
-                    x: 24
-                    y: 194
-                    text: root.apActive ? "AP running" : "AP stopped"
-                    font.pixelSize: 22
-                    textBold: true
-                    color: root.apActive ? "#4CAF50" : "#FFB300"
-                }
-                SLabel {
-                    x: 24
-                    y: 218
-                    width: content.columnWidth - 50
-                    visible: root.apPurpose === "aa"
-                    text: root.apVerdictText()
-                    fontSize: 18
-                    elide: Text.ElideRight
-                    textColor: root.aaBandMismatch ? "#FF7043" : "#7A7A7A"
-                }
-                // The daemon states what this AP is for (identity, band policy,
-                // services).  The page only renders it, so the label can never
-                // promise a different product than the one being started.
-                SStatusLine {
-                    x: 24
-                    y: 248
-                    width: content.columnWidth - 50
-                    visible: root.mode === "carplay" && root.apRoleNote.length > 0
-                    text: root.apRoleNote
-                  }
-                  // Only shown when the AP is not up, so a healthy screen stays quiet.
-                SStatusLine {
-                    x: 24
-                    y: 272
-                    width: content.columnWidth - 50
-                    visible: root.mode === "carplay" && root.apFailReason.length > 0
-                             && !root.apActive
-                    text: "AP hiba: " + root.apFailReason
-                    textColor: "#FF7043"
-                  }
             }
 
             Rectangle {
@@ -1672,7 +1777,7 @@ Item {
                     y: 114
                     text: root.vbtNeedsReboot
                           ? "Reboot needed to apply the wireless CarPlay setting"
-                          : "Ready: " + (!root.observationsFresh ? "checking" : (root.carplayReady ? "yes" : "no"))
+                          : "Ready: " + (!root.observationsFresh ? "checking" : ((root.apRunningFor("carplay") && root.carplayReady) ? "yes" : "no"))
                     font.pixelSize: 24
                     color: root.vbtNeedsReboot ? "#FFB300" : (root.carplayReady ? "#4CAF50" : "#FFB300")
                 }
@@ -1711,20 +1816,20 @@ Item {
                 }
                 WifiButton {
                     width: 210
-                    label: "Stop pairing"
-                    buttonEnabled: root.serviceOk
+                    label: "Stop CarPlay pairing"
+                    buttonEnabled: root.serviceOk && root.apSelected("carplay")
                     onClicked: root.post("/carplay/pair/stop")
                 }
                 WifiButton {
                     width: 220
-                    label: "Restart stack"
-                    buttonEnabled: root.serviceOk
+                    label: "Restart CarPlay"
+                    buttonEnabled: root.serviceOk && root.apSelected("carplay")
                     onClicked: root.post("/carplay/restart")
                 }
                 WifiButton {
                     width: 170
-                    label: "Stop AP"
-                    buttonEnabled: root.serviceOk
+                    label: "Stop CarPlay AP"
+                    buttonEnabled: root.serviceOk && root.apSelected("carplay")
                     onClicked: root.post("/carplay/stop")
                 }
                 // Import USB is in the shared action row above.
@@ -1973,92 +2078,115 @@ Item {
 
     // ---- live log console (wide layouts) ---------------------------
     Rectangle {
-        id: consolePanel
-        visible: root.showConsole
-        x: root.width - 436
-        y: 20
-        width: 420
-        height: 600
-        radius: 12
-        color: "#0B0B0B"
-        border.color: "#333333"
-        border.width: 1
-        z: 5
+          id: consolePanel
+          visible: root.showConsole
+          y: 170
+          width: content.width
+          height: Math.min(450, content.height - y - 10)
+          radius: 14
+          color: "#151a20"
+          border.color: "#333333"
 
-        QText {
-            x: 16
-            y: 18
-            text: "Live log"
-            font.pixelSize: 22
-            color: "#9A9A9A"
-        }
+          QText {
+              x: 16
+              y: 12
+              text: "Daemon logs"
+              font.pixelSize: 24
+              color: "#FFFFFF"
+          }
+          Row {
+              x: 16
+              y: 52
+              spacing: 8
+              WifiButton {
+                  width: 120
+                  label: "Wi-Fi"
+                  selected: root.consoleSource === "daemon"
+                  onClicked: root.setConsoleSource("daemon", root.consoleErrorsOnly)
+              }
+              WifiButton {
+                  width: 150
+                  label: "Supplicant"
+                  selected: root.consoleSource === "wpa"
+                  onClicked: root.setConsoleSource("wpa", root.consoleErrorsOnly)
+              }
+              WifiButton {
+                  width: 100
+                  label: "SSH"
+                  selected: root.consoleSource === "ssh"
+                  onClicked: root.setConsoleSource("ssh", root.consoleErrorsOnly)
+              }
+              WifiButton {
+                  width: 100
+                  label: "WPP"
+                  selected: root.consoleSource === "wpp"
+                  onClicked: root.setConsoleSource("wpp", root.consoleErrorsOnly)
+              }
+              WifiButton {
+                  width: 120
+                  label: "TCP relay"
+                  selected: root.consoleSource === "relay"
+                  onClicked: root.setConsoleSource("relay", root.consoleErrorsOnly)
+              }
+              WifiButton {
+                  width: 140
+                  label: "Errors only"
+                  selected: root.consoleErrorsOnly
+                  onClicked: root.setConsoleSource(root.consoleSource, !root.consoleErrorsOnly)
+              }
+              WifiButton {
+                  width: 100
+                  label: "Older"
+                  buttonEnabled: root.consoleStart > 0 && !root.consoleBusy
+                  onClicked: root.loadOlderConsole()
+              }
+              WifiButton {
+                  width: 100
+                  label: "Latest"
+                  buttonEnabled: !root.consoleBusy
+                  onClicked: root.requestConsolePage("latest")
+              }
+              WifiButton {
+                  width: 130
+                  label: "Save logs"
+                  buttonEnabled: root.serviceOk
+                  onClicked: root.post("/logs/dump")
+              }
+          }
+          QText {
+              x: 16
+              y: 105
+              text: root.consoleBusy ? "Reading log…" : root.consoleNote
+              font.pixelSize: 16
+              color: "#9A9A9A"
+          }
+          ListView {
+              id: consoleView
+              anchors.fill: parent
+              anchors.topMargin: 134
+              anchors.bottomMargin: 12
+              anchors.leftMargin: 16
+              anchors.rightMargin: 16
+              clip: true
+              model: consoleModel
+              delegate: Item {
+                  width: consoleView.width
+                  height: logLine.implicitHeight + 6
+                  Text {
+                      id: logLine
+                      width: parent.width
+                      text: line
+                      textFormat: Text.PlainText
+                      font.pixelSize: 18
+                      color: "#D6E4DF"
+                      wrapMode: Text.WrapAnywhere
+                  }
+              }
+              onMovementEnded: if (atYBeginning) root.loadOlderConsole()
+          }
+      }
 
-        Row {
-            x: 16
-            y: 56
-            spacing: 8
-
-            WifiButton {
-                width: 130
-                height: 42
-                label: "Daemon"
-                selected: root.consoleSource === "daemon"
-                onClicked: { root.consoleSource = "daemon"; root.refreshConsole() }
-            }
-            WifiButton {
-                width: 150
-                height: 42
-                label: "Supplicant"
-                selected: root.consoleSource === "wpa"
-                onClicked: { root.consoleSource = "wpa"; root.refreshConsole() }
-            }
-            WifiButton {
-                width: 90
-                height: 42
-                label: "Dump"
-                onClicked: root.post("/logs/dump")
-            }
-        }
-
-        Rectangle {
-            x: 12
-            y: 104
-            width: 396
-            height: 484
-            radius: 8
-            color: "#050505"
-            border.color: "#222222"
-            border.width: 1
-            clip: true
-
-            ListView {
-                id: consoleView
-                anchors.fill: parent
-                anchors.margins: 10
-                clip: true
-                model: consoleModel
-                delegate: QText {
-                    width: consoleView.width
-                    text: line
-                    font.pixelSize: 13
-                    color: "#8FD18F"
-                    wrapMode: Text.WrapAnywhere
-                }
-                onCountChanged: positionViewAtEnd()
-                Component.onCompleted: positionViewAtEnd()
-            }
-
-            QText {
-                anchors.centerIn: parent
-                visible: consoleModel.count === 0
-                text: "(no log lines yet)"
-                font.pixelSize: 18
-                color: "#555555"
-            }
-        }
-    }
-
-        // ================= ANDROID AUTO ==============================
+          // ================= ANDROID AUTO ==============================
         // Same radio, second consumer: wireless AA needs the 5 GHz AP + DHCP we
         // already own, plus a Bluetooth RFCOMM bootstrap this unit cannot do (no
         // BlueZ, only the vendor vbtd).  The tab starts the neutral AP and shows
@@ -2087,14 +2215,14 @@ Item {
                 QText {
                     x: 24
                     y: 16
-                    text: "Android Auto access point"
+                    text: "Android Auto test AP"
                     font.pixelSize: 28
                     color: "#9A9A9A"
                 }
                 QText {
                     x: 24
                     y: 58
-                    text: root.aaApSsid !== "" ? root.aaApSsid : root.carplaySsid
+                    text: root.apRunningFor("aa") ? root.apSsid : "AA test AP not active"
                     font.pixelSize: 40
                     textBold: true
                     color: "#FFFFFF"
@@ -2103,36 +2231,22 @@ Item {
                 }
                 QText {
                     x: 24
-                    y: 112
-                    text: "Key: " + (root.carplayPsk ? root.carplayPsk : "(not set)")
+                    y: 118
+                    visible: root.aaBandMismatch
+                    text: "AA test AP requires 5 GHz"
                     font.pixelSize: 22
-                    color: "#7A7A7A"
+                    color: "#FFB300"
                 }
-                QText {
+                WifiButton {
                     x: 24
-                    y: 142
-                    text: "Band: " + root.bandText(root.carplayBand) +
-                          "   \u00b7   Channel: " + root.carplayChannel +
-                          "   \u00b7   Max clients: " + (root.apActive ? root.apClients : 2)
-                    font.pixelSize: 21
-                    color: "#B0B0B0"
-                }
-                QText {
-                    x: 24
-                    y: 176
-                    // "undefined" leaked into this line on the car (screenshot
-                    // 2026-11-26): the status field can be absent, and a missing
-                    // JSON member renders as that word, so test the value.
-                    text: (root.apActive ? "AP running" : "AP stopped")
-                          + (root.aaApIp && root.aaApIp !== "undefined"
-                             ? "   \u00b7   " + root.aaApIp : "")
-                    font.pixelSize: 24
-                    textBold: true
-                    color: root.apActive ? "#4CAF50" : "#FFB300"
+                    y: 160
+                    width: 220
+                    label: "AP network details"
+                    onClicked: root.currentTab = 5
                 }
             }
 
-            Rectangle {
+              Rectangle {
                 x: content.columnWidth + content.columnGap
                 y: 0
                 width: content.columnWidth
@@ -2170,8 +2284,8 @@ Item {
                 QText {
                     x: 24
                     y: 114
-                    text: "Ready: " + (!root.observationsFresh ? "checking"
-                                      : (root.aaApReady ? "yes" : "no"))
+                    text: "Test prerequisites: " + (!root.observationsFresh ? "checking"
+                                      : ((root.apRunningFor("aa") && root.aaApReady) ? "yes" : "no"))
                     font.pixelSize: 24
                     color: root.aaApReady ? "#4CAF50" : "#FFB300"
                 }
@@ -2179,9 +2293,8 @@ Item {
                     x: 24
                     y: 148
                     width: content.columnWidth - 50
-                    text: "Wireless AA needs two halves. The 5 GHz AP + DHCP half is here "
-                          + "(Android Auto AP button). The Bluetooth half - SDP record and "
-                          + "RFCOMM channel 8 bootstrap in vbtd - is not integrated yet."
+                    text: "Ready means AP + vendor SPP/RFCOMM APIs only; it does not "
+                          + "confirm that a phone session is connected."
                     font.pixelSize: 19
                     color: "#B0B0B0"
                     wrapMode: Text.WordWrap
@@ -2190,8 +2303,8 @@ Item {
                     x: 24
                     y: 196
                     width: content.columnWidth - 50
-                    text: "This page starts the AP only; no RFCOMM or Android Auto session is started. "
-                          + "Start it from the Status tab with the Android Auto AP button."
+                    text: "Use Phone Projection to choose Android Auto. Start AA AP below "
+                          + "only controls the 5 GHz access point."
                     font.pixelSize: 17
                     color: "#8FD18F"
                     wrapMode: Text.WordWrap
@@ -2205,22 +2318,26 @@ Item {
 
                   WifiButton {
                       width: 230
-                      label: "AA full not wired"
-                      buttonEnabled: false
+                      label: "Phone Projection"
+                      buttonEnabled: root.serviceOk
+                        // Send the same item event as the stock Phone Projection tile.
+                        // This item_ID is 502 in the HU SetupDB (item_pos 3).
+                        onClicked: QML_Handler.qmlSendEvtKey(
+                          HMIEVENTS.EVT_MAIN_LIST_ITEMCLICKED, 502)
                   }
                 WifiButton {
                     width: 170
-                    label: "Start AA AP"
+                    label: root.applying && root.mode === "client" ? "Switch to AA AP" : "Start AA AP"
                     selected: root.apSelected("aa")
-                    buttonEnabled: true
-                    // Same daemon action as the Status tab; the AA page owns the
-                    // radio half it can actually deliver today.
+                    buttonEnabled: root.canSelectAp()
+                    // Same daemon action as the Status tab; explicit AA mode can
+                    // supersede a boot-time client join.
                     onClicked: { root.startAp("aa"); root.aaCheck() }
                   }
                   WifiButton {
                     width: 170
-                    label: "Stop AP"
-                    buttonEnabled: true
+                    label: "Stop AA AP"
+                    buttonEnabled: root.serviceOk && root.apSelected("aa")
                     // /ap/stop, not /carplay/stop: the latter switches the radio OFF
                     // (mode=off + wlan_on=0) and left the unit unreachable after an AA
                     // test (measured 2026-11-26: mode=carplay, wlan_on=0, no address,
@@ -2302,7 +2419,7 @@ Item {
     ListModel { id: consoleModel }
 
     Timer {
-        // The right-hand console refreshes while it is open.
+        // Poll only while the log tab is visible.
         interval: 2000
         running: root.visible && root.showConsole
         repeat: true

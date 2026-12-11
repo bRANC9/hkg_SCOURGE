@@ -633,8 +633,7 @@ def inner(isolated: bool) -> int:
     if os.geteuid() == 0:
         subprocess.run(["ip", "link", "set", "lo", "up"], check=False,
                        capture_output=True)
-    with tempfile.TemporaryDirectory(prefix="wifi1b-dhcp-gates-",
-                                     dir="/tmp/opencode") as tmp:
+    with tempfile.TemporaryDirectory(prefix="wifi1b-dhcp-gates-") as tmp:
         tmp_path = Path(tmp)
         app = tmp_path / "app"
         app.mkdir()

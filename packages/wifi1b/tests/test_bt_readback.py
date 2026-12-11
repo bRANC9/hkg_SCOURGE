@@ -68,7 +68,7 @@ int main(void) {
     puts("PASS: vendor getters, BlueZ fallback, unknown state and both pairing directions");
 }
 '''
-with tempfile.TemporaryDirectory(prefix='wifi1b-bt-', dir='/tmp/opencode') as directory:
+with tempfile.TemporaryDirectory(prefix='wifi1b-bt-') as directory:
     path = Path(directory)
     (path / 'test.c').write_text(prefix + functions + checks)
     subprocess.run(['cc', '-Wall', '-Werror', '-Wno-unused-parameter', '-o', str(path / 'test'), str(path / 'test.c')], check=True)

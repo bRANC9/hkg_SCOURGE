@@ -978,12 +978,12 @@ static bool write_all(int fd, const uint8_t *data, size_t len)
 
 static void test_file_pins(void)
 {
-    char directory[] = "/tmp/opencode/cp-oem-receiver-XXXXXX";
+    char directory[] = "/tmp/cp-oem-receiver-XXXXXX";
     cp_oem_receiver_file_pin pin = { "fixture.bin",
                                      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" };
     size_t failed = 99u;
 
-    (void)mkdir("/tmp/opencode", 0700);    if (mkdtemp(directory) == NULL) {
+    /* /tmp always exists; the private mkdtemp() dir below is what matters */    if (mkdtemp(directory) == NULL) {
         CHECK(false, "mkdtemp fixture directory");
         return;
     }

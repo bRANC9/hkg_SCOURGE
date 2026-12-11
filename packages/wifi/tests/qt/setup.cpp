@@ -9,16 +9,17 @@ class Model : public QObject {
     Q_PROPERTY(bool isWideScr MEMBER wide NOTIFY isWideScrChanged)
     Q_PROPERTY(bool isAtOtherApp MEMBER other NOTIFY isAtOtherAppChanged)
     Q_PROPERTY(bool sysPopupShowing MEMBER popup NOTIFY sysPopupShowingChanged)
+    Q_PROPERTY(bool drivingRestriction MEMBER drivingRestriction NOTIFY drivingRestrictionChanged)
     Q_PROPERTY(bool requestHomeByPP MEMBER home NOTIFY requestHomeByPPChanged)
     Q_PROPERTY(int currentScreen MEMBER screen NOTIFY currentScreenChanged)
     Q_PROPERTY(int currentHomeAdvancedPageIdx MEMBER page NOTIFY currentHomeAdvancedPageIdxChanged)
 public:
-    bool wide = true, other = false, popup = false, home = false;
+    bool wide = true, other = false, popup = false, home = false, drivingRestriction = false;
     int screen = 0, page = 0;
 signals:
     void isWideScrChanged(); void isAtOtherAppChanged(); void sysPopupShowingChanged();
     void requestHomeByPPChanged(); void currentScreenChanged(); void currentHomeAdvancedPageIdxChanged();
-    void buttonBackClicked(); void switchToOtherApp();
+    void buttonBackClicked(); void switchToOtherApp(); void drivingRestrictionChanged();
 };
 
 class Constants : public QObject {

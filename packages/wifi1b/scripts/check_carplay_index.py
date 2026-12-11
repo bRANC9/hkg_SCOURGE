@@ -39,7 +39,7 @@ def main() -> int:
         parser.error(f"index tree {tree} differs from expected {args.expect_tree}")
     # Read from the frozen tree, not :path, so a concurrent index edit cannot
     # silently mix two snapshots. A changed index still invalidates the gate.
-    with tempfile.TemporaryDirectory(prefix="carplay-index-", dir="/tmp/opencode") as tmp:
+    with tempfile.TemporaryDirectory(prefix="carplay-index-") as tmp:
         root = Path(tmp)
         for path in FILES:
             destination = root / path
