@@ -1329,12 +1329,14 @@ static int find_service_any(const char *services, char *service, size_t service_
 /* config                                                              */
 /* ------------------------------------------------------------------ */
 
-/* Channels this firmware can actually beacon on: 2.4 GHz 1-14 and 5 GHz
- * 32-177. Anything else (e.g. the old UI default 36) is refused so a bad
- * value can never be persisted into config.conf. */
+/* Channels this firmware can actually beacon on (measured 2026-11-25):
+ * 2.4 GHz 1-13 and the 5 GHz UNII-3 set 149/153/157/161/165. Everything
+ * else (e.g. the old UI default 36) is refused so a bad value can never
+ * be persisted into config.conf and reach wl as "Bad Channel". */
 static bool valid_wifi_channel(int ch)
 {
-    return (ch >= 1 && ch <= 14) || (ch >= 32 && ch <= 177);
+    if (ch >= 1 && ch <= 13) return true;
+    return ch == 149 || ch == 153 || ch == 157 || ch == 161 || ch == 165;
 }
 
 static void config_defaults(void)
@@ -7952,7 +7954,7 @@ static void http_handle(int fd)
             int want_ch = atoi(ch);
             if (!valid_wifi_channel(want_ch)) {
                 code = 400;
-                snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"invalid channel (valid: 1-14, 32-177)\"}\n");
+                snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"invalid channel (valid: 1-13, 149, 153, 157, 161, 165)\"}\n");
                 goto ap_start_done2;
             }
         }

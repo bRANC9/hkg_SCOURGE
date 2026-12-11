@@ -16,6 +16,7 @@ Item {
 
     // The launcher has a separate Projection page; legacy tiles keep these controls.
     property bool launcherManaged: false
+    property bool showProjection: false
 
     // ---- overlay / foreground ownership ------------------------------
     // The page owns its visibility: callers use open()/close(), never
@@ -2351,6 +2352,12 @@ Item {
                     buttonEnabled: true
                     onClicked: root.aaCheck()
                 }
+                WifiButton {
+                    width: 250
+                    label: "Projection diagnostics"
+                    buttonEnabled: root.serviceOk
+                    onClicked: root.showProjection = true
+                }
             }
 
             SLabel {
@@ -2415,6 +2422,23 @@ Item {
             }
         }
 
+
+    // SCOURGE Projection diagnostics page (capture card lives there), hosted
+    // as an overlay from the AA tab - the launcher tile was removed, so this
+    // is its entry point now.
+    Loader {
+        id: projectionLoader
+        anchors.fill: parent
+        z: 50
+        active: root.showProjection
+        source: "ProjectionPage.qml"
+        onLoaded: { if (item && typeof item.open === "function") item.open() }
+    }
+    Connections {
+        target: projectionLoader.item
+        ignoreUnknownSignals: true
+        onGoHome: root.showProjection = false
+    }
 
     ListModel { id: consoleModel }
 

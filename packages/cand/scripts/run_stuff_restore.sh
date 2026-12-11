@@ -80,7 +80,12 @@ cand_remove_block() {
 # only clean undo is its own backup (marker removal cannot help there).
 card_done=none
 CARD_PATCHER="${CAND_CARD_PATCHER:-$PAYLOAD/lib/card_page.sh}"
-if [ -f "$ADV" ] && [ -f "$CARD_PATCHER" ]; then
+# The launcher now owns the hub card (single-source since the cand dedup):
+# never revert/delete it here - that would take the whole hub down with cand.
+if [ -f "$ADV" ] && grep -q "SCOURGE_LAUNCHER_CARD_260128" "$ADV" 2>/dev/null; then
+    card_done=kept-launcher
+    log "restore: launcher card present - hub card left untouched"
+elif [ -f "$ADV" ] && grep -q "CAND_CARD_260128" "$ADV" 2>/dev/null && [ -f "$CARD_PATCHER" ]; then
     if [ "$IO_OK" = 1 ]; then io_ensure_rw >> "$LOG" 2>&1 || true; fi
     if sh "$CARD_PATCHER" --file "$ADV" --backup-dir "$RW_DIR/qml-backup" \
             --revert >> "$LOG" 2>&1; then
@@ -89,6 +94,8 @@ if [ -f "$ADV" ] && [ -f "$CARD_PATCHER" ]; then
         card_done="failed (rc=$?)"
         log "restore: card revert failed"
     fi
+elif [ -f "$CARD_PATCHER" ]; then
+    card_done=none
 else
     card_done=no_patcher
 fi
@@ -125,8 +132,7 @@ rm -f "$SERVICE" 2>/dev/null || true
 systemctl daemon-reload >/dev/null 2>&1 || true
 
 rm -f "$QML_DIR/HomeScreen/CanPage.qml" 2>/dev/null || true
-rm -f "$QML_DIR/HomeScreen/ScourgeAppsPage.qml" 2>/dev/null || true
-rm -f "$QML_DIR/HomeScreen/ScourgeAppsRegistry.qml" 2>/dev/null || true
+# ScourgeAppsPage/Registry are launcher-owned hub files: never remove them here.
 rm -f "$QML_DIR/component/CanTile.qml" 2>/dev/null || true
 rm -f "$QML_DIR/component/SCanModel.qml" 2>/dev/null || true
 # The shared component set stays: other packages' pages use it.

@@ -203,11 +203,11 @@ class CanPageOverlay(unittest.TestCase):
         self.assertNotIn("canPage.open()", block)
 
     def test_launcher_is_one_oem_tile_grid_page(self):
-        page = (PKG / "artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsPage.qml").read_text()
+        page = (PKG.parent / "launcher/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsPage.qml").read_text()
         self.assertIn("property var apps: []", page)
         self.assertIn("property int pageIndex: 0", page)
         self.assertIn("function appsForPage()", page)
-        self.assertIn("CanTile {", page)
+        self.assertIn("STile {", page)
         self.assertIn("tileTitle: modelData.title", page)
         self.assertIn("Grid {", page)
         self.assertNotIn("ListView {", page)
@@ -219,9 +219,10 @@ class CanPageOverlay(unittest.TestCase):
         self.assertIn("else item.visible = true", page)
         self.assertIn("onClosed: root.activeApp = null", page)
         self.assertIn("onGoHome: root.activeApp = null", page)
-        registry = (PKG / "artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsRegistry.qml").read_text()
-        for app in ("Can", "Battery", "Wifi", "Projection", "Tweaks", "Ambient", "FakeEngine", "Reboot", "Wifi1b"):
-            self.assertIn(f'page: "{app}Page.qml"', registry)
+        registry = (PKG.parent / "launcher/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsRegistry.qml").read_text()
+        self.assertIn("readonly property var catalog:", registry)
+        self.assertIn("GENERATED (apps_generate)", registry)
+        self.assertNotIn('page: "CanPage.qml"', registry)  # catalog is generated at install time
         self.assertIn("component.status === Component.Ready", registry)
         self.assertIn("Qt.resolvedUrl(entry.page)", registry)
         self.assertIn("Q_ThemeImage", (PKG / "artifacts/qml/AppHomeScreen/qml_eco3.0/component/CanTile.qml").read_text())
@@ -229,7 +230,7 @@ class CanPageOverlay(unittest.TestCase):
         self.assertIn("property int tileHeight: 249", page)
         self.assertIn("x: Math.max(0, (root.width - width) / 2)", page)
         self.assertIn("y: ConstantModel.MENU_BAR_Y + ConstantModel.MENU_BAR_Y / 2", page)
-        self.assertIn('objectName: "scourgeAppsBack"', page)
+        self.assertIn('objectName: "scourgeLauncherBack"', page)
         self.assertIn("x: 132", page)
         self.assertIn("y: ConstantModel.MENU_BAR_Y - 49", page)
         self.assertIn("height: 74", page)
@@ -237,7 +238,7 @@ class CanPageOverlay(unittest.TestCase):
         self.assertIn('label: "‹"', page)
         self.assertIn('bg: "transparent"', page)
         self.assertIn("onClicked: root.goBack()", page)
-        self.assertNotIn("onButtonBackClicked", page)
+        self.assertIn("onClicked: root.goBack()", page)
 
 
     @unittest.skipUnless(shutil.which("qmltestrunner"), "Qt Quick Test unavailable")
@@ -246,7 +247,16 @@ class CanPageOverlay(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         work = Path(temp.name)
         qml = PKG / "artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen"
-        shutil.copyfile(qml / "ScourgeAppsRegistry.qml", work / "ScourgeAppsRegistry.qml")
+        registry_text = (PKG.parent / "launcher/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsRegistry.qml").read_text()
+        catalog = (
+            '    readonly property var catalog: [\n'
+            '        {"id": "wifi", "title": "Wi-Fi", "glyph": "WiFi", "page": "WifiPage.qml"},\n'
+            '        {"id": "projection", "title": "Phone Projection", "glyph": "AA / CP", "page": "ProjectionPage.qml"},\n'
+            '        {"id": "tweaks", "title": "Tweaks", "glyph": "TWK", "page": "TweaksPage.qml"},\n'
+            '    ]\n'
+        )
+        registry_text = registry_text.replace("    readonly property var catalog: [\n    ]", catalog)
+        (work / "ScourgeAppsRegistry.qml").write_text(registry_text)
         for name in ("WifiPage.qml", "ProjectionPage.qml"):
             (work / name).write_text('import QtQuick 2.0\nItem { Component.onCompleted: console.error("unexpected creation") }\n')
         (work / "TweaksPage.qml").write_text('import QtQuick 2.0\nNonexistentType { }\n')

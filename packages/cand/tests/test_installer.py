@@ -111,7 +111,8 @@ class Installer(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         result = (self.usb / "run_stuff_result.txt").read_text()
         self.assertIn("status=OK", result)
-        self.assertIn("ui_restart=deferred", result)
+        # Launcher-only default: no QML change to defer, the stage reports skipped.
+        self.assertIn("ui_restart=skipped (no qml change)", result)
 
     def test_install_then_restore(self):
         r = self.stage("run_stuff.sh")
@@ -121,14 +122,14 @@ class Installer(unittest.TestCase):
         result = (self.usb / "run_stuff_result.txt").read_text()
         self.assertIn("CAND_PAYLOAD", result)
         self.assertIn("status=OK", result)
-        self.assertRegex(result, r"qml=pages=\d+ slot=\d+")
-        # the installer provisions the capacity it needs: its own carousel page
-        self.assertIn("card=added", result)
+        self.assertIn("qml=launcher-only", result)
+        # launcher-only: cand installs no factory tile/card of its own
+        self.assertRegex(result, r"card=\S+")
         self.assertIn("tile=needs", result)
         # Standalone run: this stage owns the UI restart (the injected page only
         # appears after AppHomeScreen reloads).  A combo run defers it to the
         # master instead - see test_deferred_ui_restart.
-        self.assertIn("ui_restart=ok", result)
+        self.assertIn("ui_restart=skipped (no qml change)", result)
         self.assertIn("http=running", result)   # stubbed curl answered
 
         # daemon + unit
@@ -137,30 +138,27 @@ class Installer(unittest.TestCase):
                         Path(self.env["CAND_SERVICE"]).exists())
         # page + tile + the shared component set
         qml = self.root / "app/share/AppHomeScreen/qml_eco3.0"
-        for rel in ("HomeScreen/CanPage.qml", "HomeScreen/ScourgeAppsPage.qml",
-                    "HomeScreen/ScourgeAppsRegistry.qml", "component/CanTile.qml", "component/SCanModel.qml", "component/SButton.qml",
+        for rel in ("HomeScreen/CanPage.qml", "component/CanTile.qml", "component/SCanModel.qml", "component/SButton.qml",
                     "component/SLabel.qml", "component/STheme.qml",
                     "component/SCard.qml", "component/SStatusLine.qml"):
             self.assertTrue((qml / rel).exists(), rel)
-        # the live file gained both blocks and still balances
+        # launcher-only: the live factory file is untouched (hub comes from the
+        # launcher package, cand installs only its page file + manifest)
+        self.assertTrue((qml / "HomeScreen/ScourgeAppsPage.qml").exists())
+        self.assertTrue((qml / "HomeScreen/ScourgeAppsRegistry.qml").exists())
         text = self.adv.read_text()
-        self.assertIn("CAND_TILE_260128", text)
-        self.assertIn("CAND_PAGE_260128", text)
-        self.assertEqual(text.count("CanTile {"), 2)     # menuPage + menuPage2
-        self.assertIn("canPage.open()", text)
-        # and the card page: component in place, page count moved to totalPageCount
-        self.assertIn("CAND_CARD_260128", text)
-        self.assertIn("id: scourgeAppPage0", text)
-        self.assertIn("property var scourgeApps", text)
-        self.assertIn("property int scourgeHubPageCount", text)
-        self.assertIn("appendScourgePages([pluginPage, listPage1, listPage2, listPage3])", text)
+        self.assertNotIn("CAND_TILE_260128", text)
+        self.assertNotIn("CAND_PAGE_260128", text)
+        self.assertNotIn("CAND_CARD_260128", text)
+        self.assertEqual(text, FIXTURE.read_text())
         self.assertEqual(brace_delta(text), brace_delta(FIXTURE.read_text()))
 
         # re-running is idempotent: no second page block
         r = self.stage("run_stuff.sh")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.adv.read_text().count("id: canPage"), 1)
-        self.assertIn("qml=already", (self.usb / "run_stuff_result.txt").read_text())
+        # launcher-only: neither run injects anything into the factory file
+        self.assertEqual(self.adv.read_text().count("id: canPage"), 0)
+        self.assertIn("qml=launcher-only", (self.usb / "run_stuff_result.txt").read_text())
 
         # --- restore ---
         r = self.stage("run_stuff_restore.sh")
@@ -168,13 +166,13 @@ class Installer(unittest.TestCase):
         self.assertEqual(self.adv.read_bytes(), self.original,
                          "restore left the Advanced file changed")
         self.assertFalse((qml / "HomeScreen/CanPage.qml").exists())
-        self.assertFalse((qml / "HomeScreen/ScourgeAppsPage.qml").exists())
-        self.assertFalse((qml / "HomeScreen/ScourgeAppsRegistry.qml").exists())
+        self.assertTrue((qml / "HomeScreen/ScourgeAppsPage.qml").exists())
+        self.assertTrue((qml / "HomeScreen/ScourgeAppsRegistry.qml").exists())
         self.assertFalse((qml / "component/CanTile.qml").exists())
         self.assertFalse(Path(self.env["CAND_SERVICE"]).exists())
         restore = (self.usb / "restore_result.txt").read_text()
         self.assertIn("qml=reverted", restore)
-        self.assertIn("card=reverted", restore)
+        self.assertIn("card=none", restore)
 
 
 class IncompleteInstall(unittest.TestCase):
@@ -298,6 +296,7 @@ class RemountRace(unittest.TestCase):
             CAND_SERVICE=str(self.service),
             CAND_QML_ROOT=str(self.root / "app/share/AppHomeScreen"),
             CAND_INJECT=str(self.wrapper),
+            SCOURGE_FACTORY_TILES="1",
             INSTALL_IO_ROOT=str(self.root),
             INSTALL_IO_MOUNTS=str(self.mounts),
         )

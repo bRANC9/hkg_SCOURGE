@@ -170,7 +170,7 @@ static void reset_ap_fixture(void)
     powered = true;
     unlink(AP_STATION_IP);
     g_cfg.mode = MODE_CARPLAY; g_cfg.wlan_on = true;
-    g_cfg.cp_band = 2; g_cfg.cp_channel = 36;
+    g_cfg.cp_band = 2; g_cfg.cp_channel = 149;
 }
 
 static void test_log_paging(void)
@@ -364,7 +364,7 @@ static void test_ap_states(void)
     test_supplicant_ok = true;
     test_dhcpd_ok = 1;
     test_static_ip_ok = 1;
-    g_cfg.cp_band = 2; g_cfg.cp_channel = 36;
+    g_cfg.cp_band = 2; g_cfg.cp_channel = 149;
     {
         int tether_before = ap_requests;
         bool static_ok = ap_start();
@@ -373,7 +373,7 @@ static void test_ap_states(void)
         char conf[8192] = "";
         assert(read_file(WPA_CONF, conf, sizeof(conf)) > 0);
         assert(strstr(conf, "mode=2") && strstr(conf, "ap_scan=2"));
-        assert(strstr(conf, "frequency=5180"));
+        assert(strstr(conf, "frequency=5745"));
         assert(strstr(conf, "ssid=\"IONIQ5-CarPlay\""));
         char st[8192] = "";
         build_status(st, sizeof(st));
@@ -898,7 +898,7 @@ int main(int argc, char **argv)
      * explain a stalled apply; the export must not drop them (they were missing
      * from wifi_logs_20261125070202 even though the daemon wrote them). */
     write_file_atomic(LOG_PATH,
-        "2026 apply: phase=ap_start aa_ap=1 freq=5180 channel=36\n"
+        "2026 apply: phase=ap_start aa_ap=1 freq=5745 channel=149\n"
           "2026 supplicant launch: role=static-ap prior_pid=24659 prior_alive=1 prior_control=PONG\n"
         "2026 AP tether refused by the vendor (rc=0); no AP retry for 600 s\n"
         "2026 ssh: AP refused by the vendor; listening on station address 192.0.2.60\n"
