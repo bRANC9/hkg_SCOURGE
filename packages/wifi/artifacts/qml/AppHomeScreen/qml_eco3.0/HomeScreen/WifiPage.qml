@@ -303,7 +303,7 @@ Item {
         carplayPsk = d.carplay_psk
         carplayPskSet = d.carplay_psk_set
         carplayBand = d.carplay_band
-        carplayChannel = d.carplay_channel
+        carplayChannel = typeof d.carplay_channel === "number" && d.carplay_channel > 0 ? d.carplay_channel : 149
         if (d.ap_method !== undefined) apMethod = "" + d.ap_method
         if (d.ap_purpose !== undefined) apPurpose = "" + d.ap_purpose
         if (d.ap_bssid !== undefined) apBssid = "" + d.ap_bssid
@@ -697,7 +697,7 @@ Item {
       else manualSsid = manualSsid.substring(0, manualSsid.length - 1)
     }
     function manualJoin() {
-      if (manualSsid.length < 1) { root.message = "Type the network name first" ; return }
+      if (manualSsid.length < 1) { root.daemonMessage = "Type the network name first" ; return }
       root.post("/client/pair?ssid=" + encodeURIComponent(manualSsid)
                 + "&psk=" + encodeURIComponent(manualPsk))
       manualPsk = ""

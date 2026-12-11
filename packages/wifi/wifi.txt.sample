@@ -16,7 +16,7 @@ psk=MyHomePassword
 carplay_ssid=IONIQ5-CarPlay
 carplay_psk=ChangeMe-CarPlay
 carplay_band=5
-carplay_channel=36
+carplay_channel=149
 carplay_hidden=0
 carplay_max_sta=2
 

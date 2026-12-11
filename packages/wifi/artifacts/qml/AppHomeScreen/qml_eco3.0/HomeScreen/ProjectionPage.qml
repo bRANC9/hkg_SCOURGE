@@ -306,7 +306,7 @@ Item {
                 }
             }
             SCard {
-                width: parent.width; height: 104
+                width: parent.width; height: 132
                 SLabel { x: 16; y: 8; width: parent.width - 32; height: 30; text: qsTr("Navi capture (HUD)"); fontSize: 20 }
                 SLabel { x: 16; y: 40; width: parent.width - 32; height: 26; text: root.hudStatusText() }
                 Row {

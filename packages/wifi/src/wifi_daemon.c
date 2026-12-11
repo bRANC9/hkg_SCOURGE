@@ -2451,7 +2451,7 @@ static int channel_to_freq(void)
         return 2407 + ch * 5;
     }
     int ch = g_cfg.cp_channel;
-    if (ch < 36 || ch > 165) ch = 36;
+    if (!valid_wifi_channel(ch)) ch = 149;
     return 5000 + ch * 5;
 }
 
