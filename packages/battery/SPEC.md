@@ -262,7 +262,8 @@ POST /logs/dump
 `micom_name`, `micom_path`, `dump_state`, `dump_message`, `dump_dir`,
 `home_seq`, `home_source`, `last_app_key`, `home_monitor`,
 `ver`, `send_ok`, `send_fail`, `last_send`,
-`ev_valid`, `ev_age_ms`, `ev_soc_permille`, `ev_capacity_wh`, `ev_power_w`,
+`ev_valid`, `ev_age_ms`, `ev_soc_permille`, `ev_capacity_wh`, `ev_range_m`,
+`ev_power_w`,
 `ev_consumption_w`, `ev_target_soc`, `ev_charging`, `ev_fast_charge`,
 `ev_remain_min`, `ev_v2l_target`, `ev_v2l_remain_min`, `ev_conditioning`,
 `ev_conditioning_known`, `ev_winter`, `ev_winter_known`, `ev_low_soc`.
@@ -277,6 +278,9 @@ scaled by ten, or the daemon's own `0x2FC` SoC when `batLevel` is unavailable.
 `ev_capacity_wh` is `-1` unless a caller supplies a bounded
 `capacity_wh`; the QML page does **not** publish one because
 `AppPHEVModel.batCapacity` is a 0–20 charge-level glyph step, not kWh.
+`ev_range_m` is `-1` unless the page publishes `range_m`: the factory
+`display_DTE` converted from `rangeUnit` to metres (hidden when `dteOffDisp`
+is 1). The AA side uses it to derive the driving consumption rate.
 
 The daemon also mirrors the JSON to `/rw_data/battery/status.json` every second.
 

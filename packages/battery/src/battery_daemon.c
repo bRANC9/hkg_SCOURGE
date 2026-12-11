@@ -258,10 +258,11 @@ typedef struct {
     bool winter;
     bool winter_known;
     int low_soc;
+    int range_m;
 } ev_publication;
 static ev_publication g_ev_pub = { .soc_permille = -1, .capacity_wh = -1, .power_w = -1, .consumption_w = -1,
                                    .target_soc = -1, .remain_min = -1, .v2l_target = -1,
-                                   .v2l_remain_min = -1, .low_soc = -1 };
+                                   .v2l_remain_min = -1, .low_soc = -1, .range_m = -1 };
 /* The micom only accepts CAN-send calls from a small set of process names
  * (see docs/MICOM_WHITELIST.md).  The installer ships this helper as
  * "CANService"; it stays alive briefly so the micom's /proc/<pid>/exe check
@@ -1710,7 +1711,7 @@ static size_t build_status(char *buf, size_t sz)
         "\"can_probe_seconds\":%d,\"can_probe_ms\":%lld,"
         "\"home_seq\":%d,\"home_source\":\"%s\",\"last_app_key\":%d,"
         "\"home_monitor\":%s,"
-        "\"ev_valid\":%s,\"ev_age_ms\":%lld,\"ev_soc_permille\":%d,\"ev_capacity_wh\":%d,"
+        "\"ev_valid\":%s,\"ev_age_ms\":%lld,\"ev_soc_permille\":%d,\"ev_capacity_wh\":%d,\"ev_range_m\":%d,"
         "\"ev_power_w\":%d,\"ev_consumption_w\":%d,\"ev_target_soc\":%d,"
         "\"ev_charging\":%s,\"ev_fast_charge\":%s,\"ev_remain_min\":%d,"
         "\"ev_v2l_target\":%d,\"ev_v2l_remain_min\":%d,"
@@ -1757,7 +1758,7 @@ static size_t build_status(char *buf, size_t sz)
         g_home_seq, g_home_source, g_last_app_key,
         g_home_monitor ? "true" : "false",
         ev_ok ? "true" : "false", ev_age,
-        g_ev_pub.soc_permille, g_ev_pub.capacity_wh, g_ev_pub.power_w, g_ev_pub.consumption_w,
+        g_ev_pub.soc_permille, g_ev_pub.capacity_wh, g_ev_pub.range_m, g_ev_pub.power_w, g_ev_pub.consumption_w,
         g_ev_pub.target_soc,
         g_ev_pub.charging ? "true" : "false",
         g_ev_pub.fast_charge ? "true" : "false", g_ev_pub.remain_min,
@@ -2612,6 +2613,7 @@ static bool ev_parse_publication(const char *json)
     n.v2l_target = ev_json_ll(json, "v2l_target", &v) && v >= -1 && v <= 100 ? (int)v : -1;
     n.v2l_remain_min = ev_json_ll(json, "v2l_remain_min", &v) && v >= -1 && v <= 100000 ? (int)v : -1;
     n.low_soc = ev_json_ll(json, "low_soc", &v) && v >= -1 && v <= 100 ? (int)v : -1;
+    n.range_m = ev_json_ll(json, "range_m", &v) && v >= -1 && v <= 2000000 ? (int)v : -1;
     int c = ev_json_bool(json, "charging");
     int f = ev_json_bool(json, "fast_charge");
     int cond = ev_json_bool(json, "conditioning");

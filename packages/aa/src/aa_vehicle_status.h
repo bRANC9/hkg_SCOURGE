@@ -45,6 +45,7 @@ typedef struct {
     bool soc_known;
     int soc_permille;
     uint64_t capacity_wh;
+    uint32_t range_m; /* 0 = not published by the daemon */
 } aa_vehicle_status;
 
 aa_vehicle_status_result aa_vehicle_status_parse(const char *json, size_t len,

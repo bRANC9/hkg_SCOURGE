@@ -320,6 +320,22 @@ Item {
         var v = AppPHEVModel.percentLowSoc
         return (typeof v === "number" && v >= 0 && v <= 100) ? v : -1
     }
+    // Remaining range (DTE) in metres. display_DTE follows rangeUnit; the
+    // stock EV screen hides it when dteOffDisp is 1, so that state is unknown
+    // here too. Without APPENUMS the unit is unknowable: stay unknown.
+    readonly property int evRangeM: {
+        if (typeof AppPHEVModel === "undefined") return -1
+        if (typeof APPENUMS === "undefined") return -1
+        if (AppPHEVModel.dteOffDisp === 1) return -1
+        var dte = AppPHEVModel.display_DTE
+        if (typeof dte !== "number" || !isFinite(dte) || dte <= 0) return -1
+        switch (AppPHEVModel.rangeUnit) {
+            case APPENUMS.E_UNIT_MILE: return Math.round(dte * 1609.344)
+            case APPENUMS.E_UNIT_YARD: return Math.round(dte * 0.9144)
+            case APPENUMS.E_UNIT_METER: return Math.round(dte)
+            default: return Math.round(dte * 1000)
+        }
+    }
 
     function fmtMinutes(m) {
         if (m < 60) return m + " min"
@@ -338,7 +354,8 @@ Item {
             remain_min: evRemain,
             v2l_target: evV2lTargetValue,
             v2l_remain_min: evV2lRemain,
-            low_soc: evLowSocValue
+            low_soc: evLowSocValue,
+            range_m: evRangeM
         }
         if (evConditioningPresent) p.conditioning = evConditioningValue
         if (evWinterPresent) p.winter = evWinterValue

@@ -98,6 +98,14 @@ static void test_missing_soc(void)
                                 AA_VEHICLE_STATUS_OK);
     check("nocap fallback capacity", vehicle.valid && vehicle.capacity_wh == 72600u &&
                                          vehicle.soc_permille == 500);
+
+    static const char with_range[] =
+        "{\"ev_valid\":true,\"ev_soc_permille\":500,\"ev_range_m\":210000}";
+    check("range parse", aa_vehicle_status_parse(with_range, sizeof with_range - 1u, &status) ==
+                             AA_VEHICLE_STATUS_OK);
+    check("range known", status.range_m == 210000u);
+    check("range converts", aa_vehicle_status_to_vehicle_fb(&status, 72600u, &vehicle) ==
+                                AA_VEHICLE_STATUS_OK && vehicle.range_m == 210000u);
 }
 
 static void test_bounds(void)

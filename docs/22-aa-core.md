@@ -725,10 +725,11 @@ refused instead of being replaced by zeros.  Current Battery builds publish
 session daemon therefore falls back to the profile pack capacity
 (`ioniq5-2021-lr-rwd`: 72600 Wh usable) when the daemon publishes no real
 capacity; a daemon-supplied capacity always wins.  Without a verified profile
-the status path still refuses instead of inventing one.  Range, max
-charge/discharge power and regen are likewise left unknown (the `ev-model`
-form can still set them for a probe), so Maps gets live SoC energy without a
-fabricated consumption rate.
+the status path still refuses instead of inventing one.  Remaining range is
+published too (`ev_range_m` from the factory `display_DTE`, converted to
+metres by BatteryPage), which lets the sensor encoder derive the driving
+consumption rate (Wh/km) instead of omitting it.  Max charge/discharge power
+and regen stay unknown (the `ev-model` form can still set them for a probe).
 
 That is the probe for the "state of charge does not appear in Maps" question: run
 it on the unit with the values `BatteryPage` shows, hand the bytes to a phone

@@ -143,6 +143,9 @@ aa_vehicle_status_result aa_vehicle_status_parse(const char *json, size_t len,
     if (parse_number(json, len, "ev_capacity_wh", &value) && value > 0)
         out->capacity_wh = (uint64_t)value;
 
+    if (parse_number(json, len, "ev_range_m", &value) && value > 0 && value <= 2000000)
+        out->range_m = (uint32_t)value;
+
     return AA_VEHICLE_STATUS_OK;
 }
 
@@ -171,7 +174,7 @@ aa_vehicle_status_result aa_vehicle_status_to_vehicle_fb(const aa_vehicle_status
     vehicle->valid = true;
     vehicle->soc_permille = (uint16_t)status->soc_permille;
     vehicle->capacity_wh = (uint32_t)capacity_wh;
-    vehicle->range_m = 0u;              /* not published by Battery /status yet */
+    vehicle->range_m = status->range_m; /* 0 when the daemon publishes none */
     vehicle->max_charge_power_w = -1;   /* unknown, not zero from the car */
     vehicle->max_discharge_power_w = -1;
     vehicle->regen_capable = false;
