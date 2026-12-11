@@ -78,6 +78,17 @@ pass against the EU shim.
 `aa_shim.so`, preloaded via AppLauncher's environment, mapped into the
 stock AppProjection which stayed alive — `HUDNAV_VM_LOADER_OK`. Loader/
 binding only; no AA session or cluster TX validated.
+- External cross-check (2026-12-11): `LocalPaperAI/addioCable-HyundaiCarplay`
+(IONIQ 6/Inster, same 260128) reports working CarPlay cluster+HUD TbT via
+its LIVI-based `iap2bt` replaying cluster frames; its patched `vbtd-51`
+hashes to the same `7be16555…` as our tap (same lineage). Protocol facts
+worth reusing: AppProjection's cluster path is `E_CLUSTER_OP_STATE` /
+`sendClusterDataProgress` / `LgDBus_CANTPSendMsg` fed by its own iAP2,
+and the capture surface is D-Bus `com.lge.car.micom.can` (+ ihu/cem/audio)
+and `com.lge.hkmc.avn.appprojection` — the parked-car `diag` gate should
+capture exactly those while wired CarPlay/AA plays (their
+`scripts/capture-cluster.sh` pattern). Facts only; no code copied
+(GPL/LIVI boundary, see the publishing rule).
 
 ## Next gates
 
