@@ -74,7 +74,7 @@ Item {
         anchors.verticalCenterOffset: 38
         text: root.tileTitle
         fontSize: ConstantModel.FONT_SIZE_39
-        textColor: theme.textPrimary
+        textColor: "#111111"
         elideText: false
         horizontalAlignment: Text.AlignHCenter
     }
