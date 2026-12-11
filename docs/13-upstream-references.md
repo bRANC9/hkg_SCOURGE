@@ -106,6 +106,11 @@ instructions.
 | Costantino, De Vincenzi, Matteucci — *A vehicle firmware security vulnerability: an IVI exploitation* (2024), DOI `10.1007/s11416-024-00522-4` | Peer-reviewed prior work on this platform family |
 | [xwtk/hmg_nemesis](https://github.com/xwtk/hmg_nemesis) | The (unrelated, unaffiliated) Android-side counterpart for Gen5W S5W_M units; SCOURGE's README credits it as inspiration. Note: per their compatibility table, their approach does not apply to S5W_L or Ioniq 6 |
 | galaxy4public/hkmcavn-tools, chenxiaolong/nudl | Fetched dependencies above |
+| [LocalPaperAI/gen5w-vm-bench](https://github.com/LocalPaperAI/gen5w-vm-bench) | Headless KVM test bench + 18-tool MCP server (screenshot/tap/exec/CAN/checkpoints) wrapped around CloudPapi's Gen5W_L QEMU emulator. GPL-3.0-or-later. The VM we drive for on-screen validation (docs/25 gates); needs your own firmware dump, nothing OEM ships. |
+| [CloudPapi/ioniq5-gen5w_l-vm](https://github.com/CloudPapi/ioniq5-gen5w_l-vm) | The underlying Gen5W_L QEMU/KVM emulator (patched kernel, Mesa llvmpipe/Weston stack, virtual MCU, vmsh shell) that gen5w-vm-bench wraps. |
+| [LocalPaperAI/luce](https://github.com/LocalPaperAI/luce) | Reactive dual-zone ambient lighting (speed/music/charge/regen/safety sync) for Gen5W_L 260128. GPL-3.0-or-later. Integrated into `packages/ambient` (daemon, ALSA tap, native page; attribution in-tree). |
+| [LocalPaperAI/addioCable-HyundaiCarplay](https://github.com/LocalPaperAI/addioCable-HyundaiCarplay) | Wireless CarPlay bridge for Gen5W_L 260128 (IONIQ 6/Inster verified). GPL-3.0. Protocol facts cross-checked in docs/25; no code copied. |
+| [cohaolain/ndg](https://github.com/cohaolain/ndg) | RAM-only Gen5W add-ons (dashboards, N Sound, wireless AA work, cluster TbT) tested on Inster 260128. GPL-3.0-or-later. N Sound synth integrated into `packages/fake-engine`; AA/cluster research referenced in docs/22 and `packages/aa/docs/native-upstream.md`. |
 | rgerganov/gen5fw, greenluigi1/HyundaiFirmwareDecrypter | Public HMG firmware tooling for *other* platform generations (Telechips Gen5, D-Audio2) — background only, not applicable to Gen5W_L |
 
 ## Takedown resilience
