@@ -1,23 +1,32 @@
-/* fake_engine_daemon — parked engine sound for the Ioniq 5 Gen5W head unit.
+/* fake_engine_daemon - virtual engine sound supervisor for the Ioniq 5 Gen5W HU.
  *
  * SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
  * SPDX-License-Identifier: AGPL-3.0-only
  *
- * The unit plays audio happily (the installer's start beep proves it: aplay on
- * the built-in card), so a stationary "V8-style idle" needs no vendor API at all: loop
- * our own synthesised WAV through aplay and expose a tiny HTTP control surface
- * for the UI.
+ * Replaces the old loop-player: the sound is synthesised live by the NDG-
+ * derived synth (src/fake_engine_synth.c, GPL-3.0-or-later from cohaolain/ndg
+ * with attribution in that file) following speed/pedal feed files, piped to
+ * aplay on the media mixer. The daemon owns the pipeline lifecycle, the
+ * synthesised feed file, the settings file the synth re-reads every second,
+ * the silent Sounds-of-Nature bind mounts that open the car's audio output,
+ * the optional MICOM audio overlay channel (AppTestAgent), and a tiny HTTP
+ * control surface for the page:
  *
- *   GET  /health                      liveness
- *   GET  /status                      {"ok":true,"playing":…,"file":…,"volume":…}
- *   POST /sound?action=start|stop     start/stop the loop
- *   POST /sound?action=volume&value=N 0..100 (softvol, applied on next start)
+ *   GET  /health
+ *   GET  /status     merged daemon state + the synth's live status object
+ *   POST /sound?action=start|stop|demo|tone[&value=secs]
+ *   POST /sound?action=volume&value=0..100
+ *   POST /sound?action=profile&value=0..7
+ *   POST /sound?action=setting&key=NSOUND_POPS&value=2
+ *   POST /drive?speed=kmh&pedal=0..100   (feed source, back-compat)
+ *   POST /shift                          (accepted no-op: synth gearbox)
  *
- * One child at a time (setsid + pid), killed on stop and on daemon exit.  The
- * loop never touches the beep .dat files and never blocks the caller.
+ * Sound only: this never touches CAN transmit, D-Bus/MICOM or the pedestrian
+ * warning sound. The synth itself opens no CAN socket and no D-Bus.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -33,17 +42,30 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <dirent.h>
 
-#define V8_VERSION "2026-11-23.1"
-#define V8_PORT 8095
-#define V8_STATE_DIR "/rw_data/fake-engine"
-#define V8_ASSET V8_STATE_DIR "/engine_idle.wav"
-#define V8_LOG V8_STATE_DIR "/engine.log"
-#define V8_CONF V8_STATE_DIR "/config.conf"
+#define FE_VERSION "2026-12-11.2-ndg"
+#define FE_PORT 8095
+#define FE_DIR "/rw_data/fake-engine"
+#define FE_BIN FE_DIR "/bin"
+#define FE_SYNTH FE_BIN "/fake_engine_synth"
+#define FE_AUDIOCH FE_BIN "/AppTestAgent"
+#define FE_SILENCE FE_BIN "/silence.ogg"
+#define FE_CONF FE_DIR "/nsound.conf"
+#define FE_LOG FE_DIR "/engine.log"
+#define FE_FEED "/tmp/.fake_engine_fast.json"
+#define FE_SYNTH_STATUS FE_DIR "/synth-status.json"
+#define FE_SPEED_FILE FE_DIR "/speed"
+#define FE_PEDAL_FILE FE_DIR "/pedal"
+#define FE_BATTERY_STATUS "/rw_data/battery/status.json"
+#define FE_SON_DIR "/app/share/AppMediaPlayer/SoundOfNature"
 
+static volatile sig_atomic_t g_stop;
+static void on_stop_signal(int sig) { (void)sig; g_stop = 1; }
 static pid_t g_pid;
-static int g_volume = 80;
-static char g_file[256] = V8_ASSET;
+static pid_t g_audioch_pid;
+static char g_mode[16] = "off";
+static char g_binds[1024];
 
 static void log_msg(const char *fmt, ...)
 {
@@ -55,7 +77,7 @@ static void log_msg(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
-    int fd = open(V8_LOG, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    int fd = open(FE_LOG, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd >= 0) {
         dprintf(fd, "%04d-%02d-%02d %02d:%02d:%02d %s\n", tmv.tm_year + 1900,
                 tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec, line);
@@ -64,197 +86,264 @@ static void log_msg(const char *fmt, ...)
     fprintf(stderr, "fake-engine: %s\n", line);
 }
 
-static void stop_sound(void);
-static bool start_sound(void);
+/* ---- settings (KEY=digits, the synth re-reads the file every second) ---- */
+typedef struct { const char *key; int lo; int hi; int dflt; } setting_spec;
+static const setting_spec SETTINGS[] = {
+    {"NSOUND_PROFILE", 0, 7, 1},
+    {"NSOUND_VOL", 0, 100, 50},
+    {"NSOUND_POPS", 0, 3, 1},
+    {"NSOUND_POPVOL", 0, 100, 70},
+    {"NSOUND_SHIFTS", 0, 1, 1},
+    {"NSOUND_PADDLE", 0, 1, 1},
+    {"NSOUND_IDLE_S", 0, 3600, 0},
+    {"NSOUND_MAXKMH", 0, 400, 0},
+    {"NSOUND_START", 0, 2, 1},
+    {"NSOUND_PRND", 0, 1, 0},
+    {"NSOUND_LIFT", 0, 2, 1},
+    {"NSOUND_DEV", 0, 1, 0},
+    {"NSOUND_BUF", 20, 200, 80},
+    {"NSOUND_SON", 0, 1, 1},
+    {"NSOUND_MIX", 0, 1, 0},
+};
+#define N_SETTINGS (sizeof(SETTINGS) / sizeof(SETTINGS[0]))
+static int g_settings[N_SETTINGS];
 
-static bool playing(void) { return g_pid > 1 && kill(g_pid, 0) == 0; }
-
-static void drive_tick(double speed_kmh, double pedal);
-
-/* Speed/pedal source: whatever decodes them (CAN later, GPS today) writes two
- * plain files; the daemon follows them while the sound is on, so the driver has
- * exactly one switch and the pitch does the rest.  Missing files simply mean
- * "no data" - the loop then holds the last band instead of stalling. */
-static double read_num(const char *path, double dflt)
+static int setting_index(const char *key)
 {
-    char buf[64];
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) return dflt;
-    ssize_t n = read(fd, buf, sizeof(buf) - 1);
-    close(fd);
-    if (n <= 0) return dflt;
-    buf[n] = 0;
-    return atof(buf);
+    for (size_t i = 0; i < N_SETTINGS; i++)
+        if (!strcmp(SETTINGS[i].key, key)) return (int)i;
+    return -1;
 }
 
-static void speed_source_tick(void)
+static int setting_get(const char *key, int dflt)
 {
-    if (!playing()) return;
-    double speed = read_num("/rw_data/fake-engine/speed", -1);
-    if (speed < 0) return;                     /* no source yet */
-    double pedal = read_num("/rw_data/fake-engine/pedal", 50);
-    drive_tick(speed, pedal);
+    int i = setting_index(key);
+    return i >= 0 ? g_settings[i] : dflt;
 }
 
-
-
-static void shift_gap(void);
-static void shift_gap(void);
-static bool start_sound(void);
-
-/* ---- drive model ------------------------------------------------------ */
-/* The car's own power is not ours to change: this only makes the SOUND follow
- * speed and pedal the way a six-speed would, so a stationary demo shifts like
- * a real car.  Gear ratios are a plausible 6-speed, redline 6500.  The audible
- * loops only run 600..3000 rpm, so the model's rpm is mapped into that band -
- * the pitch still rises and drops at every shift.
- */
-static int g_gear = 1;
-static double g_last_rpm = 800.0;
-
-static const double GEAR_RATIO[7] = { 0.0, 3.60, 2.19, 1.55, 1.16, 0.92, 0.75 };
-#define FINAL_DRIVE 3.9
-#define TYRE_CIRC_M 2.02
-#define REDLINE 6500.0
-#define SHIFT_UP 5200.0
-#define SHIFT_DOWN 1500.0
-
-static int band_index(double rpm)
+static void settings_load(void)
 {
-    if (rpm < 600) rpm = 600;
-    if (rpm > REDLINE) rpm = REDLINE;
-    double scaled = 600.0 + (rpm - 600.0) * 2400.0 / (REDLINE - 600.0);
-    int idx = (int)((scaled - 600.0) / 400.0 + 0.5);
-    if (idx < 0) idx = 0;
-    if (idx > 6) idx = 6;
-    return idx;
-}
-
-static void apply_band(int idx, bool gap)
-{
-    char path[256];
-    snprintf(path, sizeof(path), "/rw_data/fake-engine/engine_%d.wav", idx);
-    bool changed = strcmp(path, g_file) != 0;
-    snprintf(g_file, sizeof(g_file), "%s", path);
-    if (!playing()) return;
-    if (gap && changed) shift_gap();
-    else if (changed) start_sound();
-}
-
-static void drive_tick(double speed_kmh, double pedal)
-{
-    if (speed_kmh < 0) speed_kmh = 0;
-    if (pedal < 0) pedal = 0;
-    if (pedal > 100) pedal = 100;
-    double wheel_rpm = (speed_kmh / 3.6) / TYRE_CIRC_M * 60.0;
-    double rpm = wheel_rpm * GEAR_RATIO[g_gear] * FINAL_DRIVE;
-    if (rpm < 750.0) rpm = 750.0;
-    bool shift = false;
-    if (rpm > SHIFT_UP && g_gear < 6) { g_gear++; shift = true; }
-    else if (rpm < SHIFT_DOWN && g_gear > 1) { g_gear--; shift = true; }
-    if (shift)
-        rpm = wheel_rpm * GEAR_RATIO[g_gear] * FINAL_DRIVE;
-    /* pedal modulates the pitch a little: the same speed sounds harder under
-     * load, the way an engine does. */
-    rpm *= (0.94 + 0.12 * (pedal / 100.0));
-    if (rpm < 750.0) rpm = 750.0;
-    g_last_rpm = rpm;
-    apply_band(band_index(rpm), shift);
-}
-
-
-
-static bool start_sound(void)
-{
-    stop_sound();
-    if (access(g_file, R_OK) != 0) {
-        log_msg("asset missing: %s", g_file);
-        return false;
+    for (size_t i = 0; i < N_SETTINGS; i++) g_settings[i] = SETTINGS[i].dflt;
+    FILE *f = fopen(FE_CONF, "r");
+    if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof(line), f)) {
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        int idx = setting_index(line);
+        if (idx >= 0) {
+            int v = atoi(eq + 1);
+            if (v < SETTINGS[idx].lo) v = SETTINGS[idx].lo;
+            if (v > SETTINGS[idx].hi) v = SETTINGS[idx].hi;
+            g_settings[idx] = v;
+        }
     }
-    pid_t pid = fork();
-    if (pid < 0) {
-        log_msg("fork failed: %s", strerror(errno));
-        return false;
-    }
-    if (pid == 0) {
-        setsid();
-        signal(SIGTERM, SIG_DFL);
-        signal(SIGINT, SIG_DFL);
-        signal(SIGHUP, SIG_IGN);
-        /* -D plughw:0,0 first: that path is proven by the installer beep; the
-         * plain default device is the fallback.  The loop repeats the 4 s asset
-         * seamlessly (the generator makes it an exact number of revolutions). */
-        execl("/bin/sh", "sh", "-c",
-              "while :; do aplay -q -D plughw:0,0 -f S16_LE -r 44100 -c 1 \"$1\" "
-              "|| aplay -q -f S16_LE -r 44100 -c 1 \"$1\" || exit 1; done",
-              "sh", g_file, (char *)NULL);
-        _exit(127);
-    }
-    g_pid = pid;
-    log_msg("started %s (pid %d, volume %d)", g_file, (int)pid, g_volume);
+    fclose(f);
+}
+
+static void settings_save(void)
+{
+    mkdir(FE_DIR, 0755);
+    char tmp[512];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", FE_CONF);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return;
+    for (size_t i = 0; i < N_SETTINGS; i++)
+        fprintf(f, "%s=%d\n", SETTINGS[i].key, g_settings[i]);
+    fclose(f);
+    rename(tmp, FE_CONF);
+}
+
+static bool setting_set(const char *key, int value)
+{
+    int idx = setting_index(key);
+    if (idx < 0) return false;
+    if (value < SETTINGS[idx].lo || value > SETTINGS[idx].hi) return false;
+    g_settings[idx] = value;
+    settings_save();
     return true;
 }
 
-static void shift_gap(void)
+/* ---- small helpers ---------------------------------------------------- */
+static long long now_ms(void)
 {
-    /* The e-shift beat: cut the loop for ~120 ms, the way a dual-clutch shift
-     * drops torque, then resume on the new pitch.  Runs in a child so the HTTP
-     * caller never waits. */
-    pid_t pid = fork();
-    if (pid == 0) {
-        stop_sound();
-        usleep(120000);
-        start_sound();
-        _exit(0);
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
+
+static bool read_small(const char *path, char *buf, size_t n)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+    ssize_t got = read(fd, buf, n - 1);
+    close(fd);
+    if (got <= 0) { if (n) buf[0] = 0; return false; }
+    buf[got] = 0;
+    return true;
+}
+
+static double read_num_file(const char *path, double dflt)
+{
+    char buf[64];
+    if (!read_small(path, buf, sizeof(buf))) return dflt;
+    char *e;
+    double v = strtod(buf, &e);
+    return e == buf ? dflt : v;
+}
+
+static double json_num(const char *text, const char *key, double dflt)
+{
+    char pat[64];
+    snprintf(pat, sizeof(pat), "\"%s\":", key);
+    const char *p = strstr(text, pat);
+    if (!p) return dflt;
+    char *e;
+    double v = strtod(p + strlen(pat), &e);
+    return e == p + strlen(pat) ? dflt : v;
+}
+
+static bool playing(void) { return g_pid > 1 && kill(g_pid, 0) == 0; }
+
+/* ---- Sounds-of-Nature silent binds (open the car's audio output) ------ */
+static void son_off(void)
+{
+    if (!g_binds[0]) return;
+    char copy[1024];
+    snprintf(copy, sizeof(copy), "%s", g_binds);
+    g_binds[0] = 0;
+    char *save = NULL;
+    for (char *f = strtok_r(copy, ":", &save); f; f = strtok_r(NULL, ":", &save)) {
+        pid_t pid = fork();
+        if (pid == 0) { execl("/bin/umount", "umount", f, (char *)NULL); _exit(127); }
+        if (pid > 0) { int st; waitpid(pid, &st, 0); }
     }
 }
 
-static void shift_select(const char *rpm)
+static void son_on(void)
 {
-    int v = atoi(rpm);
-    int idx = 0;
-    if (v >= 2900) idx = 6; else if (v >= 2400) idx = 5; else if (v >= 1900) idx = 4;
-    else if (v >= 1500) idx = 3; else if (v >= 1100) idx = 2; else if (v >= 750) idx = 1;
-    snprintf(g_file, sizeof(g_file), "/rw_data/fake-engine/engine_%d.wav", idx);
-    if (playing()) start_sound();
+    if (setting_get("NSOUND_SON", 1) == 0) return;
+    DIR *d = opendir(FE_SON_DIR);
+    if (!d) return;
+    struct dirent *de;
+    int n = 0;
+    while ((de = readdir(d)) != NULL) {
+        size_t len = strlen(de->d_name);
+        if (len < 4 || strcmp(de->d_name + len - 4, ".ogg")) continue;
+        char path[1024];
+        snprintf(path, sizeof(path), "%s/%s", FE_SON_DIR, de->d_name);
+        pid_t pid = fork();
+        if (pid == 0) {
+            execl("/bin/mount", "mount", "--bind", FE_SILENCE, path, (char *)NULL);
+            _exit(127);
+        }
+        int st = 0;
+        if (pid > 0 && waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0) {
+            if (g_binds[0]) strncat(g_binds, ":", sizeof(g_binds) - strlen(g_binds) - 1);
+            strncat(g_binds, path, sizeof(g_binds) - strlen(g_binds) - 1);
+            n++;
+        }
+    }
+    closedir(d);
+    log_msg("sounds-of-nature: %d track(s) silenced", n);
 }
 
-
-
-static void stop_sound(void)
+/* ---- pipeline ---------------------------------------------------------- */
+static void stop_pipeline(void)
 {
+    if (g_audioch_pid > 1) {
+        kill(-g_audioch_pid, SIGTERM);
+        kill(g_audioch_pid, SIGTERM);
+        g_audioch_pid = 0;
+    }
     if (g_pid > 1) {
         kill(-g_pid, SIGTERM);
         kill(g_pid, SIGTERM);
-        waitpid(g_pid, NULL, WNOHANG);
+        for (int i = 0; i < 25 && kill(g_pid, 0) == 0; i++) usleep(100000);
+        if (kill(g_pid, 0) == 0) { kill(-g_pid, SIGKILL); kill(g_pid, SIGKILL); }
+        int st = 0;
+        waitpid(g_pid, &st, WNOHANG);
         log_msg("stopped (pid %d)", (int)g_pid);
     }
     g_pid = 0;
+    snprintf(g_mode, sizeof(g_mode), "off");
+    son_off();
 }
 
-
-static void load_conf(void)
+static bool start_pipeline(const char *mode, int secs)
 {
-    char buf[1024];
-    int fd = open(V8_CONF, O_RDONLY);
-    if (fd < 0) return;
-    ssize_t n = read(fd, buf, sizeof(buf) - 1);
-    close(fd);
-    if (n <= 0) return;
-    buf[n] = 0;
-    char *p = strstr(buf, "volume=");
-    if (p) g_volume = atoi(p + 7);
+    if (playing()) stop_pipeline();
+    if (access(FE_SYNTH, X_OK) != 0) { log_msg("synth missing: %s", FE_SYNTH); return false; }
+    const char *dev = setting_get("NSOUND_MIX", 0) == 1 ? "navi_mixer"
+                      : setting_get("NSOUND_DEV", 0) == 1 ? "media_mixer" : "main_mixer";
+    int buf = setting_get("NSOUND_BUF", 80);
+    char cmd[1024];
+    if (secs > 0 && strcmp(mode, "run"))
+        snprintf(cmd, sizeof(cmd), "exec %s %s %d | exec aplay -q -D %s -t raw -f S16_LE -r 48000 -c 2 -B %d -F 10000",
+                 FE_SYNTH, mode, secs, dev, buf * 1000);
+    else
+        snprintf(cmd, sizeof(cmd), "exec %s %s | exec aplay -q -D %s -t raw -f S16_LE -r 48000 -c 2 -B %d -F 10000",
+                 FE_SYNTH, mode, dev, buf * 1000);
+    pid_t pid = fork();
+    if (pid == 0) {
+        setpgid(0, 0);
+        setenv("NS_FAST", FE_FEED, 1);
+        setenv("NS_STATUS", FE_SYNTH_STATUS, 1);
+        setenv("NS_SETTINGS", FE_CONF, 1);
+        for (int fd = 3; fd < 1024; fd++) close(fd);
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    if (pid <= 0) return false;
+    setpgid(pid, pid);
+    g_pid = pid;
+    snprintf(g_mode, sizeof(g_mode), "%s", mode);
+    if (setting_get("NSOUND_MIX", 0) == 1 && access(FE_AUDIOCH, X_OK) == 0) {
+        pid_t apid = fork();
+        if (apid == 0) {
+            setpgid(0, 0);
+            for (int fd = 3; fd < 1024; fd++) close(fd);
+            execl(FE_AUDIOCH, FE_AUDIOCH, "--log", FE_LOG, "hold", "0x01", "5", (char *)NULL);
+            _exit(127);
+        }
+        if (apid > 0) { setpgid(apid, apid); g_audioch_pid = apid; }
+    }
+    son_on();
+    log_msg("started mode=%s dev=%s pid=%d", g_mode, dev, (int)g_pid);
+    return true;
 }
 
-static void save_conf(void)
+/* ---- feed writer -------------------------------------------------------- */
+static void feed_tick(void)
 {
-    mkdir(V8_STATE_DIR, 0755);
-    int fd = open(V8_CONF, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    double spd = read_num_file(FE_SPEED_FILE, 0.0);
+    if (spd < 0) spd = 0;
+    double pedal = read_num_file(FE_PEDAL_FILE, 0.0);
+    if (pedal < 0) pedal = 0;
+    if (pedal > 100) pedal = 100;
+    double mkw = 0.0;
+    char bst[8192];
+    if (read_small(FE_BATTERY_STATUS, bst, sizeof(bst)))
+        mkw = json_num(bst, "ev_power_w", 0.0) / 1000.0;
+    double tq = spd > 0.5 ? pedal * 1.4 : 0.0;
+    int ap = (int)(pedal * 1.27);
+    if (ap > 127) ap = 127;
+    char body[512];
+    snprintf(body, sizeof(body),
+             "{\"T\":%lld,\"spd\":%.1f,\"lon\":0,\"tq\":%.1f,\"mkw\":%.2f,\"ap\":%d,\"brk\":0}\n",
+             now_ms(), spd, tq, mkw, ap);
+    char tmp[512];
+    snprintf(tmp, sizeof(tmp), "%s.tmp%d", FE_FEED, (int)getpid());
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return;
-    dprintf(fd, "volume=%d\n", g_volume);
+    ssize_t w = write(fd, body, strlen(body));
+    (void)w;
     close(fd);
+    rename(tmp, FE_FEED);
 }
 
+/* ---- HTTP --------------------------------------------------------------- */
 static bool query_get(const char *query, const char *name, char *out, size_t n)
 {
     if (!query || !*query) return false;
@@ -286,71 +375,87 @@ static void reply(int fd, int code, const char *body)
     if (write(fd, body, strlen(body)) < 0) return;
 }
 
+static void write_small(const char *path, const char *text)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+    ssize_t w = write(fd, text, strlen(text));
+    (void)w;
+    close(fd);
+}
+
 static void handle(int fd)
 {
     char req[2048];
     ssize_t n = read(fd, req, sizeof(req) - 1);
     if (n <= 0) { close(fd); return; }
     req[n] = 0;
-
     char method[8] = "", path[256] = "", query[512] = "";
     if (sscanf(req, "%7s %255s", method, path) != 2) { reply(fd, 400, "{\"ok\":false}\n"); close(fd); return; }
     char *q = strchr(path, '?');
     if (q) { snprintf(query, sizeof(query), "%s", q + 1); *q = 0; }
-
-    char body[1024];
+    char body[8192];
     int code = 200;
     bool is_post = !strcmp(method, "POST");
     bool is_get = !strcmp(method, "GET");
-
     if (!is_get && !is_post) {
         code = 400;
         snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"method not allowed\"}\n");
     } else if (is_get && !strcmp(path, "/health")) {
         snprintf(body, sizeof(body), "{\"ok\":true}\n");
     } else if (is_get && !strcmp(path, "/status")) {
+        char synth[4096];
+        const char *synth_json = read_small(FE_SYNTH_STATUS, synth, sizeof(synth)) ? synth : "null";
         snprintf(body, sizeof(body),
-                 "{\"ok\":true,\"version\":\"%s\",\"playing\":%s,\"file\":\"%s\",\"volume\":%d,\"gear\":%d,\"rpm\":%.0f}\n",
-                 V8_VERSION, playing() ? "true" : "false", g_file, g_volume, g_gear, g_last_rpm);
+                 "{\"ok\":true,\"version\":\"%s\",\"playing\":%s,\"mode\":\"%s\","
+                 "\"profile\":%d,\"vol\":%d,\"pops\":%d,\"shifts\":%d,\"paddle\":%d,\"synth\":%s}\n",
+                 FE_VERSION, playing() ? "true" : "false", g_mode,
+                 setting_get("NSOUND_PROFILE", 1), setting_get("NSOUND_VOL", 50),
+                 setting_get("NSOUND_POPS", 1), setting_get("NSOUND_SHIFTS", 1),
+                 setting_get("NSOUND_PADDLE", 1), synth_json);
     } else if (!strcmp(path, "/drive")) {
         char speed[16] = "", pedal[16] = "";
-        query_get(query, "speed", speed, sizeof(speed));
-        query_get(query, "pedal", pedal, sizeof(pedal));
-        drive_tick(atof(speed), pedal[0] ? atof(pedal) : 50.0);
-        snprintf(body, sizeof(body),
-                 "{\"ok\":true,\"gear\":%d,\"rpm\":%.0f,\"file\":\"%s\",\"playing\":%s}\n",
-                 g_gear, g_last_rpm, g_file, playing() ? "true" : "false");
+        if (query_get(query, "speed", speed, sizeof(speed)) && atof(speed) >= 0) {
+            char num[32];
+            snprintf(num, sizeof(num), "%s", speed);
+            write_small(FE_SPEED_FILE, num);
+        }
+        if (query_get(query, "pedal", pedal, sizeof(pedal)) && atof(pedal) >= 0) {
+            char num[32];
+            snprintf(num, sizeof(num), "%s", pedal);
+            write_small(FE_PEDAL_FILE, num);
+        }
+        feed_tick();
+        snprintf(body, sizeof(body), "{\"ok\":true,\"playing\":%s}\n",
+                 playing() ? "true" : "false");
     } else if (!strcmp(path, "/shift")) {
-        char rpm[16] = "";
-        query_get(query, "rpm", rpm, sizeof(rpm));
-        shift_select(rpm);
-        bool gap = query_get(query, "gap", rpm, sizeof(rpm));
-        if (gap) shift_gap();
-        snprintf(body, sizeof(body),
-                 "{\"ok\":true,\"playing\":%s,\"file\":\"%s\"}\n",
-                 playing() ? "true" : "false", g_file);
+        snprintf(body, sizeof(body), "{\"ok\":true,\"playing\":%s}\n",
+                 playing() ? "true" : "false");
     } else if (!strcmp(path, "/sound")) {
-        char action[16] = "", value[16] = "", file[256] = "";
+        char action[24] = "", value[32] = "", key[40] = "";
         query_get(query, "action", action, sizeof(action));
         query_get(query, "value", value, sizeof(value));
-        query_get(query, "file", file, sizeof(file));
+        query_get(query, "key", key, sizeof(key));
         bool ok = true;
-        if (!strcmp(action, "start")) {
-            if (file[0]) snprintf(g_file, sizeof(g_file), "%s", file);
-            ok = start_sound();
+        if (!strcmp(action, "start") || !strcmp(action, "demo") || !strcmp(action, "tone")) {
+            int secs = value[0] ? atoi(value) : 0;
+            if (secs < 0 || secs > 3600) ok = false;
+            else ok = start_pipeline(action, secs);
         } else if (!strcmp(action, "stop")) {
-            stop_sound();
+            stop_pipeline();
         } else if (!strcmp(action, "volume")) {
-            g_volume = atoi(value);
-            if (g_volume < 0) g_volume = 0;
-            if (g_volume > 100) g_volume = 100;
-            save_conf();
+            ok = setting_set("NSOUND_VOL", atoi(value));
+        } else if (!strcmp(action, "profile")) {
+            ok = setting_set("NSOUND_PROFILE", atoi(value));
+        } else if (!strcmp(action, "setting")) {
+            ok = setting_set(key, atoi(value));
         } else if (action[0] && strcmp(action, "status")) {
             ok = false;
         }
         snprintf(body, sizeof(body),
-                 "{\"ok\":%s,\"playing\":%s,\"file\":\"%s\",\"volume\":%d}\n",
-                 ok ? "true" : "false", playing() ? "true" : "false", g_file, g_volume);
+                 "{\"ok\":%s,\"playing\":%s,\"mode\":\"%s\",\"profile\":%d,\"vol\":%d}\n",
+                 ok ? "true" : "false", playing() ? "true" : "false", g_mode,
+                 setting_get("NSOUND_PROFILE", 1), setting_get("NSOUND_VOL", 50));
         if (!ok) code = 400;
     } else {
         code = 400;
@@ -362,16 +467,17 @@ static void handle(int fd)
 
 int main(int argc, char **argv)
 {
-    int port = V8_PORT;
-    for (int i = 1; i < argc; i++) {
+    int port = FE_PORT;
+    for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--port") && i + 1 < argc) port = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--file") && i + 1 < argc) snprintf(g_file, sizeof(g_file), "%s", argv[++i]);
-    }
-    mkdir(V8_STATE_DIR, 0755);
-    load_conf();
+    mkdir(FE_DIR, 0755);
+    mkdir(FE_BIN, 0755);
+    settings_load();
+    feed_tick();
     signal(SIGPIPE, SIG_IGN);
     signal(SIGCHLD, SIG_IGN);
-
+    signal(SIGTERM, on_stop_signal);
+    signal(SIGINT, on_stop_signal);
     int srv = socket(AF_INET, SOCK_STREAM, 0);
     if (srv < 0) { log_msg("socket: %s", strerror(errno)); return 1; }
     int one = 1;
@@ -386,8 +492,7 @@ int main(int argc, char **argv)
         return 1;
     }
     listen(srv, 8);
-    log_msg("started 127.0.0.1:%d file=%s volume=%d", port, g_file, g_volume);
-
+    log_msg("started 127.0.0.1:%d (NDG synth supervisor)", port);
     for (;;) {
         fd_set rfds;
         struct timeval tv;
@@ -396,21 +501,14 @@ int main(int argc, char **argv)
         tv.tv_sec = 0;
         tv.tv_usec = 200000;
         int ready = select(srv + 1, &rfds, NULL, NULL, &tv);
-        if (ready < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        if (ready == 0) {
-            speed_source_tick();
-            continue;
-        }
+        if (ready == 0) { feed_tick(); continue; }
+        if (g_stop) break;
+        if (ready < 0) { if (errno == EINTR) continue; break; }
         int fd = accept(srv, NULL, NULL);
-        if (fd < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
+        if (fd < 0) { if (errno == EINTR) continue; break; }
         handle(fd);
+        feed_tick();
     }
-    stop_sound();
+    stop_pipeline();
     return 0;
 }

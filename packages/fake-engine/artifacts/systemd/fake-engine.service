@@ -7,7 +7,7 @@ After=multi-user.target
 
 [Service]
 Type=simple
-ExecStart=/rw_data/fake-engine/fake_engine_daemon --file /rw_data/fake-engine/engine_idle.wav --port 8095
+ExecStart=/rw_data/fake-engine/fake_engine_daemon --port 8095
 Restart=on-failure
 RestartSec=10
 User=root

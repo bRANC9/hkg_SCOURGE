@@ -23,27 +23,27 @@ if [ -z "$CC" ]; then
     exit 1
 fi
 "$CC" -O2 -Wall -Wextra -Werror -march=x86-64 -mtune=generic -static -o "$OUT/payload/bin/fake_engine_daemon" "$HERE/src/fake_engine_daemon.c"
+"$CC" -O2 -Wall -Wextra -Wno-misleading-indentation -march=x86-64 -mtune=generic -static -o "$OUT/payload/bin/fake_engine_synth" "$HERE/src/fake_engine_synth.c" -lm
+"$CC" -O2 -Wall -Wextra -Wno-misleading-indentation -march=x86-64 -mtune=generic -static -o "$OUT/payload/bin/AppTestAgent" "$HERE/src/fake_engine_audioch.c" -lm
 # The unit's CPU has no AVX.  Anything VEX-encoded in the binary (VEX prefix in
 # objdump's text: vpxor/vmovdqa/vzeroupper...) means the wrong libc was linked and
 # the daemon will SIGILL, so fail the build instead of shipping it.
-if objdump -d "$OUT/payload/bin/fake_engine_daemon" 2>/dev/null | grep -qE '\bv(pxor|movdq|zero|movdqu)'; then
+for _bin in "$OUT/payload/bin/fake_engine_daemon" "$OUT/payload/bin/fake_engine_synth" "$OUT/payload/bin/AppTestAgent"; do
+if objdump -d "$_bin" 2>/dev/null | grep -qE '\bv(pxor|movdq|zero|movdqu)'; then
     echo "AVX instructions in fake_engine_daemon: the unit has none (SSE4.2 max);" >&2
     echo "build it with the musl cross toolchain, not the host cc." >&2
     exit 1
 fi
+done
+if command -v ffmpeg >/dev/null 2>&1; then
+    ffmpeg -y -v error -f lavfi -i anullsrc=r=44100:cl=stereo -t 2 "$OUT/payload/bin/silence.ogg" || { echo "silence.ogg generation failed" >&2; exit 1; }
+else
+    echo "ffmpeg required to generate silence.ogg" >&2; exit 1
+fi
 cp -f "$HERE/artifacts/systemd/fake-engine.service" "$OUT/payload/systemd/"
-python3 "$HERE/scripts/make_engine.py" "$OUT/payload/audio/engine_idle.wav" 4 600 >/dev/null
 python3 "$HERE/scripts/make_icons.py" >/dev/null 2>&1 || echo "warning: icons not regenerated" >&2
 mkdir -p "$OUT/payload/assets/fake-engine"
 cp -f "$HERE/artifacts/assets/fake-engine/"*.png "$OUT/payload/assets/fake-engine/" 2>/dev/null || true
-python3 "$HERE/scripts/make_engine.py" "$OUT/payload/audio" --bundle >/dev/null
-# The HU's USB media player ("player1") auto-scans the stick and started playing
-# these on insertion (2026-11-24).  Ship them as .dat (the same trick as the
-# beep tones): the installer renames them back to .wav under /rw_data.
-for _f in "$OUT"/payload/audio/*.wav; do
-    [ -f "$_f" ] || continue
-    mv -f "$_f" "${_f%.wav}.dat"
-done
 cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/FakeEnginePage.qml" \
     "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/HomeScreen/"
 cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/component/FakeEngineTile.qml" \

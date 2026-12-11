@@ -10,6 +10,8 @@ systemctl disable fake-engine.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/fake-engine.service 2>/dev/null || true
 systemctl daemon-reload >/dev/null 2>&1 || true
 pkill -f fake_engine_daemon 2>/dev/null || true
+pkill -f fake_engine_synth 2>/dev/null || true
+pkill -f AppTestAgent 2>/dev/null || true
 # Revert the home-screen injection and remove our two QML files.
 if [ -f "$USB_DIR/payload/lib/qml_inject.sh" ]; then
     sh "$USB_DIR/payload/lib/qml_inject.sh" --file /app/share/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.qml --revert >/dev/null 2>&1 || true

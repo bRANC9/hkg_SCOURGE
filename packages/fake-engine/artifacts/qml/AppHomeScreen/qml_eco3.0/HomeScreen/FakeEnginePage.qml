@@ -7,17 +7,19 @@ import "../component/common"
 import HMIEVENTS 1.0
 import AppHome_Enum 1.0
 
-// Fake engine sound (parked).  One switch: on or off.  Everything else follows
-// the car: the daemon reads /rw_data/fake-engine/{speed,pedal} and shifts a
-// six-speed model by itself, so the pitch rises, drops at every shift and holds
-// a gear under load.  This page only shows that state.
+// Virtual engine sound (NDG-derived synth, live on the daemon): the sound
+// follows the feed the daemon writes (speed/pedal files today, CAN decodes
+// when wired). Profiles, pops, virtual gearbox and regen paddles are plain
+// settings keys the synth re-reads every second, so changes apply live.
 //
-//   POST /sound?action=start|stop   GET /status -> playing, gear, rpm, file
+//   GET  /status                 merged daemon + synth live state
+//   POST /sound?action=start|stop|demo|tone&value=secs
+//   POST /sound?action=volume|profile&value=N
+//   POST /sound?action=setting&key=NSOUND_POPS&value=N
 //
-// The car's own power is untouched: this is the soundtrack, not the drivetrain.
+// Sound only: nothing here changes how the car drives.
 Item {
     id: root
-    // Design tokens: colours and sizes come from the shared theme.
     STheme { id: theme }
     width: AppHomeModel.isWideScr ? DEVICE_WIDTH : ConstantModel.SCREEN_WIDTH
     height: DEVICE_HEIGHT - ConstantModel.MENU_BAR_Y
@@ -34,10 +36,20 @@ Item {
 
     property double openedAt: 0
     property bool playing: false
-    property int gear: 1
-    property real rpm: 0
-    property string engineFile: ""
+    property string engineState: "stopped"
+    property int profile: 1
+    property int vol: 50
+    property int pops: 1
+    property bool shiftsOn: true
+    property bool paddleOn: true
+    property int rpm: 0
+    property int gear: 0
+    property real speedKmh: 0
+    property int loadPct: 0
     property string lastError: ""
+    readonly property var profileNames: ["N 2.0T", "V8", "Flat-6", "I5 turbo", "V12", "Rotary", "V-twin", "Electric+"]
+    readonly property var popsNames: ["Off", "Mild", "Wild", "Race"]
+    readonly property string daemonBase: "http://127.0.0.1:8095"
 
     function autoClose() {
         if (Date.now() - openedAt < 1200) return
@@ -69,29 +81,47 @@ Item {
                 try {
                     var d = JSON.parse(xhr.responseText)
                     playing = d.playing === true
-                    gear = typeof d.gear === "number" ? d.gear : gear
-                    rpm = typeof d.rpm === "number" ? d.rpm : rpm
-                    engineFile = d.file || ""
+                    if (typeof d.profile === "number") profile = d.profile
+                    if (typeof d.vol === "number") vol = d.vol
+                    if (typeof d.pops === "number") pops = d.pops
+                    if (typeof d.shifts === "number") shiftsOn = d.shifts !== 0
+                    if (typeof d.paddle === "number") paddleOn = d.paddle !== 0
+                    var s = d.synth || {}
+                    if (typeof s.st === "string") engineState = s.st
+                    if (typeof s.rpm === "number") rpm = Math.round(s.rpm)
+                    if (typeof s.g === "number") gear = s.g
+                    if (typeof s.spd === "number") speedKmh = s.spd
+                    if (typeof s.ld === "number") loadPct = Math.round(s.ld * 100)
                     lastError = ""
                 } catch (e) { lastError = "bad answer" }
             } else {
                 lastError = "http " + xhr.status
             }
         }
-        xhr.open("GET", "http://127.0.0.1:8095/status")
+        xhr.open("GET", daemonBase + "/status")
         xhr.send()
     }
 
-    function toggle() {
+    function post(action, value) {
         var xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function() {
-            if (xhr.readyState === XMLHttpRequest.DONE) {
-                if (xhr.status !== 200) lastError = "http " + xhr.status
-                refresh()
-            }
+            if (xhr.readyState !== XMLHttpRequest.DONE) return
+            if (xhr.status !== 200) lastError = "http " + xhr.status
+            refresh()
         }
-        xhr.open("POST", "http://127.0.0.1:8095/sound?action=" + (root.playing ? "stop" : "start"))
+        var url = daemonBase + "/sound?action=" + action
+        if (value !== undefined) url += "&value=" + value
+        xhr.open("POST", url)
         xhr.send()
+    }
+
+    function stateText() {
+        if (lastError.length) return "daemon: " + lastError
+        if (engineState === "run") return qsTr("Engine running")
+        if (engineState === "auto-stop") return qsTr("Auto-stopped (standing still)")
+        if (engineState === "no-data") return qsTr("No car data — silent")
+        if (engineState === "stopped") return qsTr("Engine off")
+        return engineState
     }
 
     Timer {
@@ -118,9 +148,7 @@ Item {
         x: 28
         y: 40
         width: parent.width - 300
-        text: root.lastError.length ? ("daemon: " + root.lastError)
-              : (root.playing ? ("Gear " + root.gear + "  \u00b7  " + Math.round(root.rpm) + " rpm")
-                              : "Off")
+        text: root.stateText()
         font.pixelSize: ConstantModel.FONT_SIZE_18
         color: root.lastError.length ? "#FFB300" : "#9A9A9A"
         elide: Text.ElideRight
@@ -149,75 +177,45 @@ Item {
         }
     }
 
-    Rectangle {
-        x: 0
-        y: 110
-        width: parent.width - 48
-        height: 220
-        radius: 14
-        color: "#141414"
-        border.color: "#3A3A3A"
-        border.width: 1
-
-        QText {
-            x: 28
-            y: 26
-            text: root.playing ? "Engine is running" : "Engine is off"
-            font.pixelSize: 34
-            color: "#FFFFFF"
+    SCard {
+        x: 24; y: 86; width: parent.width - 48; height: 150
+        SLabel { x: 16; y: 12; width: parent.width - 32; height: 30; text: root.playing || engineState === "run" ? qsTr("Running") : qsTr("Off"); fontSize: 26 }
+        SLabel { x: 16; y: 52; width: parent.width - 32; height: 26; text: qsTr("RPM ") + root.rpm + "  ·  " + qsTr("Gear ") + root.gear + "  ·  " + Math.round(root.speedKmh) + " km/h  ·  " + qsTr("Load ") + root.loadPct + "%" }
+        Row {
+            x: 16; y: 92; spacing: 8
+            SButton { width: 220; label: root.playing ? qsTr("Stop") : qsTr("Start"); selected: root.playing; beepOnClick: true; onClicked: root.post(root.playing ? "stop" : "start") }
+            SButton { width: 160; label: qsTr("Demo"); beepOnClick: true; onClicked: root.post("demo","40") }
+            SButton { width: 160; label: qsTr("Tone"); beepOnClick: true; onClicked: root.post("tone","3") }
         }
-        QText {
-            x: 28
-            y: 74
-            width: parent.width - 340
-            text: root.playing
-                  ? "Following speed and pedal: the gear model shifts by itself, and the pitch drops at every shift."
-                  : "Switch it on: from then on it follows speed and pedal by itself."
-            font.pixelSize: ConstantModel.FONT_SIZE_18
-            color: "#9A9A9A"
-            wrapMode: Text.WordWrap
-        }
-        QText {
-            x: 28
-            y: 150
-            text: root.engineFile
-            font.pixelSize: ConstantModel.FONT_SIZE_15
-            color: "#5A5A5A"
-            elide: Text.ElideRight
-            width: parent.width - 340
-        }
+    }
 
-        Rectangle {
-            id: engineSwitch
-            anchors.right: parent.right
-            anchors.rightMargin: 28
-            anchors.verticalCenter: parent.verticalCenter
-            width: 150
-            height: 84
-            radius: 42
-            color: root.playing ? "#2E7D32" : theme.oemPanel
-            border.color: theme.oemFocus
-            border.width: 1
-
-            Rectangle {
-                width: parent.height - 12
-                height: width
-                radius: width / 2
-                y: 6
-                x: root.playing ? parent.width - width - 6 : 6
-                color: "#FFFFFF"
+    SCard {
+        x: 24; y: 248; width: parent.width - 48; height: 190
+        SLabel { x: 16; y: 12; width: parent.width - 32; height: 26; text: qsTr("Engine") }
+        Grid {
+            x: 16; y: 44; columns: 4; spacing: 8
+            Repeater {
+                model: root.profileNames.length
+                delegate: SButton {
+                    width: 216; height: 54
+                    label: root.profileNames[index]
+                    selected: root.profile === index
+                    beepOnClick: true
+                    onClicked: root.post("profile", index)
+                }
             }
-            QText {
-                anchors.centerIn: parent
-                anchors.horizontalCenterOffset: root.playing ? -26 : 26
-                text: root.playing ? "ON" : "OFF"
-                font.pixelSize: 20
-                color: root.playing ? "#FFFFFF" : "#DADADA"
-            }
-            MouseArea {
-                anchors.fill: parent
-                onReleased: root.toggle()
-            }
+        }
+        Row {
+            x: 16; y: 120; spacing: 8
+            SButton { width: 170; label: qsTr("Pops: ") + root.popsNames[root.pops]; beepOnClick: true; onClicked: root.post("setting&key=NSOUND_POPS", (root.pops + 1) % 4) }
+            SButton { width: 190; label: qsTr("Shifts"); selected: root.shiftsOn; beepOnClick: true; onClicked: { root.shiftsOn = !root.shiftsOn; root.post("setting&key=NSOUND_SHIFTS", root.shiftsOn ? 1 : 0) } }
+            SButton { width: 190; label: qsTr("Paddles"); selected: root.paddleOn; beepOnClick: true; onClicked: { root.paddleOn = !root.paddleOn; root.post("setting&key=NSOUND_PADDLE", root.paddleOn ? 1 : 0) } }
+        }
+        Row {
+            x: 16; y: 176; spacing: 8
+            SButton { width: 150; label: qsTr("Vol -"); beepOnClick: true; onClicked: root.post("volume", Math.max(0, root.vol - 10)) }
+            SLabel { width: 180; height: 44; text: root.vol + "%"; horizontalAlignment: Text.AlignHCenter }
+            SButton { width: 150; label: qsTr("Vol +"); beepOnClick: true; onClicked: root.post("volume", Math.min(100, root.vol + 10)) }
         }
     }
 }

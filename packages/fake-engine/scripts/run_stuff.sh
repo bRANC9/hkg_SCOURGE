@@ -3,9 +3,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # FAKE_ENGINE_REV=1 — parked engine sound for Ioniq 5 Gen5W (260128).
 #
-# Installs /rw_data/fake-engine/{fake_engine_daemon,engine_idle.wav} and
-# fake-engine.service, serving 127.0.0.1:8095:
-#   POST /sound?action=start|stop     POST /sound?action=volume&value=0..100
+# Installs /rw_data/fake-engine/{fake_engine_daemon,bin/fake_engine_synth,
+# bin/AppTestAgent,bin/silence.ogg} and fake-engine.service, serving
+# 127.0.0.1:8095. The synth is NDG-derived (GPL-3.0-or-later, attribution in
+# src/fake_engine_synth.c): live virtual engine sound following the feed
+# files, through aplay on the media mixer.
+#   POST /sound?action=start|stop|demo|tone  POST /sound?action=volume|profile|setting
 #   GET  /status
 set -u
 PATH=${FAKE_ENGINE_PATH:-/bin:/sbin:/usr/bin:/usr/sbin}
@@ -20,16 +23,18 @@ mkdir -p "$RW_DIR" 2>/dev/null || true
 log(){ echo "$(date -u 2>/dev/null) $*" >> "$LOG" 2>/dev/null; }
 fail(){ echo "status=FAIL reason=$1" >> "$OUT"; echo "FAIL: $1" >> "$LOG"; exit 1; }
 [ -f "$PAYLOAD/bin/fake_engine_daemon" ] || fail missing_daemon
-[ -f "$PAYLOAD/audio/engine_idle.dat" ] || fail missing_asset
+[ -f "$PAYLOAD/bin/fake_engine_synth" ] || fail missing_synth
+[ -f "$PAYLOAD/bin/AppTestAgent" ] || fail missing_audioch
+[ -f "$PAYLOAD/bin/silence.ogg" ] || fail missing_silence
 ( cd "$USB_DIR" && md5sum -c manifest.md5 >/dev/null 2>&1 ) || fail manifest
 cp -f "$PAYLOAD/bin/fake_engine_daemon" "$RW_DIR/fake_engine_daemon" || fail daemon_copy
 chmod 755 "$RW_DIR/fake_engine_daemon" 2>/dev/null || true
-cp -f "$PAYLOAD/audio/engine_idle.dat" "$RW_DIR/engine_idle.wav" || fail asset_copy
-for _f in "$PAYLOAD"/audio/engine_*.dat; do
-    [ -f "$_f" ] || continue
-    cp -f "$_f" "$RW_DIR/$(basename "$_f" .dat).wav" || fail shift_asset_copy
-done
-chmod 644 "$RW_DIR/engine_idle.wav" 2>/dev/null || true
+mkdir -p "$RW_DIR/bin" 2>/dev/null || true
+cp -f "$PAYLOAD/bin/fake_engine_synth" "$RW_DIR/bin/fake_engine_synth" || fail synth_copy
+cp -f "$PAYLOAD/bin/AppTestAgent" "$RW_DIR/bin/AppTestAgent" || fail audioch_copy
+cp -f "$PAYLOAD/bin/silence.ogg" "$RW_DIR/bin/silence.ogg" || fail silence_copy
+chmod 755 "$RW_DIR/bin/fake_engine_synth" "$RW_DIR/bin/AppTestAgent" 2>/dev/null || true
+chmod 644 "$RW_DIR/bin/silence.ogg" 2>/dev/null || true
 # Everything from here writes to the read-only rootfs.  install_io.sh owns the
 # remount/verify/restore contract the other packages use; a plain cp here failed
 # with "Read-only file system" on every run after the root had been restored ro.
@@ -148,7 +153,7 @@ sleep 1
   echo "FAKE_ENGINE_PAYLOAD"
   echo "time=$(date -u 2>/dev/null)"
   echo "usb=$USB_DIR"
-  echo "status=OK daemon=$RW_DIR/fake_engine_daemon asset=$RW_DIR/engine_idle.wav service=fake-engine.service inject=${fe_inject:-already} asset_warnings=${ASSET_WARNINGS:-0} root=${IO_ORIGINAL_OPTIONS:-?}"
+  echo "status=OK daemon=$RW_DIR/fake_engine_daemon synth=$RW_DIR/bin/fake_engine_synth service=fake-engine.service inject=${fe_inject:-already} asset_warnings=${ASSET_WARNINGS:-0} root=${IO_ORIGINAL_OPTIONS:-?}"
   echo "hint=curl -X POST http://127.0.0.1:8095/sound?action=start"
 } > "$OUT"
 echo "status=OK" >> "$LOG"
