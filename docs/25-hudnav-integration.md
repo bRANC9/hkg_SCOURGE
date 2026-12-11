@@ -98,6 +98,13 @@ capture exactly those while wired CarPlay/AA plays (their
   the tracked `tools/aa/cluster_spot.c` printer over the repo codec; a
   static musl build sits in the car kit. If nothing shows, the variant is
   likely 3gen and the capture decides the backend.
+- Capture UI (2026-12-11): the Projection page gained a Navi capture card
+  (`Capture + gyári navi` starts both captures then opens the factory
+  navigation app; `Mentés USB-re` stops and copies the logs to
+  `hud-capture_<stamp>/` on the stick) backed by wifi-daemon endpoints
+  (`/hud-capture/start|stop|status|save`, tools in `/rw_data/hudnav/`).
+  Installer staging of the capture tools into `/rw_data/hudnav/` is still
+  pending; the owner's car has them staged manually.
 - Cluster variant warning (2026-12-11, same source): the IONIQ 5/6 cluster
 is the `3gen` family (`0x4CC`/`0x4E8`/`0x6E7`, the ids in docs/34), while
 the `0x115`/`0x123`/`0x1E7`/`0x49B` codec in this repo matches the `2D`

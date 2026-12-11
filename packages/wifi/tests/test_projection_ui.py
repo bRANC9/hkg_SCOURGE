@@ -47,6 +47,12 @@ assert 'request("GET", "/status"' in projection
 assert 'root.radioModeText()' in projection
 assert '"/ap/start?method=static&purpose=carplay' in projection
 assert '"/carplay/pair"' in projection and 'purpose=aa' in projection
+for marker in ("/hud-capture/start", "/hud-capture/stop", "/hud-capture/save", "/hud-capture/status"):
+    assert marker in projection, marker
+    assert marker in daemon, marker
+assert "KEY_EVT_REQUEST_TO_NAVI" in projection
+assert "hudStatusText" in projection
+assert "Mentés USB-re" in projection
 for icon in ("wifi_icon_n.png", "projection_icon_n.png"):
     path = ROOT / "artifacts/assets/wifi" / icon
     if not path.exists():

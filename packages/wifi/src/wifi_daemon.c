@@ -7398,6 +7398,174 @@ static int projection_diagnostics(const char *source, char *body, size_t size)
     return 200;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* HUD navi capture: parked-car D-Bus + micom UART recording.         */
+/* The capture script and micom_tap binary live in the hudnav dir     */
+/* (staged by the installer); the daemon only supervises them so the  */
+/* Projection page can start/stop/save from the screen.              */
+/* ------------------------------------------------------------------ */
+#define HUD_DIR_DEFAULT "/rw_data/hudnav"
+#define HUD_CAPTURE_SECONDS "600"
+
+static void hud_dir(char *out, size_t n)
+{
+    const char *env = getenv("WIFI_HUD_DIR");
+    str_copy(out, n, (env && *env) ? env : HUD_DIR_DEFAULT);
+}
+
+static long hud_count_lines(const char *path)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    long lines = 0;
+    char buf[8192];
+    ssize_t nr;
+    while ((nr = read(fd, buf, sizeof(buf))) > 0)
+        for (ssize_t i = 0; i < nr; i++)
+            if (buf[i] == '\n') lines++;
+    close(fd);
+    return lines;
+}
+
+static bool hud_pid_running(pid_t pid)
+{
+    if (pid <= 1 || kill(pid, 0) != 0) return false;
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+    char buf[256];
+    if (read_file(path, buf, sizeof(buf)) <= 0) return true;
+    const char *rp = strrchr(buf, ')');
+    return !(rp && rp[1] == ' ' && rp[2] == 'Z');
+}
+
+static bool hud_read_pid(const char *pidfile, pid_t *out)
+{
+    char buf[32];
+    if (read_file(pidfile, buf, sizeof(buf)) <= 0) return false;
+    long pid = atol(buf);
+    if (pid <= 1) return false;
+    if (out) *out = (pid_t)pid;
+    return true;
+}
+
+static bool hud_pidfile_running(const char *pidfile)
+{
+    pid_t pid = 0;
+    return hud_read_pid(pidfile, &pid) && hud_pid_running(pid);
+}
+
+static void hud_write_pid(const char *pidfile, pid_t pid)
+{
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%d\n", (int)pid);
+    write_file_atomic(pidfile, buf, 0644);
+}
+
+static pid_t hud_spawn(const char *outpath, const char *file, char *const argv[])
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        setpgid(0, 0);
+        g_in_child = true;
+        close_child_fds(-1);
+        int fd = open(outpath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            dup2(fd, STDOUT_FILENO);
+            dup2(fd, STDERR_FILENO);
+            if (fd > 2) close(fd);
+        }
+        int nul = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (nul >= 0) { dup2(nul, STDIN_FILENO); close(nul); }
+        execv(file, argv);
+        _exit(127);
+    }
+    if (pid > 0) setpgid(pid, pid);
+    return pid;
+}
+
+static void hud_stop_pidfile(const char *pidfile)
+{
+    pid_t pid = 0;
+    if (hud_read_pid(pidfile, &pid) && hud_pid_running(pid)) {
+        kill(-pid, SIGTERM);
+        kill(pid, SIGTERM);
+        for (int i = 0; i < 30 && hud_pid_running(pid); i++) usleep(100000);
+        if (hud_pid_running(pid)) { kill(-pid, SIGKILL); kill(pid, SIGKILL); }
+        int st = 0;
+        waitpid(pid, &st, WNOHANG);
+    }
+    unlink(pidfile);
+}
+
+static void hud_capture_stop(void)
+{
+    char dir[512], pidfile[640];
+    hud_dir(dir, sizeof(dir));
+    snprintf(pidfile, sizeof(pidfile), "%s/capture-dbus.pid", dir);
+    hud_stop_pidfile(pidfile);
+    snprintf(pidfile, sizeof(pidfile), "%s/capture-tap.pid", dir);
+    hud_stop_pidfile(pidfile);
+}
+
+static bool hud_capture_start(bool *already)
+{
+    char dir[512];
+    hud_dir(dir, sizeof(dir));
+    mkdir(dir, 0700);
+    char dbuslog[640], taplog[640], dbuspid[640], tappid[640], script[640], tapbin[640], out[640];
+    snprintf(dbuslog, sizeof(dbuslog), "%s/cluster-bus.log", dir);
+    snprintf(taplog, sizeof(taplog), "%s/micom-tap.log", dir);
+    snprintf(dbuspid, sizeof(dbuspid), "%s/capture-dbus.pid", dir);
+    snprintf(tappid, sizeof(tappid), "%s/capture-tap.pid", dir);
+    snprintf(script, sizeof(script), "%s/capture-cluster-bus.sh", dir);
+    snprintf(tapbin, sizeof(tapbin), "%s/micom_tap", dir);
+    bool dbus_run = hud_pidfile_running(dbuspid);
+    bool tap_run = hud_pidfile_running(tappid);
+    if (already) *already = dbus_run || tap_run;
+    bool started = dbus_run || tap_run;
+    if (!dbus_run && file_exists(script)) {
+        char *argv[] = {"/bin/sh", "sh", script, HUD_CAPTURE_SECONDS, dbuslog, NULL};
+        snprintf(out, sizeof(out), "%s/capture.out", dir);
+        pid_t pid = hud_spawn(out, "/bin/sh", argv);
+        if (pid > 0) { hud_write_pid(dbuspid, pid); started = true; }
+    }
+    if (!tap_run && file_exists(tapbin)) {
+        char *argv[] = {tapbin, "--seconds", HUD_CAPTURE_SECONDS, "--log", taplog, NULL};
+        snprintf(out, sizeof(out), "%s/micom-tap.out", dir);
+        pid_t pid = hud_spawn(out, tapbin, argv);
+        if (pid > 0) { hud_write_pid(tappid, pid); started = true; }
+    }
+    return started;
+}
+
+static bool hud_capture_save(char *saved, size_t n)
+{
+    hud_capture_stop();
+    char usb[512];
+    if (!find_usb_dir(usb, sizeof(usb))) return false;
+    char usb_q[2200];
+    shq(usb_q, sizeof(usb_q), usb);
+    sh("mount -o remount,rw %s 2>/dev/null", usb_q);
+    char stamp[32];
+    time_t t = time(NULL);
+    struct tm tm;
+    gmtime_r(&t, &tm);
+    strftime(stamp, sizeof(stamp), "%Y%m%d%H%M%S", &tm);
+    char dest[768];
+    snprintf(dest, sizeof(dest), "%s/hud-capture_%s", usb, stamp);
+    if (mkdir(dest, 0700) != 0) return false;
+    char dir[512], src[640];
+    hud_dir(dir, sizeof(dir));
+    const char *names[] = {"cluster-bus.log", "micom-tap.log", "capture.out", "micom-tap.out"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        snprintf(src, sizeof(src), "%s/%s", dir, names[i]);
+        copy_if_exists(dest, src);
+    }
+    sh("sync 2>/dev/null");
+    if (saved && n) snprintf(saved, n, "hud-capture_%s", stamp);
+    return true;
+}
 static void http_handle(int fd)
 {
     char req[4096];
@@ -7444,6 +7612,39 @@ static void http_handle(int fd)
         build_status(body, sizeof(body));
     } else if (!strcmp(method, "GET") && !strcmp(path, "/health")) {
         snprintf(body, sizeof(body), "{\"ok\":true}\n");
+    } else if (!strcmp(method, "GET") && !strcmp(path, "/hud-capture/status")) {
+        char dir[512], dbuslog[640], taplog[640], dbuspid[640], tappid[640], usb[512];
+        hud_dir(dir, sizeof(dir));
+        snprintf(dbuslog, sizeof(dbuslog), "%s/cluster-bus.log", dir);
+        snprintf(taplog, sizeof(taplog), "%s/micom-tap.log", dir);
+        snprintf(dbuspid, sizeof(dbuspid), "%s/capture-dbus.pid", dir);
+        snprintf(tappid, sizeof(tappid), "%s/capture-tap.pid", dir);
+        snprintf(body, sizeof(body),
+                 "{\"ok\":true,\"running\":%s,\"tap_running\":%s,\"dbus_lines\":%ld,\"tap_lines\":%ld,\"usb_ready\":%s}\n",
+                 hud_pidfile_running(dbuspid) ? "true" : "false",
+                 hud_pidfile_running(tappid) ? "true" : "false",
+                 hud_count_lines(dbuslog), hud_count_lines(taplog),
+                 find_usb_dir(usb, sizeof(usb)) ? "true" : "false");
+    } else if (!strcmp(method, "POST") && !strcmp(path, "/hud-capture/start")) {
+        bool already = false;
+        if (hud_capture_start(&already)) {
+            snprintf(body, sizeof(body), "{\"ok\":true,\"already\":%s}\n",
+                     already ? "true" : "false");
+        } else {
+            code = 500;
+            snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"capture tools missing in hudnav dir\"}\n");
+        }
+    } else if (!strcmp(method, "POST") && !strcmp(path, "/hud-capture/stop")) {
+        hud_capture_stop();
+        snprintf(body, sizeof(body), "{\"ok\":true}\n");
+    } else if (!strcmp(method, "POST") && !strcmp(path, "/hud-capture/save")) {
+        char saved[64];
+        if (hud_capture_save(saved, sizeof(saved))) {
+            snprintf(body, sizeof(body), "{\"ok\":true,\"saved_dir\":\"%s\"}\n", saved);
+        } else {
+            code = 404;
+            snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"no USB stick found\"}\n");
+        }
     } else if (!strcmp(method, "GET") && !strcmp(path, "/scan")) {
         char poll_value[8];
         if (query_get(query, "poll", poll_value, sizeof(poll_value))) {

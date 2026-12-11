@@ -31,6 +31,11 @@ Item {
     property string carplaySsid: ""
     property int carplayChannel: 36
     property string wifiIp: ""
+    property bool hudRunning: false
+    property bool hudTapRunning: false
+    property int hudDbusLines: 0
+    property int hudTapLines: 0
+    property bool hudUsbReady: false
     property int homeSeq: -1
     property double openedAt: 0
     readonly property string daemonBase: "http://127.0.0.1:8090"
@@ -97,6 +102,7 @@ Item {
       function refresh() {
           if (!requested || reading) return
         refreshStatus()
+        refreshCapture()
         reading = true
         var serial = generation
         request("GET", "/projection/diagnostics?source=" + source, function(d) {
@@ -114,6 +120,53 @@ Item {
         if (radioMode === "carplay" && apRole === "aa") return qsTr("Wireless AA AP")
         if (radioMode === "carplay") return qsTr("CarPlay AP")
         return qsTr("Off")
+    }
+
+    function refreshCapture() {
+        request("GET", "/hud-capture/status", function(d) {
+              if (!requested || !d) return
+              hudRunning = d.running === true
+              hudTapRunning = d.tap_running === true
+              hudDbusLines = typeof d.dbus_lines === "number" ? d.dbus_lines : 0
+              hudTapLines = typeof d.tap_lines === "number" ? d.tap_lines : 0
+              hudUsbReady = d.usb_ready === true
+          })
+      }
+
+    function hudStatusText() {
+        var state = (hudRunning || hudTapRunning) ? qsTr("Capture fut") : qsTr("Capture áll")
+        return state + " · D-Bus " + hudDbusLines + qsTr(" sor · MICOM ") + hudTapLines +
+               qsTr(" sor") + (hudUsbReady ? "" : qsTr(" · nincs USB"))
+    }
+
+    function captureAction(path, accepted) {
+        if (!canConfigure || busy) return
+        busy = true
+        request("POST", path, function(d, status) {
+            if (!requested) return
+            busy = false
+            message = d ? accepted : qsTr("Capture request failed · HTTP ") + status
+            refreshCapture()
+            refresh()
+        })
+    }
+
+    function startCaptureAndNavi() {
+        if (!canConfigure || busy) return
+        busy = true
+        request("POST", "/hud-capture/start", function(d, status) {
+            if (!requested) return
+            busy = false
+            if (!d) {
+                message = qsTr("Capture start failed · HTTP ") + status
+                refreshCapture()
+                return
+            }
+            message = qsTr("Capture fut · gyári navi indul")
+            refreshCapture()
+            QML_Handler.qmlSendEvtKey(HMIEVENTS.KEY_EVT_REQUEST_TO_NAVI)
+            close()
+        })
     }
 
     function selectSource(kind) {
@@ -246,6 +299,17 @@ Item {
                     width: 120; label: qsTr("Stop AP"); beepOnClick: true
                     buttonEnabled: root.canConfigure && !root.busy
                     onClicked: root.action("/ap/stop", qsTr("Access point stop requested"))
+                }
+            }
+            SCard {
+                width: parent.width; height: 104
+                SLabel { x: 16; y: 8; width: parent.width - 32; height: 30; text: qsTr("Navi capture (HUD)"); fontSize: 20 }
+                SLabel { x: 16; y: 40; width: parent.width - 32; height: 26; text: root.hudStatusText() }
+                Row {
+                    x: 16; y: 68; spacing: 8
+                    SButton { width: 280; label: qsTr("Capture + gyári navi"); beepOnClick: true; buttonEnabled: root.canConfigure && !root.busy; onClicked: root.startCaptureAndNavi() }
+                    SButton { width: 130; label: qsTr("Stop"); beepOnClick: true; buttonEnabled: root.canConfigure && !root.busy; onClicked: root.captureAction("/hud-capture/stop", qsTr("Capture leállítva")) }
+                    SButton { width: 220; label: qsTr("Mentés USB-re"); beepOnClick: true; buttonEnabled: root.canConfigure && !root.busy; onClicked: root.captureAction("/hud-capture/save", qsTr("Capture mentve USB-re")) }
                 }
             }
             SLabel {
