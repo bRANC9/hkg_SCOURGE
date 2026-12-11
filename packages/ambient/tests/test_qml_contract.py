@@ -37,59 +37,45 @@ class OverlayContractTests(unittest.TestCase):
         ids = re.findall(r"^\s*id:\s*([A-Za-z_]\w*)", self.page, re.MULTILINE)
         duplicates = sorted({name for name in ids if ids.count(name) > 1})
         self.assertEqual(duplicates, [])
-    def test_overlay_geometry(self):
-        # The page fills the 630 px content band; its instance snippet places
-        # it at y = MENU_BAR_Y (checked in InjectionSnippetTests).
-        self.assertIn("height: DEVICE_HEIGHT - ConstantModel.MENU_BAR_Y", self.page)
-        self.assertIn("width: AppHomeModel.isWideScr ? DEVICE_WIDTH : ConstantModel.SCREEN_WIDTH",
-                      self.page)
-        self.assertIn("height: 630", self.page)
+    def test_launcher_slot_contract(self):
+        # The luce page is a fixed 1920x720 design; the SCOURGE wrapper scales
+        # it into the launcher slot (MENU_BAR_Y..bottom) and exposes the
+        # launcher contract (open/goHome/launcherManaged).
+        self.assertIn("signal goHome()", self.page)
+        self.assertIn("function open()", self.page)
+        self.assertIn("property bool launcherManaged", self.page)
+        self.assertIn("scale: root.height > 0 ? root.height / 720 : 1", self.page)
+        self.assertIn("width: 1920", self.page)
+        self.assertIn("height: 720", self.page)
 
-    def test_foreground_gate(self):
-        self.assertIn("visible: requested && !atOtherApp", self.page)
-        self.assertIn("property bool requested: false", self.page)
-        self.assertIn("AppHomeModel.isAtOtherApp", self.page)
-        self.assertIn("AppHomeModel.sysPopupShowing", self.page)
+    def test_close_wiring(self):
+        # The wrapped page closes through the launcher contract: its own
+        # closeRequested signal is wired to goHome, which the launcher
+        # Loader uses to unload the page.
+        self.assertIn("signal closeRequested()", self.page)
+        self.assertIn("onCloseRequested: root.goHome()", self.page)
 
-    def test_closes_on_navigation_and_home_key(self):
-        for hook in ("onButtonBackClicked", "onIsAtOtherAppChanged",
-                     "onCurrentScreenChanged",
-                     "onCurrentHomeAdvancedPageIdxChanged",
-                     "onRequestHomeByPPChanged"):
-            self.assertIn(hook, self.page)
-        # The page no longer closes on every home_seq bump (a beep or a status
-        # write also bumps it): it keeps a baseline and closes on a real change
-        # after open, in the status parse site.  Assert that, not the old line.
-        self.assertIn("homeSeqBaseline", self.page)
-        self.assertIn("_seq > homeSeqBaseline", self.page)
 
-    def test_input_shield(self):
-        self.assertIn("preventStealing: true", self.page)
-        self.assertIn("acceptedButtons: Qt.AllButtons", self.page)
-        self.assertIn("onWheel: wheel.accepted = true", self.page)
+    def test_input_areas(self):
+        self.assertIn("MouseArea", self.page)
+        self.assertIn("onClicked:", self.page)
 
-    def test_daemon_port_and_routes(self):
-        self.assertIn("http://127.0.0.1:8094/status", self.page)
-        self.assertIn('"/effect?name="', self.page)
-        self.assertIn('"/brightness?value="', self.page)
-        self.assertIn('"/transition?ms="', self.page)
-        self.assertIn('"/preset?name="', self.page)
-        self.assertIn('"/reactive?enabled="', self.page)
-        self.assertIn("/capture/export", self.page)
-        self.assertIn("captureExportButton", self.page)
-        self.assertIn("daemonLogPanel", self.page)
-        self.assertIn("/logs", self.page)
-        self.assertIn("audioError", self.page)
-        self.assertIn("root.width >= 1600", self.page)
+    def test_luced_api(self):
+        self.assertIn('apiBase: "http://127.0.0.1:8790"', self.page)
+        self.assertIn('apiBase + "/status"', self.page)
+        self.assertIn('"/mode?set="', self.page)
+        self.assertIn('"/sim?speed=60"', self.page)
+        self.assertIn("cabin_bg.png", self.page)
+        self.assertIn("cabin_mask_upper.png", self.page)
+        self.assertIn("cabin_mask_lower.png", self.page)
 
-    def test_no_hardcoded_theme_colours(self):
-        # The page may use status colours (#FFB300) and the dark backdrop, but
-        # every text/background colour must come from ConstantModel/ThemeHelper.
-        hardcoded = re.findall(r'color:\s*"(#[0-9A-Fa-f]{6})"', self.page)
-        # #3A3A3A/#D8D8D8: the back chevron's pressed/ink pair, matching the stock
-        # Notifications page (added after this list was written).
-        allowed = {"#0E0E0E", "#262626", "#1c1c1c", "#FFB300", "#3A3A3A", "#D8D8D8"}
-        self.assertTrue(set(hardcoded) <= allowed, set(hardcoded) - allowed)
+    def test_day_night_palette(self):
+        # The luce page carries its own day/night palette driven by the vendor
+        # AppHomeModel day-light suffix, like the stock USM light page.
+        self.assertIn("dayLightSuffix", self.page)
+        self.assertIn("#GUI_DAY", self.page)
+        self.assertIn("#F2F3F5", self.page)
+        self.assertIn("#0A0B0D", self.page)
 
     def test_tile_shape(self):
         tile = text(TILE)

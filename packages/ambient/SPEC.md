@@ -4,26 +4,27 @@
 |---|---|
 | Vehicle | Hyundai Ioniq 5 Gen5W |
 | Firmware | `NE_E.EUR.S5W_L.001.001.260128` |
-| Component | `/rw_data/ambient/ambient_daemon` (static x86-64), service `ambient-daemon.service` |
-| Interface | `127.0.0.1:8094` (localhost only) |
-| State | `/rw_data/ambient/` (`config.conf`, `presets.conf`, `status.json`, `daemon.log`, `frames.jsonl` by default) |
-| UI | `AmbientTile` + `AmbientPage` overlay inside `/app/share/AppHomeScreen` |
+| Component | `/rw_data/ambient/luced` + `lib/libasound_module_pcm_tap.so` (NDG-derived luce, glibc-2.25 target), service `ambient-daemon.service` |
+| Interface | `127.0.0.1:8790` (localhost only) |
+| State | `/rw_data/ambient/` (`settings.conf`, daemon log under `/run/luce/`) |
+| UI | `AmbientPage` (luce app) via the SCOURGE launcher tile only |
 | Hub | the SCOURGE Hub (`bRANC9/scourge-hub`), package slug `ambient` |
 
-**Status: WIP.** Host daemon/QML/installer tests pass. One 2026-11-28 on-car install reported `status=OK`, but follow-up diagnostics found the daemon inactive and the restore returned `PARTIAL`. A 2026-11-29 read-only MICOM D-Bus capture saw no ambient-light command. No physical light output is validated; the factory frame layout is unknown (see `docs/HARDWARE.md`), so the MICOM backend has no default template.
+**Status: WIP.** Replaced by the NDG-derived luce implementation (2026-12-11): host build/ABI gate, daemon HTTP/sim smoke, QML contract and installer round-trip pass; the upstream luce is VM-verified on IONIQ 6 and not yet exercised on this IONIQ 5 (single-zone mapping auto-selected by luced). On-car validation pending.
 
 ## 1. Purpose
 
-Take over ambient lighting control with:
+Take over ambient lighting control with the luce feature set (see the
+upstream README for the signal table):
 
-1. **Effects** — solid, breathe, pulse (beat), rainbow, wave, comet, sparkle,
-   cycle, off.
-2. **Transitions** — crossfade, fade through black, cut; configurable duration,
-   applied on every effect/colour/preset change.
-3. **Music reactive** — an optional audio tap (raw S16LE) that modulates
-   brightness, hue and beat-triggered flashes.
-4. **Zones** — up to four independently coloured zones (phase-offset effects),
-   mapped onto segments of the output backend.
+1. **Sync modes** — dual (upper=speed, lower=music), speed, music, charge
+   (SoC progress glow), regen (signed motor power), off.
+2. **Music reactive** — lock-free ALSA extplug tap on `main_48k` covering
+   CarPlay, Android Auto, USB media and Bluetooth A2DP.
+3. **Safety accents** — blind-spot/cross-traffic/door/hazard flashes with
+   priority restore.
+4. **Wear guard** — per-zone TX cooldowns, hysteresis and an hourly TX
+   budget (safe/balanced/pulse profiles); colours restore on stop.
 
 The UI only draws and calls HTTP. All timing lives in the daemon so the effect
 keeps running with the page closed.

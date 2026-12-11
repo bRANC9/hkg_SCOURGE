@@ -28,31 +28,54 @@ if [ -e "$OUT/payload" ] || [ -e "$OUT/run_stuff.sh" ]; then
     exit 1
 fi
 
-# Build the daemon with musl, like every other SCOURGE binary.  The host glibc is
-# x86-64-v3 and a -static glibc build carries those routines with it: the head
-# unit is an Atom-class CPU and dies with SIGILL on the first v3 instruction.
-# That is exactly what happened to this daemon - systemctl restart returned 0, the
-# process vanished immediately and nothing was listening on 8094 (2026-11-24).
-CROSS="$HERE/../../work/x86_64-linux-musl-cross/bin/musl-gcc"
-MUSL_CC=""
-[ -x "$CROSS" ] && MUSL_CC="$CROSS"
-[ -n "$MUSL_CC" ] || MUSL_CC="$(command -v musl-gcc 2>/dev/null || true)"
-[ -n "$MUSL_CC" ] || {
-    echo "ERROR: musl-gcc not found (looked in $CROSS and PATH)." >&2
-    echo "       Refusing to ship a host-glibc daemon: it faults with SIGILL on the Atom." >&2
+# Build luced + the ALSA tap plugin with zig cc for the unit's glibc 2.25
+# (the tap loads inside the vendor alsa-lib process, so it must be a glibc
+# binary; zig targets x86_64-linux-gnu.2.25 baseline with the unit's own
+# libasound/libdbus stubs from the extracted rootfs).  Host or musl builds
+# would pull in newer glibc symbols / AVX and die on the Atom-class unit.
+ZIG=$(command -v zig 2>/dev/null || true)
+[ -n "$ZIG" ] || { [ -x "$HERE/../../work/zig-dist/zig" ] && ZIG="$HERE/../../work/zig-dist/zig"; }
+[ -n "$ZIG" ] || {
+    echo "ERROR: zig not found (needed for the glibc-2.25 target build)." >&2
+    echo "       Download zig 0.14.x into work/zig-dist/ (see docs/25 or the luce README)." >&2
     exit 1
 }
-echo "== daemon compiler: $MUSL_CC"
-# Force the link: `make` happily reused a binary built by the host gcc, which is
-# how a glibc x86-64-v3 daemon kept shipping after the compiler was switched.
-rm -f "$HERE/src/ambient_daemon"
-( cd "$HERE/src" && make CC="$MUSL_CC" CFLAGS="-O2 -Wall -Wextra -Werror -march=x86-64 -mtune=generic" )
-if [ -x "$HERE/src/ambient_daemon" ]; then
-    _sz=$(wc -c < "$HERE/src/ambient_daemon")
-    # A musl static build of this daemon is ~4x smaller than the glibc one; the
-    # size is the cheap tell that the intended toolchain produced the binary.
-    [ "$_sz" -lt 600000 ] || echo "WARNING: ambient_daemon is $_sz bytes; a musl build is far smaller - check the toolchain" >&2
-fi
+ROOTFS="$HERE/../../work/rootfs"
+[ -f "$ROOTFS/usr/lib/libasound.so.2.0.0" ] && [ -f "$ROOTFS/usr/lib/libdbus-1.so.3.8.13" ] || {
+    echo "ERROR: target stubs missing under $ROOTFS/usr/lib (libasound/libdbus from the extracted rootfs)." >&2
+    exit 1
+}
+SYSROOT="$OUT/.sysroot/lib"
+mkdir -p "$SYSROOT" "$OUT/payload/bin" "$OUT/payload/lib"
+ln -sf "$ROOTFS/usr/lib/libasound.so.2.0.0" "$SYSROOT/libasound.so.2"
+ln -sf libasound.so.2 "$SYSROOT/libasound.so"
+ln -sf "$ROOTFS/usr/lib/libdbus-1.so.3.8.13" "$SYSROOT/libdbus-1.so.3"
+ln -sf libdbus-1.so.3 "$SYSROOT/libdbus-1.so"
+echo "== luce compiler: $ZIG (x86_64-linux-gnu.2.25)"
+"$ZIG" cc -target x86_64-linux-gnu.2.25 -mcpu=x86_64 -O2 -Wall -Wextra -Wno-misleading-indentation \
+    -I"$HERE/src/include" -shared -fPIC -o "$OUT/payload/lib/libasound_module_pcm_tap.so" \
+    "$HERE/src/pcm_tap.c" -L"$SYSROOT" -lasound -Wl,-soname,libasound_module_pcm_tap.so
+"$ZIG" cc -target x86_64-linux-gnu.2.25 -mcpu=x86_64 -O2 -Wall -Wextra -Wno-misleading-indentation \
+    -I"$HERE/src/include" -o "$OUT/payload/bin/luced" "$HERE/src/luced.c" -L"$SYSROOT" -ldbus-1 -lm -lpthread
+"$ZIG" cc -target x86_64-linux-gnu.2.25 -mcpu=x86_64 -O2 -Wall -Wextra \
+    -o "$OUT/payload/bin/http_get" "$HERE/src/http_get.c" -lpthread
+for _bin in "$OUT/payload/bin/luced" "$OUT/payload/lib/libasound_module_pcm_tap.so"; do
+    if objdump -d "$_bin" 2>/dev/null | grep -qE '\b(ymm|zmm|vmov|vadd|vmul|vxor|vpadd)'; then
+        echo "ERROR: AVX instructions in $_bin (unit has SSE4.2 only)." >&2; exit 1
+    fi
+    python3 - "$_bin" <<'PYEOF'
+import re, sys
+data = open(sys.argv[1], "rb").read()
+vers = sorted(set(re.findall(rb"GLIBC_([0-9]+\.[0-9]+)", data)))
+bad = [v.decode() for v in vers if [int(x) for x in v.split(b".")[:2]] > [2, 25]]
+if bad:
+    print("ERROR: GLIBC > 2.25 in", sys.argv[1], bad, file=sys.stderr); sys.exit(1)
+PYEOF
+done
+cp -f "$HERE/scripts/luce-start.sh" "$OUT/payload/luce-start.sh"
+cp -f "$HERE/scripts/luce-stop.sh" "$OUT/payload/luce-stop.sh"
+cp -f "$HERE/artifacts/qml/luce_bridge.snippet.qml" "$OUT/payload/luce_bridge.snippet.qml"
+printf 'lang=en\n' > "$OUT/payload/settings.conf"
 
 mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component" \
          "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/HomeScreen" \
@@ -71,12 +94,15 @@ cp "$HERE/scripts/qml_inject.sh" "$OUT/payload/lib/"
 
 cp -a "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/AmbientPage.qml" \
       "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/HomeScreen/"
+cp -a "$HERE/artifacts/assets/ambient/cabin_bg.png" \
+      "$HERE/artifacts/assets/ambient/cabin_mask_upper.png" \
+      "$HERE/artifacts/assets/ambient/cabin_mask_lower.png" \
+      "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/HomeScreen/"
 cp -a "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/component/AmbientTile.qml" \
       "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/component/AmbientSlider.qml" \
       "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/"
 cp -a "$HERE/artifacts/assets/ambient" "$OUT/payload/assets/"
 cp -a "$HERE/artifacts/systemd/ambient-daemon.service" "$OUT/payload/systemd/"
-cp -a "$HERE/src/ambient_daemon" "$OUT/payload/bin/ambient_daemon"
 cp -a "$HERE/docs/README_STICK.txt" "$OUT/README.txt"
 cp -a "$HERE/docs/README_STICK.txt" "$OUT/docs/README_STICK.txt"
 

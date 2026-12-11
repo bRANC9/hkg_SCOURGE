@@ -115,7 +115,9 @@ sh "$HERE/scripts/build_payload.sh" "$STAGE" > "$WORK/build.log" 2>&1 \
     || { cat "$WORK/build.log"; fail "payload build"; }
 pass "payload built"
 [ -f "$STAGE/manifest.md5" ] || fail "no manifest"
-[ -x "$STAGE/payload/bin/ambient_daemon" ] || fail "daemon binary missing"
+[ -x "$STAGE/payload/bin/luced" ] || fail "luced binary missing"
+[ -f "$STAGE/payload/lib/libasound_module_pcm_tap.so" ] || fail "tap plugin missing"
+[ -x "$STAGE/payload/bin/http_get" ] || fail "http_get missing"
 ( cd "$STAGE" && md5sum -c manifest.md5 >/dev/null ) || fail "manifest does not verify"
 pass "manifest verifies"
 
@@ -136,30 +138,30 @@ env \
 RESULT="$STAGE/run_stuff_result.txt"
 [ -f "$RESULT" ] || fail "no result file"
 grep -q 'status=OK' "$RESULT" || { cat "$RESULT"; fail "status not OK"; }
-grep -q 'inject=tile+page' "$RESULT" || { cat "$RESULT"; fail "tile not injected"; }
+grep -q 'inject=launcher-only' "$RESULT" || { cat "$RESULT"; fail "expected launcher-only inject state"; }
 if grep -q 'smack_check=mismatch' "$RESULT"; then cat "$RESULT"; fail "smack mismatch"; fi
-pass "installer result: status=OK inject=tile+page"
-[ -f "$RW/audio_probe.txt" ] || fail "audio probe did not run"
-grep -q "verified loopback/monitor" "$RW/audio_probe.txt" || fail "safe loopback source was not verified"
-grep -q "audio_cmd=arecord -q -D hw:CARD=Loopback,DEV=1" "$RW/config.conf" || fail "verified audio source was not persisted"
-[ -f "$STAGE/ambient_audio_probe.txt" ] || fail "audio probe report was not copied to stick"
-pass "audio probe selects only verified loopback and exports its report"
+pass "installer result: status=OK inject=launcher-only"
+[ -f "$RW/settings.conf" ] || fail "settings.conf not installed"
+grep -q "^lang=en" "$RW/settings.conf" || fail "settings.conf lang missing"
+pass "settings.conf installed (preserved on reinstall)"
 
 for f in HomeScreen/AmbientPage.qml component/AmbientTile.qml component/AmbientSlider.qml; do
     [ -f "$QML/$f" ] || fail "missing installed file: $f"
 done
 [ -f "$ROOTFS/app/share/AppHomeScreen/ambient/ambient_icon_n.png" ] || fail "icon missing"
-[ -f "$RW/ambient_daemon" ] || fail "daemon not installed"
-[ -x "$RW/bin/micom-send" ] || fail "micom helper missing"
+[ -x "$RW/luced" ] || fail "luced not installed"
+[ -f "$RW/lib/libasound_module_pcm_tap.so" ] || fail "tap plugin not installed"
+[ -x "$RW/bin/http_get" ] || fail "http_get not installed"
+for _f in cabin_bg.png cabin_mask_upper.png cabin_mask_lower.png; do
+    [ -f "$QML/HomeScreen/$_f" ] || fail "cabin image missing: $_f"
+done
 [ -f "$ROOTFS/etc/systemd/system/ambient-daemon.service" ] || fail "service unit missing"
 pass "files installed"
 
 ADV="$QML/HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
-grep -q 'AMBIENT_PAYLOAD_260128' "$ADV" || fail "marker not injected"
-grep -q 'AmbientTile {' "$ADV" || fail "tile instance missing"
-grep -q 'AmbientPage {' "$ADV" || fail "page instance missing"
-[ -f "$RW/qml-backup/QHMI_HomeScreenMain_Advanced.qml" ] || fail "no injector backup"
-pass "tile + page injected"
+grep -q 'AMBIENT_PAYLOAD_260128' "$ADV" && fail "factory tile injected (launcher-only expected)"
+cmp -s "$ADV" "$WORK/original.qml" || fail "factory menu file changed"
+pass "factory menus untouched (launcher-only)"
 
 # Brace balance must be unchanged by the injection.
 opens=$(awk '{ for (i = 1; i <= length($0); i++) { c = substr($0, i, 1); if (c == "{") o++ } } END { print o + 0 }' "$ADV")
@@ -179,7 +181,7 @@ env \
     INSTALL_IO_MOUNTS="$WORK/mounts" \
     sh "$STAGE/run_stuff.sh" > "$WORK/install2.out" 2>&1 \
     || { cat "$WORK/install2.out"; fail "second install failed"; }
-grep -q 'inject=already' "$STAGE/run_stuff_result.txt" \
+grep -q 'inject=launcher-only' "$STAGE/run_stuff_result.txt" \
     || { cat "$STAGE/run_stuff_result.txt"; fail "reinstall re-injected"; }
 cmp -s "$ADV" "$WORK/after-first.qml" || fail "reinstall changed the injected file"
 pass "reinstall is idempotent"
@@ -223,9 +225,10 @@ env \
     || { cat "$WORK/restore.out"; cat "$RW/restore.log" 2>/dev/null; fail "restore failed"; }
 cmp -s "$ADV" "$WORK/original.qml" || { diff "$WORK/original.qml" "$ADV" | head -20; fail "restore did not restore the original"; }
 [ ! -f "$QML/HomeScreen/AmbientPage.qml" ] || fail "restore left the page"
-[ ! -f "$RW/ambient_daemon" ] || fail "restore left the daemon"
+[ ! -f "$RW/luced" ] || fail "restore left the daemon"
+[ ! -f "$RW/lib/libasound_module_pcm_tap.so" ] || fail "restore left the tap plugin"
 [ ! -f "$ROOTFS/etc/systemd/system/ambient-daemon.service" ] || fail "restore left the unit"
-[ -f "$RW/config.conf" ] || true
+[ -f "$RW/settings.conf" ] || fail "restore lost settings.conf"
 pass "restore round-trip"
 
 echo "all installer checks passed"

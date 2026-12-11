@@ -14,7 +14,7 @@
 #   /app/share/AppHomeScreen/qml_eco3.0/component/AmbientTile.qml
 #   /app/share/AppHomeScreen/qml_eco3.0/component/AmbientSlider.qml
 #   /app/share/AppHomeScreen/ambient/{ambient_icon_n,ambient_icon_d}.png
-#   /rw_data/ambient/ambient_daemon        (+ bin/ helpers)
+#   /rw_data/ambient/{luced,luce-start.sh,luce-stop.sh} + lib/ tap plugin
 #   /etc/systemd/system/ambient-daemon.service
 # and injects the AmbientTile + AmbientPage instances into the live
 # QHMI_HomeScreenMain_Advanced.qml (no build-time base is needed).
@@ -36,134 +36,8 @@ OUT="$USB_DIR/run_stuff_result.txt"
 SERVICE="${AMBIENT_SERVICE:-/etc/systemd/system/ambient-daemon.service}"
 SMACK_SELF="${AMBIENT_SMACK_SELF:-}"
 
-# Audio source probe: the reactive mode needs a capture stream (S16LE mono on
-# stdout via --audio-cmd, or a FIFO via --audio-file).  Nothing on this unit has
-# been verified as capturable yet, so record what exists before promising music
-# reactivity: a loopback (snd-aloop), a monitor PCM, or arecord itself.
-AUDIO_PROBE_CMD=""
-audio_probe(){
-    _o="$RW_DIR/audio_probe.txt"
-    {
-        echo "=== SCOURGE audio probe ($(date -u 2>/dev/null))"
-        echo "--- cards"; cat /proc/asound/cards 2>&1 | head -n 12
-        echo "--- pcm devices"; ls /dev/snd 2>&1 | head -n 16
-        echo "--- pcm list"; cat /proc/asound/pcm 2>&1 | head -n 12
-        echo "--- snd modules"; lsmod 2>/dev/null | grep -E "^snd|aloop|loopback" | head -n 10
-        echo "--- capture tools"; for _t in arecord aplay parec pacat sox; do printf "%s=%s\n" "$_t" "$(command -v "$_t" 2>/dev/null || echo none)"; done
-        echo "--- capture devices (arecord -l)"; (arecord -l 2>&1 || true) | head -n 8
-          _arecord_list="$RW_DIR/.arecord-pcms.txt"
-          (arecord -L 2>&1 || true) > "$_arecord_list"
-          echo "--- arecord PCM names"; head -n 32 "$_arecord_list" 2>/dev/null
-        echo "--- loopback module present?"; (modinfo snd-aloop >/dev/null 2>&1 && echo yes || echo "no snd-aloop module")
-        # The beep path proves playback works (aplay on beep-start.dat), so the
-        # card exists; the question for reactive mode is whether the same card
-        # exposes a CAPTURE PCM.  /proc/asound/devices lists p/c nodes and a short
-        # arecord run answers "may we read it" without guessing.
-        echo "--- playback devices (aplay -l)"; (aplay -l 2>&1 || true) | head -n 10
-        echo "--- aplay -L (names)"; (aplay -L 2>&1 || true) | head -n 12
-        echo "--- /proc/asound/devices"; cat /proc/asound/devices 2>&1 | head -n 16
-        echo "--- safe loopback/monitor capture test (1 s, raw discarded)"
-        _audio_has_source=0
-        if [ -f "$RW_DIR/config.conf" ] && grep -qE "^audio_(cmd|file)=[^[:space:]]" "$RW_DIR/config.conf" 2>/dev/null; then
-            _audio_has_source=1
-            echo "existing audio source configured; leaving it unchanged"
-        fi
-        _audio_candidate=""
-        if [ "$_audio_has_source" = 0 ] && command -v arecord >/dev/null 2>&1; then
-            while IFS= read -r _line; do
-                case "$_line" in ""|[[:space:]]*) continue ;; esac
-                _lower=$(printf "%s" "$_line" | tr "[:upper:]" "[:lower:]")
-                case "$_lower" in
-                    *loopback*|*monitor*)
-                        case "$_line" in *[!A-Za-z0-9_.,:=+-]*) echo "skip unsafe PCM name"; continue ;; esac
-                        _audio_candidate="$_line"
-                        break ;;
-                esac
-            done < "$_arecord_list"
-        fi
-        if [ "$_audio_has_source" = 1 ]; then
-            :
-        elif [ -z "$_audio_candidate" ]; then
-            echo "no explicit loopback/monitor PCM; default capture and cabin microphone will not be selected"
-        else
-            echo "candidate=$_audio_candidate"
-            _arec_err="$RW_DIR/.arecord-probe.$$"
-            arecord -q -D "$_audio_candidate" -d 1 -f S16_LE -r 16000 -c 1 -t raw /dev/null >/dev/null 2>"$_arec_err" &
-            _ap=$!; _i=0; _arec_rc=0
-            while [ "$_i" -lt 5 ] && kill -0 "$_ap" 2>/dev/null; do sleep 1; _i=$((_i + 1)); done
-            if kill -0 "$_ap" 2>/dev/null; then
-                kill "$_ap" 2>/dev/null || true; wait "$_ap" 2>/dev/null || true; _arec_rc=124
-            else
-                wait "$_ap" 2>/dev/null || _arec_rc=$?
-            fi
-            [ ! -s "$_arec_err" ] || head -n 4 "$_arec_err" 2>/dev/null
-            rm -f "$_arec_err" 2>/dev/null || true
-            echo "loopback_test_rc=$_arec_rc"
-            if [ "$_arec_rc" = 0 ]; then
-                AUDIO_PROBE_CMD="arecord -q -D $_audio_candidate -f S16_LE -r 16000 -c 1 -t raw"
-                echo "verified loopback/monitor; command candidate ready"
-            else
-                echo "loopback/monitor test failed; reactive input left disabled"
-            fi
-        fi
-        if [ "$_audio_has_source" = 0 ] && [ -z "$_audio_candidate" ] && command -v arecord >/dev/null 2>&1; then
-            echo "no safe loopback/monitor found; default capture (which may be the cabin microphone) was not opened"
-          elif ! command -v arecord >/dev/null 2>&1; then
-            echo "no arecord on this unit"
-          fi
-        # The external sound generator (VESS) is its own module with its own DSP
-        # firmware; the head unit only carries a volume level and a visibility flag
-        # (AppSetup: VESS_VolLevel_RValue, APP_SETTING_VESS_VISIBLE) stored in the
-        # setup database.  Record what this trim actually has, so "can we play our
-        # own audio there" is answered by evidence, not by hope.
-        echo "--- factory ambient/mood-light setting keys (read-only)"
-        for _db in /app/data/AppSetup/setup_database.db /app/share/AppSetup/data/setup_database.db; do
-            [ -f "$_db" ] || continue
-            grep -a -o -iE "[A-Za-z0-9_]*(Ambient|MoodLamp|MoodLight|InteriorLight|Illumination)[A-Za-z0-9_]*" "$_db" 2>/dev/null | sort -u | head -n 32
-        done
-        for _q in /app/share/AppSetup/qml_eco3.0/usm/Lights/Q_AppSettingLightsIndoorMoodLight.qml /app/share/AppSetup/qml_eco3.0/usm/Lights/Q_AppSettingLightsColor.qml /app/share/AppSetup/qml_eco3.0/usm/Lights/Q_AppSettingLightsAmbientlightCheckbox.qml; do
-            [ -f "$_q" ] || continue
-            echo "[$_q]"
-            grep -oE "modelUsm\.[A-Za-z0-9_]+" "$_q" 2>/dev/null | sort -u | head -n 24
-        done
-        echo "--- VESS / ANC settings present?"
-        for _db in /app/data/AppSetup/setup_database.db /app/share/AppSetup/data/setup_database.db; do
-            [ -f "$_db" ] || continue
-            echo "  $_db"
-            grep -a -o -iE "VESS[A-Za-z_]*|APP_SETTING_VESS_VISIBLE|activeNoiseControl" "$_db" 2>/dev/null | sort -u | head -n 10
-        done
-        echo "--- vehicle_settings.json (VESS/ANC keys)"
-        grep -o -iE "\"[A-Za-z_]*([Vv]ess|AVAS|NoiseControl)[A-Za-z_]*\"[[:space:]]*:[[:space:]]*[^,}]*" /app/share/AppSetup/data/vehicle_settings.json 2>/dev/null | head -n 10
-        echo "--- VESS updater present?"; ls -l /app/bin/vess_fw_updater* 2>/dev/null | head -n 4
-        echo "--- VESS image staging dir"; ls /update/extInfoUpdate 2>/dev/null | grep -i vess | head -n 6
-        echo "--- daemon audio status"; curl -s --max-time 3 http://127.0.0.1:8094/status 2>/dev/null | grep -o '"audio":{[^}]*}' | head -c 400 || echo "(daemon http not reachable)"
-    } > "$_o" 2>&1
-}
-factory_ambient_probe() {
-    # Read-only AppSetup hints: list setting/model names, never settings values,
-    # invoke a micom method, or modify the factory app/database.
-    _o="$RW_DIR/factory_ambient_settings.txt"
-    _base=/app/share/AppSetup/qml_eco3.0/usm/Lights
-    {
-        echo "=== Factory Ambient Settings probe (read-only) $(date -u 2>/dev/null)"
-        for _f in Q_AppSettingLightsIndoorMoodLight.qml Q_AppSettingLightsColor.qml Q_AppSettingLightsAmbientlightCheckbox.qml; do
-            [ -f "$_base/$_f" ] || continue
-            echo "--- $_f: model properties / setting IDs"
-            grep -oE 'modelUsm\.[A-Za-z0-9_]+' "$_base/$_f" 2>/dev/null | sort -u | head -n 40
-            grep -oE 'IDXU_[A-Za-z0-9_]+' "$_base/$_f" 2>/dev/null | sort -u | head -n 40
-        done
-        _vehicle=/app/share/AppSetup/data/vehicle_settings.json
-        if [ -f "$_vehicle" ]; then
-            echo "--- vehicle_settings.json ambient-related key names (values omitted)"
-            grep -oE '"[A-Za-z0-9_]*(Ambient|MoodLamp|MoodLight|InteriorLight|Illumination)[A-Za-z0-9_]*"[[:space:]]*:' "$_vehicle" 2>/dev/null | sort -u | head -n 40
-        fi
-        echo "--- No factory value was changed and no micom command was sent."
-        echo "--- Use Capture frames; toggle the factory Ambient setting at the beep; Save to USB exports the observed D-Bus trace."
-    } > "$_o" 2>&1
-    if [ -n "$STICK_ROOT" ] && [ -d "$STICK_ROOT" ] && [ -w "$STICK_ROOT" ]; then
-        cp -f "$_o" "$STICK_ROOT/factory_ambient_settings.txt" 2>/dev/null || true
-    fi
-}
+# (The old arecord audio probe and factory-ambient discovery probes
+# were removed with the luce replacement: luce taps ALSA directly.
 
 ADV="HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
 NEW_FILES="HomeScreen/AmbientPage.qml
@@ -246,27 +120,6 @@ if [ -n "$STICK_ROOT" ] && [ -d "$STICK_ROOT" ] && [ -w "$STICK_ROOT" ]; then
         mv -f "$RW_DIR/usb_root.txt.tmp" "$RW_DIR/usb_root.txt" 2>/dev/null || true
     chmod 600 "$RW_DIR/usb_root.txt" 2>/dev/null || true
 fi
-audio_probe
-factory_ambient_probe
-if [ -n "$AUDIO_PROBE_CMD" ]; then
-    _audio_configured=0
-    if [ -f "$RW_DIR/config.conf" ] && grep -qE '^audio_(cmd|file)=[^[:space:]]' "$RW_DIR/config.conf" 2>/dev/null; then _audio_configured=1; fi
-    if [ "$_audio_configured" = 0 ]; then
-        if [ -f "$RW_DIR/config.conf" ] && [ ! -e "$RW_DIR/backup/config.conf.before-audio-probe" ]; then
-            cp -p "$RW_DIR/config.conf" "$RW_DIR/backup/config.conf.before-audio-probe" 2>/dev/null || true
-        fi
-        printf 'audio_cmd=%s\n' "$AUDIO_PROBE_CMD" >> "$RW_DIR/config.conf" 2>/dev/null || true
-        log "audio: selected tested loopback/monitor source"
-        printf 'auto_audio_source=verified-loopback\n' >> "$RW_DIR/audio_probe.txt" 2>/dev/null || true
-    else
-        log "audio: existing source preserved"
-    fi
-fi
-if [ -n "$STICK_ROOT" ] && [ -f "$RW_DIR/audio_probe.txt" ]; then
-    cp -f "$RW_DIR/audio_probe.txt" "$STICK_ROOT/ambient_audio_probe.txt" 2>/dev/null || true
-    sync 2>/dev/null || true
-fi
-
 cur="$QML_DIR/$ADV"
 [ -f "$cur" ] || fail "target file missing: $cur"
 
@@ -295,60 +148,32 @@ for f in "$PAYLOAD/assets/ambient/"*; do
 done
 chmod 644 "$ASSET_DIR/"* 2>/dev/null || true
 
-# Daemon.  Remove the old file first: cp -f onto an existing inode keeps its
-# extended attributes, including a stale SMACK64EXEC from an older install.
-mkdir -p "$RW_DIR" 2>/dev/null || fail "cannot create $RW_DIR"
+# Daemon (luce): luced + ALSA tap plugin + starter scripts.  Remove the old
+# daemon binary first: cp -f onto an existing inode keeps its extended
+# attributes, including a stale SMACK64EXEC from an older install.
+mkdir -p "$RW_DIR" "$RW_DIR/bin" "$RW_DIR/lib" 2>/dev/null || fail "cannot create $RW_DIR"
 rm -f "$RW_DIR/ambient_daemon" 2>/dev/null || true
-cp -f "$PAYLOAD/bin/ambient_daemon" "$RW_DIR/ambient_daemon" || fail "daemon copy failed"
-chmod 755 "$RW_DIR/ambient_daemon" 2>/dev/null || true
-chown root:root "$RW_DIR/ambient_daemon" 2>/dev/null || true
-set_exec_label "$RW_DIR/ambient_daemon"
+cp -f "$PAYLOAD/bin/luced" "$RW_DIR/luced" || fail "daemon copy failed"
+chmod 755 "$RW_DIR/luced" 2>/dev/null || true
+chown root:root "$RW_DIR/luced" 2>/dev/null || true
+set_exec_label "$RW_DIR/luced"
+cp -f "$PAYLOAD/lib/libasound_module_pcm_tap.so" "$RW_DIR/lib/libasound_module_pcm_tap.so" || fail "tap copy failed"
+chmod 755 "$RW_DIR/lib/libasound_module_pcm_tap.so" 2>/dev/null || true
+cp -f "$PAYLOAD/bin/http_get" "$RW_DIR/bin/http_get" || fail "http_get copy failed"
+chmod 755 "$RW_DIR/bin/http_get" 2>/dev/null || true
+cp -f "$PAYLOAD/luce-start.sh" "$RW_DIR/luce-start.sh" || fail "start copy failed"
+cp -f "$PAYLOAD/luce-stop.sh" "$RW_DIR/luce-stop.sh" || fail "stop copy failed"
+chmod 755 "$RW_DIR/luce-start.sh" "$RW_DIR/luce-stop.sh" 2>/dev/null || true
+cp -f "$PAYLOAD/luce_bridge.snippet.qml" "$RW_DIR/luce_bridge.snippet.qml" || fail "snippet copy failed"
+if [ ! -f "$RW_DIR/settings.conf" ]; then
+    cp -f "$PAYLOAD/settings.conf" "$RW_DIR/settings.conf" || fail "settings copy failed"
+fi
+set_exec_label "$RW_DIR/luce-start.sh"
 
-# Helpers.  The vendor micom only accepts CAN sends from a short process
-# whitelist (AppHomeScreen, TmsRemoteApp, micommanager_userspace, CANService),
-# so the vendor dbus-send is copied under the whitelisted name and a wrapper
-# keeps it alive for the micom's /proc/<pid>/exe check.  This is only used
-# when the driver selects the micom output backend; nothing is sent by
-# default.
-HELPER_DIR="$RW_DIR/bin"
-mkdir -p "$HELPER_DIR" 2>/dev/null || fail "cannot create $HELPER_DIR"
-_src=$(command -v dbus-send 2>/dev/null || true)
-[ -n "$_src" ] && [ -x "$_src" ] || fail "helper not found: dbus-send"
-rm -f "$HELPER_DIR/CANService" 2>/dev/null || true
-cp -f "$_src" "$HELPER_DIR/CANService" || fail "helper copy failed: CANService"
-chmod 755 "$HELPER_DIR/CANService" 2>/dev/null || true
-chown root:root "$HELPER_DIR/CANService" 2>/dev/null || true
-set_exec_label "$HELPER_DIR/CANService"
 
-cat > "$HELPER_DIR/micom-send" <<EOF
-#!/bin/sh
-# Micom CAN-send helper (see the Battery package docs/MICOM_WHITELIST.md).
-#   micom-send <array>
-# --print-reply keeps this process alive while the micom resolves
-# /proc/<pid>/exe. A missing reply is normal and still counts as queued.
-out=\$("$HELPER_DIR/CANService" --system --type=method_call --print-reply \\
-    --reply-timeout=500 --dest=com.lge.car.micom /Can \\
-    com.lge.car.micom.can.SetCANMicomRecv "\$1" 2>&1)
-rc=\$?
-[ \$rc -eq 0 ] && exit 0
-case "\$out" in
-    *NoReply*|*"Did not receive a reply"*) exit 0 ;;
-esac
-printf '%s\n' "\$out" >&2
-exit \$rc
-EOF
-chmod 755 "$HELPER_DIR/micom-send" 2>/dev/null || true
-chown root:root "$HELPER_DIR/micom-send" 2>/dev/null || true
-set_exec_label "$HELPER_DIR/micom-send"
+# luce needs no CANService/micom-send helpers: the AppSetup bridge
+# QML calls the vendor modelUsm setters itself.
 
-# Session-bus Home/Star monitor (not a micom sender, not whitelisted).
-_src=$(command -v dbus-monitor 2>/dev/null || true)
-[ -n "$_src" ] && [ -x "$_src" ] || fail "helper not found: dbus-monitor"
-rm -f "$HELPER_DIR/dbus-monitor" 2>/dev/null || true
-cp -f "$_src" "$HELPER_DIR/dbus-monitor" || fail "helper copy failed: dbus-monitor"
-chmod 755 "$HELPER_DIR/dbus-monitor" 2>/dev/null || true
-chown root:root "$HELPER_DIR/dbus-monitor" 2>/dev/null || true
-set_exec_label "$HELPER_DIR/dbus-monitor"
 
 printf '%s\n' "$SMACK_SELF" > "$RW_DIR/smack_expected" || fail "cannot write smack_expected"
 chmod 644 "$RW_DIR/smack_expected" 2>/dev/null || true
@@ -371,6 +196,10 @@ for f in $NEW_FILES; do
     chmod 644 "$dst" 2>/dev/null || true
     chown root:root "$dst" 2>/dev/null || true
     installed="$installed $f"
+done
+for _f in cabin_bg.png cabin_mask_upper.png cabin_mask_lower.png; do
+    [ -f "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0/HomeScreen/$_f" ] || continue
+    io_copy "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0/HomeScreen/$_f" "$QML_DIR/HomeScreen/$_f" || fail "cabin_copy:$_f"
 done
 log "installed:$installed"
 
@@ -514,35 +343,6 @@ layout_report() {
 # reported daemon=systemd-ok while no ambient_daemon process existed and nothing
 # on the stick said why, so the unit's own view is collected next to the run
 # outputs.
-# ---- factory ambient-lighting discovery ------------------------------------
-# The factory ambient controller is not documented for this trim.  Interior
-# ambient on HMG is normally a body-bus/LIN function bridged by the micom, so the
-# only honest way to find it is to listen to what the micom already relays: the
-# body-CAN and M-CAN broadcasts.  Toggle any light (dome/map/cluster theme) while
-# this window is open and the diff between runs is the candidate frame.
-collect_ui_capture() {
-    # The factory-ambient discovery moved to the page: AmbientPage's "Capture
-    # frames" button (POST /capture on the ambient daemon) runs the same two-phase
-    # capture - baseline, audible "toggle now", method calls as well as signals -
-    # and keeps the result in /rw_data/ambient/hw_capture.txt.  The stage only
-    # collects that file, so a flash no longer pays 23 s of probing (2026-11-25:
-    # 37 s of the ambient stage was the probe, and the driver is at the UI anyway).
-    _cdir=""
-    for _c in "${SCOURGE_STICK_DIR:-}" "${USB_DIR:-}" "$RW_DIR"; do
-        [ -n "$_c" ] || continue
-        [ -d "$_c" ] && [ -w "$_c" ] || continue
-        _cdir="$_c"; break
-    done
-    [ -n "$_cdir" ] || return 0
-    if [ -f "$RW_DIR/hw_capture.txt" ]; then
-        cp -f "$RW_DIR/hw_capture.txt" "$_cdir/ambient_capture_ui.txt" 2>/dev/null && \
-            log "ui capture collected: $_cdir/ambient_capture_ui.txt ($(wc -l < "$RW_DIR/hw_capture.txt" 2>/dev/null || echo 0) lines)"
-    else
-        log "ui capture: none yet (press Capture frames on the Ambient page)"
-    fi
-}
-collect_ui_capture
-
 daemon_diag() {
     _ddir=""
     for _c in "${SCOURGE_STICK_DIR:-}" "${USB_DIR:-}" "$RW_DIR"; do
@@ -559,16 +359,16 @@ daemon_diag() {
         echo "--- systemctl status"
         systemctl status ambient-daemon --no-pager 2>&1 | head -n 24
         echo "--- process"
-        pidof ambient_daemon 2>/dev/null || echo "no ambient_daemon process"
+        pidof luced 2>/dev/null || echo "no luced process"
         echo "--- unit"
         grep -E '^(ExecStart|User|Restart|Type)=' /etc/systemd/system/ambient-daemon.service 2>/dev/null
         echo "--- daemon log (tail)"
         tail -n 30 "$RW_DIR/daemon.log" 2>/dev/null
-        echo "--- status.json"
-        head -c 600 "$RW_DIR/status.json" 2>/dev/null
+        echo "--- settings.conf"
+        cat "$RW_DIR/settings.conf" 2>/dev/null
         echo
         echo "--- port 8094"
-        (ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep 8094 || echo "no 8094 listener"
+        (ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep 8790 || echo "no 8790 listener"
     } > "$_do" 2>&1
     sync 2>/dev/null || true
     log "daemon diag: $_do"
@@ -612,27 +412,23 @@ if command -v systemctl >/dev/null 2>&1; then
     fi
 fi
 start_daemon_manual() {
-    ( "$RW_DIR/ambient_daemon" --port 8094 --state-dir "$RW_DIR" \
-        --status-file "$RW_DIR/status.json" \
-        --micom-send "$RW_DIR/bin/micom-send" \
-        --dbus-monitor "$RW_DIR/bin/dbus-monitor" \
-        >> "$RW_DIR/daemon.log" 2>&1 & ) 2>/dev/null || true
+    sh "$RW_DIR/luce-start.sh" >> "$LOG" 2>&1 || true
     sleep 1
 }
 if [ "$daemon_status" != "systemd-ok" ]; then
-    if [ -x "$RW_DIR/ambient_daemon" ] && ! pidof ambient_daemon >/dev/null 2>&1; then
+    if [ -x "$RW_DIR/luce-start.sh" ] && ! pidof luced >/dev/null 2>&1; then
         start_daemon_manual
-        pidof ambient_daemon >/dev/null 2>&1 && daemon_status="$daemon_status+manual"
+        pidof luced >/dev/null 2>&1 && daemon_status="$daemon_status+manual"
     fi
 fi
 
 # Freshness gate: a failed restart can leave the OLD daemon running.
-payload_daemon_md5=$(md5sum "$PAYLOAD/bin/ambient_daemon" 2>/dev/null | cut -d' ' -f1)
+payload_daemon_md5=$(md5sum "$PAYLOAD/bin/luced" 2>/dev/null | cut -d' ' -f1)
 daemon_check_fresh() {
     _found=no-daemon
     for p in /proc/[0-9]*; do
         [ -r "$p/comm" ] || continue
-        if [ "$(cat "$p/comm" 2>/dev/null)" = "ambient_daemon" ]; then
+        if [ "$(cat "$p/comm" 2>/dev/null)" = "luced" ]; then
             _run_md5=$(md5sum "$p/exe" 2>/dev/null | cut -d' ' -f1)
             if [ "$_run_md5" != "$payload_daemon_md5" ]; then
                 _found=stale
@@ -651,14 +447,14 @@ if [ -n "$payload_daemon_md5" ] && command -v md5sum >/dev/null 2>&1; then
         _amb_killed=0
         for p in /proc/[0-9]*; do
             [ -r "$p/comm" ] || continue
-            if [ "$(cat "$p/comm" 2>/dev/null)" = "ambient_daemon" ]; then
+            if [ "$(cat "$p/comm" 2>/dev/null)" = "luced" ]; then
                 kill -TERM "${p#/proc/}" 2>/dev/null && _amb_killed=1
             fi
         done
         # Only pay the settle when a process was actually signalled.
         [ "$_amb_killed" = 0 ] || sleep 1
         command -v systemctl >/dev/null 2>&1 && systemctl restart ambient-daemon.service >> "$LOG" 2>&1 || true
-        pidof ambient_daemon >/dev/null 2>&1 || start_daemon_manual
+        pidof luced >/dev/null 2>&1 || start_daemon_manual
         daemon_fresh=$(daemon_check_fresh)
     fi
 fi
@@ -668,7 +464,7 @@ daemon_smack="${AMBIENT_DAEMON_SMACK:-}"
 if [ -z "$daemon_smack" ]; then
     for p in /proc/[0-9]*; do
         [ -r "$p/comm" ] || continue
-        if [ "$(cat "$p/comm" 2>/dev/null)" = "ambient_daemon" ]; then
+        if [ "$(cat "$p/comm" 2>/dev/null)" = "luced" ]; then
             daemon_smack=$(cat "$p/attr/current" 2>/dev/null | tr -d '\r\n')
             break
         fi

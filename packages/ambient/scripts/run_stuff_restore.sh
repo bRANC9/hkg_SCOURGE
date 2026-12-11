@@ -41,9 +41,12 @@ log "=== ambient restore start ==="
 if command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now ambient-daemon.service >> "$LOG" 2>&1 || true
 fi
+if [ -x "$RW_DIR/luce-stop.sh" ]; then
+    sh "$RW_DIR/luce-stop.sh" >> "$LOG" 2>&1 || true
+fi
 for p in /proc/[0-9]*; do
     [ -r "$p/comm" ] || continue
-    if [ "$(cat "$p/comm" 2>/dev/null)" = "ambient_daemon" ]; then
+    if [ "$(cat "$p/comm" 2>/dev/null)" = "luced" ]; then
         kill -TERM "${p#/proc/}" 2>/dev/null || true
     fi
 done
@@ -69,7 +72,11 @@ rm -f "$ASSET_DIR/ambient_icon_n.png" "$ASSET_DIR/ambient_icon_d.png" 2>/dev/nul
 rmdir "$ASSET_DIR" 2>/dev/null || true
 
 rm -f "$SERVICE" 2>/dev/null || true
-rm -f "$RW_DIR/ambient_daemon" 2>/dev/null || true
+rm -f "$RW_DIR/ambient_daemon" "$RW_DIR/luced" "$RW_DIR/luce-start.sh" "$RW_DIR/luce-stop.sh" \
+      "$RW_DIR/luce_bridge.snippet.qml" "$RW_DIR/lib/libasound_module_pcm_tap.so" \
+      "$RW_DIR/bin/http_get" 2>/dev/null || true
+rm -f "$QML_DIR/HomeScreen/cabin_bg.png" "$QML_DIR/HomeScreen/cabin_mask_upper.png" \
+      "$QML_DIR/HomeScreen/cabin_mask_lower.png" 2>/dev/null || true
 rm -rf "$RW_DIR/bin" 2>/dev/null || true
 rm -f "$RW_DIR/status.json" "$RW_DIR/inject.block.qml" "$RW_DIR/smack_expected" 2>/dev/null || true
 
