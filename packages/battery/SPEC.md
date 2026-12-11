@@ -156,32 +156,36 @@ suppressed when a block reason is present, when the daemon reports `timeout`
 (the Stop affordance stays armed), or when battery-care instant power is
 visible. This mirrors the WiCAN firmware's retry behavior.
 
-### 5.3 Cluster display (full WiCAN mimicry)
+### 5.3 Preconditioning protocol and cluster display
 
-The start/stop sequences replicate the WiCAN `i-precondition` firmware
-exactly:
+The Battery app now uses the external Owner-menu start/stop sequence because the
+previous WiCAN-derived request was reported by the owner not to work on their car.
+This is a software integration of the reported protocol, not yet a verified fix
+on the owner's vehicle.
 
-- `0x0C7` burst: 3x start (`00 00 00 40 03 00 00 00`) then 3x commit
-  (`00 00 00 E0 07 00 00 00`), one frame every **40 ms** (the WiCAN sm tick).
-- While a start is in flight (`starting`/`preparing`), the daemon injects a
-  `0x4E8` countdown (seconds remaining of the 70 s started timeout, retry
-  count in the tenths digit, unit YD/KM/M, flag DESTINATION/BLUE_1/BLUE_4)
-  plus `0x4CC` (`data[0]=0x02`) every 100 ms. The display stops once the
-  BMS reports started (`0x15`), exactly like the WiCAN.
-- While a stop is in flight and the BMS state is visible, it injects the
-  stop countdown (seconds to the next retry, unit FT/MI, flag NONE), hidden
-  at max retries.
-- Without any `0x2AD` status on the bus, one burst is sent and after the
-  started timeout the daemon reports `timeout` with message
-  `requested_unconfirmed`; it never claims `active` without an observed
-  `0x05`/`0x15` frame (`precond_confirmed` in `/status`).
-- Start retries exhausted -> one cleanup stop burst without stop retries,
-  then idle (WiCAN "retries exhausted in once mode").
-- The manual "Cluster display test" toggle sends the same `0x4E8`+`0x4CC`
-  frames standalone (independent of preheat), so the display can be tested
-  without a preheat attempt.
-- The factory streaming its own `0x4E8` (detected on can0) backs ours off
-  for 3 s.
+- Start: send `0x4ED` synthetic route metadata (9 km / 18 min), wait 10 ms,
+  send `0x0C7` station event (2,3), wait 130 ms, then send invalid (7,7).
+- While the request remains active, refresh `0x4ED` every 5 s; stop after 30 min.
+- Stop: send invalid `0x4ED` metadata, `0x0C7` event (0,0), wait 130 ms, then (7,7).
+- These frames use the micom UART wire protocol (`AA 04 00 0B idhi idlo 08 data[8] xor`),
+  default `/dev/ttyS1`; `BATTERY_MICOM_TTY` can point tests at a harmless file. Every frame write
+  is checked. The share script uses direct UART because it reports the D-Bus
+  `SetCANMicomRecv` path was ignored; do not silently substitute D-Bus here.
+- Existing temperature interlock and BMS feedback state remain in place. A request
+  is not reported as active without observed heater status. Firmware start timing
+  and stop behavior still require parked-car validation.
+- `0x4E8`/`0x4CC` countdown/icon display remains the separate WiCAN-style display path;
+  it must not be confused with the `0x4ED` navigation metadata request. The manual
+  Cluster display test is still independent of preheat.
+
+#### Source and evidence
+
+The cleaned `ioniq5-mods-share` copy's `owner-menu/om_precond.sh` reports that conditioning
+requires factory Battery conditioning mode, a pack below roughly 21 °C and
+sufficient charge; it takes approximately 60–70 s to start and the vehicle limits
+a session to 30 min. Host tests cannot verify whether these thresholds, wire
+permissions, or state feedback match the target car. Keep source-reported,
+software-tested, and on-car-tested evidence distinct.
 
 ### 5.4 Charge door
 

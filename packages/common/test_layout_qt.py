@@ -158,7 +158,7 @@ else:
     runner = shutil.which('qmltestrunner') or '/usr/lib/qt6/bin/qmltestrunner'
     if not Path(runner).is_file():
         raise SystemExit('Qt Quick Test runner required; this gate must not silently skip')
-    with tempfile.TemporaryDirectory(prefix='qml-layout-', dir='/tmp/opencode') as d:
+    with tempfile.TemporaryDirectory(prefix='qml-layout-') as d:
         emit(Path(d))
         env = dict(os.environ, QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software', QSG_RHI_BACKEND='software')
         run = subprocess.run([runner, '-input', d], env=env, text=True, capture_output=True, timeout=60)

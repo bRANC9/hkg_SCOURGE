@@ -372,13 +372,13 @@ def verify_success(fx: Fixture, report: str):
 
 
 def exercise_success():
-    with tempfile.TemporaryDirectory(prefix="migrate-ok-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="migrate-ok-") as d:
         fx = Fixture(Path(d))
         verify_success(fx, fx.run())
 
 
 def exercise_failure():
-    with tempfile.TemporaryDirectory(prefix="migrate-fail-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="migrate-fail-") as d:
         fx = Fixture(Path(d), fail_point="radios_verified")
         report = fx.run(expect_fail=True)
         assert "injected failure: radios_verified" in report, report
@@ -389,7 +389,7 @@ def exercise_failure():
 
 
 def exercise_preexisting():
-    with tempfile.TemporaryDirectory(prefix="migrate-owner-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="migrate-owner-") as d:
         fx = Fixture(Path(d), preexisting_service=True)
         report = fx.run()
         assert "status=OK" in report or "status=REBOOT_REQUIRED" in report, report
@@ -398,7 +398,7 @@ def exercise_preexisting():
         log = (fx.rw2 / "migrate.log").read_text()
         assert "kept pre-existing wifi-daemon.service" in log, log
         assert "unmask" in fx.commands()
-    with tempfile.TemporaryDirectory(prefix="migrate-mask-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="migrate-mask-") as d:
         fx = Fixture(Path(d))
         (fx.rw1 / "backup/supplicantmanager.path.state").write_text("masked\n")
         (fx.rw1 / "backup/supplicantmanager.service.state").write_text("masked-runtime\n")
@@ -418,7 +418,7 @@ def exercise_mdns_pins():
         assert pin and pin.group(1) in installer, key
     assert "MDNSD_STOCK_MD5" not in installer
     assert "MDNSD_PATCHED_MD5" not in installer
-    with tempfile.TemporaryDirectory(prefix="migrate-mdns-pin-", dir="/tmp/opencode") as d:
+    with tempfile.TemporaryDirectory(prefix="migrate-mdns-pin-") as d:
         fx = Fixture(Path(d))
         (fx.rw1 / "backup/mdnsd.stock").write_bytes(b"unknown-backup-fixture\n")
         fx.run()

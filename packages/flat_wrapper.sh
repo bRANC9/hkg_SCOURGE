@@ -158,7 +158,7 @@ fi
 if [ -f "$WORK/README.txt" ]; then cp -f "$WORK/README.txt" "$USB_DIR/README_COMBO.txt"; fi
 status=$(sed -n 's/^status=\([^ ]*\).*/\1/p' "$RESULT" 2>/dev/null | tail -n 1)
 verdict=FAIL
-if [ "$rc" = 0 ] && [ "$status" = OK ]; then verdict=OK; fi
+if [ "$rc" = 0 ] && { [ "$status" = OK ] || [ "$status" = ALREADY_APPLIED ]; }; then verdict=OK; fi
 printf 'COMBO_FLAT_WRAPPER\nstatus=%s\ninner_rc=%s\ntarball_sha256=%s\ncleanup_helper_sha256=%s\n' "$verdict" "$rc" "$actual" "$RUNTIME_CLEANUP_DIGEST" > "$USB_DIR/wrapper_result.txt"
 sync
 [ "$verdict" = OK ]

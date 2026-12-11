@@ -77,3 +77,11 @@ commit    = 734dd8b2564decd0df7a07de29c6c7f10fbf3d40
 used_for  = packages/hudnav reference backend, tests and porting tooling; never copied into tracked source
 sha256.packages-hudnav.tar.gz = 0fc47ec068a6b29453407ee90777fcb7ed91f8b5a23d9a851f57c31ac570a575
 sha256.packages-projection.tar.gz = f7d84ce41d3a3098a2742a799f0c14978e05f55151db519ff3db71fce4eb0963
+
+
+[gen5w-wireless-aa]
+url       = https://github.com/rastalr/gen5w-wireless-aa
+license   = AGPL-3.0-only (scripts/vbtd is GPL-3.0-or-later; fetched only)
+commit    = 85ae4cfa010f343df90bf9de43955e290d9e92ff
+used_for  = offline native-AA patch candidate builds only; SCOURGE Wi-Fi remains authoritative
+sha256.SHA256SUMS = e5b4cd58c637a338ba9de7e17f121982d6aee73ab92c8fe282d09fcfdf8950ef

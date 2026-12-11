@@ -124,3 +124,17 @@ packages/aa/vbtd-api
 packages/aa/vbtd_api.target
 packages/aa/libaa_bootstrap.so
 packages/aa/out/
+# Builds of the session daemon, the SPP daemon, the native relay, the WPP
+# probe and the "make check" programs (linked next to their sources).
+packages/aa/aa_sessiond
+packages/aa/aa_sessiond.target
+packages/aa/aa_vbtd_spp_daemon
+packages/aa/aa_vbtd_spp_daemon.target
+packages/aa/aa_native_relay
+packages/aa/aa_native_relay.target
+packages/aa/aa_wpp_tls_probe
+packages/aa/aa_*_test
+packages/battery/src/can_sniff
+packages/battery/src/can_uds
+packages/battery/src/micom_tap
+tools/vm/bzImage.*

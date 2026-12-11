@@ -65,7 +65,7 @@ int main(int argc, char **argv)
 }
 '''
 
-with tempfile.TemporaryDirectory(prefix='radio-test-', dir='/tmp/opencode') as d:
+with tempfile.TemporaryDirectory(prefix='radio-test-') as d:
     tmp = Path(d)
     owner = tmp / 'owner'
     peer_status = tmp / 'peer-status.json'

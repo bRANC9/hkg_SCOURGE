@@ -12,7 +12,7 @@
 #   --from-archive <dir-or-tarball>   seed third_party/ from a local copy
 #   (an existing third_party/ cache is verified and reused as-is)
 #
-# Usage: 00_fetch_third_party.sh [--from-archive PATH] [--only toctou|key|nudl|hudnav]
+# Usage: 00_fetch_third_party.sh [--from-archive PATH] [--only toctou|key|nudl|hudnav|native-aa]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 source "$HERE/lib.sh"
@@ -22,7 +22,7 @@ ONLY=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --from-archive) FROM_ARCHIVE="${2:?--from-archive needs a path}"; shift 2 ;;
-        --only) ONLY="$ONLY ${2:?--only needs a name (toctou|key|nudl)}"; shift 2 ;;
+        --only) ONLY="$ONLY ${2:?--only needs a name (toctou|key|nudl|hudnav|native-aa)}"; shift 2 ;;
         -h|--help) sed -n '3,15p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -230,10 +230,52 @@ fetch_hudnav() {
     echo "== hudnav/projection upstream verified @ $HUDNAV_PIN"
 }
 
+# --- 5. Gen5W native Wireless AA source (fetched-only; local fixes are patches) ---
+GEN5W_AA_PIN="85ae4cfa010f343df90bf9de43955e290d9e92ff"
+GEN5W_AA_URL="https://github.com/rastalr/gen5w-wireless-aa"
+GEN5W_AA_SUMS_SHA="e5b4cd58c637a338ba9de7e17f121982d6aee73ab92c8fe282d09fcfdf8950ef"
+
+fetch_gen5w_aa() {
+    local dst="$THIRD_PARTY_DIR/gen5w-wireless-aa" current got
+    if [ ! -d "$dst/.git" ]; then
+        if [ -n "$FROM_ARCHIVE" ]; then
+            [ -d "$FROM_ARCHIVE/gen5w-wireless-aa/.git" ] || {
+                echo "ERROR: archive lacks the pinned gen5w-wireless-aa git checkout" >&2
+                exit 1
+            }
+            echo "== seeding gen5w-wireless-aa from $FROM_ARCHIVE"
+            cp -a "$FROM_ARCHIVE/gen5w-wireless-aa" "$dst"
+        else
+            echo "== cloning $GEN5W_AA_URL @ $GEN5W_AA_PIN (source only)"
+            git clone --quiet "$GEN5W_AA_URL" "$dst"
+            git -C "$dst" checkout --quiet --detach "$GEN5W_AA_PIN" || {
+                echo "ERROR: could not check out pinned gen5w-wireless-aa commit" >&2
+                exit 1
+            }
+        fi
+    fi
+    current="$(git -C "$dst" rev-parse HEAD 2>/dev/null || true)"
+    [ "$current" = "$GEN5W_AA_PIN" ] || {
+        echo "ERROR: gen5w-wireless-aa HEAD does not match the pinned commit" >&2
+        exit 1
+    }
+    got="$(sha256sum "$dst/SHA256SUMS" | cut -d' ' -f1)"
+    [ "$got" = "$GEN5W_AA_SUMS_SHA" ] || {
+        echo "ERROR: gen5w-wireless-aa SHA256SUMS file hash mismatch" >&2
+        exit 1
+    }
+    (cd "$dst" && sha256sum -c SHA256SUMS >/dev/null) || {
+        echo "ERROR: gen5w-wireless-aa source manifest failed" >&2
+        exit 1
+    }
+    echo "== gen5w-wireless-aa source verified @ $GEN5W_AA_PIN"
+}
+
 want toctou && fetch_toctou
 want hudnav && fetch_hudnav
 want key && fetch_key
 want nudl && fetch_nudl
+want native-aa && fetch_gen5w_aa
 
 if want toctou; then
     echo

@@ -50,7 +50,7 @@ can consume that stream instead of opening its own `AF_CAN` socket:
 
 ```sh
 /rw_data/battery/battery_daemon --can-source cand \
-    --cand-url http://127.0.0.1:8091 --port 8088 --iface can0
+    --cand-url http://127.0.0.1:8092 --port 8088 --iface can0
 ```
 
 Only the transport changes: `cand_drain()` pulls `/can/raw.txt?since=<cursor>`

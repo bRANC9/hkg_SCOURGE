@@ -4,7 +4,7 @@
 """Policy fixtures for the standalone default bundle and BatteryTile skip.
 
 Uses stub stages only; no vehicle installer runs and every path is under
-/tmp/opencode.
+the process temp dir.
 """
 import hashlib
 import os
@@ -176,7 +176,7 @@ def run_wrapper(stick: Path, env: dict, extra=None):
     return result, before, after
 
 
-with tempfile.TemporaryDirectory(prefix="standalone-policy-", dir="/tmp/opencode") as d:
+with tempfile.TemporaryDirectory(prefix="standalone-policy-") as d:
     root = Path(d)
     packages = build_fake_packages(root)
     qml = root / "qml"
@@ -273,7 +273,7 @@ with tempfile.TemporaryDirectory(prefix="standalone-policy-", dir="/tmp/opencode
 
 # WiFi-present combo: the WiFi stage owns the final BatteryTile bytes, so the
 # Battery "*" entry is deferred even though its own copy differs.
-with tempfile.TemporaryDirectory(prefix="combo-policy-", dir="/tmp/opencode") as d:
+with tempfile.TemporaryDirectory(prefix="combo-policy-") as d:
     root = Path(d)
     packages = build_fake_packages(root)
     qml = root / "qml"
