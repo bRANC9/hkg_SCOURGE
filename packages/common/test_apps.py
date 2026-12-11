@@ -23,14 +23,8 @@ REQUIRED = ("id", "title", "glyph", "page", "order")
 REGISTRY = (PACKAGES / "launcher/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen"
             / "ScourgeAppsRegistry.qml")
 
-OEM_ICON_MANIFESTS = {
-    "wifi/apps/wifi.app": "image://AppHomeScreen/home/99x99/home_wifi_99_n.png",
-    "wifi/apps/projection.app": "image://AppHomeScreen/home/99x99/home_phone_projection_99_n.png",
-    "battery/apps/battery.app": "image://AppHomeScreen/home/99x99/home_ev_99_n.png",
-    "ambient/apps/ambient.app": "image://AppHomeScreen/home/99x99/home_theme_layout_99_n.png",
-    "cand/apps/can.app": "image://AppHomeScreen/home/99x99/home_info_eu_99_n.png",
-    "fake-engine/apps/fake-engine.app": "image://AppHomeScreen/home/99x99/home_sound_99_n.png",
-}
+# Tiles are light glyph faces with no OEM icon images (owner decision,
+# 2026-12-11): manifests carry no icon= key any more.
 
 FAILURES: list[str] = []
 
@@ -61,12 +55,8 @@ def test_manifest_files() -> None:
               all(key in keys for key in REQUIRED), sorted(keys))
         check(f"{manifest.relative_to(PACKAGES)} id matches the file name",
               f"id={trigger}" in text, text[:60])
-        expected_icon = OEM_ICON_MANIFESTS.get(str(manifest.relative_to(PACKAGES)))
-        if expected_icon:
-            icon = next((line.split("=", 1)[1] for line in text.splitlines()
-                         if line.startswith("icon=")), "")
-            check(f"{manifest.relative_to(PACKAGES)} uses the OEM color icon",
-                  icon == expected_icon and icon.endswith("_n.png"), icon)
+        check(f"{manifest.relative_to(PACKAGES)} carries no icon key",
+              not any(line.startswith("icon=") for line in text.splitlines()), text[:60])
 
 
 def test_register_and_generate() -> None:
@@ -81,7 +71,7 @@ def test_register_and_generate() -> None:
         (out / "apps/battery.app").write_text("id=battery\ntitle=Battery\nglyph=EV\npage=BatteryPage.qml\norder=20\n")
         (out / "apps/can.app").write_text("id=can\ntitle=CAN monitor\nglyph=CAN\npage=CanPage.qml\norder=10\nsignalIcon=1\n")
         (out / "apps/battery.app").write_text(
-            "id=battery\ntitle=Battery\nglyph=EV\nicon=image://AppHomeScreen/home/99x99/home_ev_99_n.png\n"
+            "id=battery\ntitle=Battery\nglyph=EV\n"
             "page=BatteryPage.qml\norder=20\n")
         (out / "apps/ghost.app").write_text("id=ghost\ntitle=Ghost\nglyph=X\npage=GhostPage.qml\norder=30\n")
         run(f'apps_install_bundle "{out}" "{qml}"')
@@ -104,9 +94,9 @@ def test_register_and_generate() -> None:
               [entry["id"] for entry in parsed] == ["can", "battery"], parsed)
         check("apps.json carries what a tile needs",
               all(key in parsed[0] for key in ("id", "title", "glyph", "page")), parsed[:1])
-        check("the package icon reaches both artefacts",
-              any(entry.get("icon") == "image://AppHomeScreen/home/99x99/home_ev_99_n.png" for entry in parsed)
-              and 'icon: "image://AppHomeScreen/home/99x99/home_ev_99_n.png"' in catalog, (parsed, "battery_icon_n.png" in catalog))
+        check("the package glyph reaches both artefacts without an icon",
+              any(entry.get("glyph") == "EV" and "icon" not in entry for entry in parsed)
+              and 'glyph: "EV"' in catalog, parsed)
         check("apps.json skips the app whose page is missing",
               "ghost" not in [entry["id"] for entry in parsed], parsed)
         again = run(f'apps_install_bundle "{out}" "{qml}"; echo $app_registry_count')
@@ -116,14 +106,14 @@ def test_register_and_generate() -> None:
               sorted(ids.split()) == ["battery", "can", "ghost"], ids)
 
 
-def test_launcher_passes_oem_icon_urls_to_qt():
+def test_launcher_tiles_are_light_and_iconless():
     page = (PACKAGES / "launcher/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen"
             / "ScourgeAppsPage.qml").read_text()
     tile = (PACKAGES / "launcher/artifacts/qml/AppHomeScreen/qml_eco3.0/component"
             / "STile.qml").read_text()
-    check("launcher passes OEM image-provider URLs unchanged",
-          'tileIcon: modelData.icon ? modelData.icon : ""' in page)
-    check("tile renders the supplied OEM image source", "source: root.tileIcon" in tile)
+    check("launcher no longer binds tile icons", "tileIcon" not in page)
+    check("tile draws no OEM image", "source: root.tileIcon" not in tile and "Q_ThemeImage" not in tile)
+    check("tile face is light", "#F5F5F5" in tile and "#FFFFFF" in tile)
 
 
 def test_empty_unit() -> None:
@@ -140,7 +130,7 @@ def test_empty_unit() -> None:
 
 
 def main() -> int:
-    for test in (test_manifest_files, test_register_and_generate, test_launcher_passes_oem_icon_urls_to_qt, test_empty_unit):
+    for test in (test_manifest_files, test_register_and_generate, test_launcher_tiles_are_light_and_iconless, test_empty_unit):
         test()
     if FAILURES:
         print(f"\n{len(FAILURES)} check(s) failed")

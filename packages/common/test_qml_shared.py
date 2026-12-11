@@ -140,7 +140,7 @@ class ComponentUsageRatchet(unittest.TestCase):
 
     BASELINE = {
         "BatteryPage.qml":   {"SButton": 4, "SLabel": 8, "SStatusLine": 1, "SCard": 1, "hex": 76},
-        "WifiPage.qml":      {"SButton": 2, "SLabel": 13, "SStatusLine": 2, "SCard": 0, "hex": 180},
+        "WifiPage.qml":      {"SButton": 2, "SLabel": 12, "SStatusLine": 2, "SCard": 0, "hex": 180},
         "AmbientPage.qml":   {"SButton": 4, "SLabel": 0, "SStatusLine": 0, "SCard": 0, "hex": 13},
         "TweaksPage.qml":    {"SButton": 0, "SLabel": 0, "SStatusLine": 0, "SCard": 0, "hex": 60},
         "FakeEnginePage.qml": {"SButton": 0, "SLabel": 0, "SStatusLine": 0, "SCard": 0, "hex": 13},

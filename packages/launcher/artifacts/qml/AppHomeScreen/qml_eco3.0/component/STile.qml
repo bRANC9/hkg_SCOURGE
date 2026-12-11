@@ -18,18 +18,16 @@ Item {
     property bool pressActive: false
     property string tileTitle: ""
     property string tileGlyph: ""
-    // An OEM AppHomeScreen image-provider URL, supplied by the app manifest.
-    // Empty means "draw the glyph" - no generated or grayscale substitute.
-    property string tileIcon: ""
+    // Tiles are plain light faces with a text glyph: no OEM icon images and
+    // no theme-image background, by owner decision (2026-12-11). The tileIcon
+    // manifest key is ignored; the glyph is the only artwork.
     // Optional bus-style illustration for signal/monitor apps.
     property bool signalIcon: false
     signal clicked()
 
-    Q_ThemeImage {
-        anchors.centerIn: parent
-        themeSource: mouseArea.pressed && root.pressActive
-                     ? (typeof defineModel !== "undefined" ? defineModel.home_bg_icon_p : "")
-                     : (typeof defineModel !== "undefined" ? defineModel.home_bg_icon_n : "")
+    Rectangle {
+        anchors.fill: parent
+        color: mouseArea.pressed && root.pressActive ? "#E2E2E2" : "#F5F5F5"
     }
 
     Item {
@@ -43,8 +41,8 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: 14
-            color: theme.cardBg
-            border.color: theme.stateOn
+            color: "#FFFFFF"
+            border.color: "#BDBDBD"
             border.width: 2
         }
         Rectangle { visible: root.signalIcon; x: 12; y: 30; width: 75; height: 2; color: theme.stateOn }
@@ -57,25 +55,15 @@ Item {
                 color: theme.ok
             }
         }
-        Rectangle { visible: root.signalIcon; x: 12; y: 52; width: 75; height: 2; color: theme.panelBorder }
+        Rectangle { visible: root.signalIcon; x: 12; y: 52; width: 75; height: 2; color: "#BDBDBD" }
 
-        Image {
-            id: appIcon
-            anchors.fill: parent
-            anchors.margins: 4
-            source: root.tileIcon
-            visible: root.tileIcon !== "" && status === Image.Ready
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-        }
         SLabel {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 6
-            visible: root.tileIcon === "" || appIcon.status === Image.Error
             text: root.tileGlyph
             fontSize: 22
-            textColor: theme.textPrimary
+            textColor: "#111111"
             elideText: false
         }
     }
