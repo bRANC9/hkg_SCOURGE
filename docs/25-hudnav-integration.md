@@ -88,7 +88,15 @@ and the capture surface is D-Bus `com.lge.car.micom.can` (+ ihu/cem/audio)
 and `com.lge.hkmc.avn.appprojection` — the parked-car `diag` gate should
 capture exactly those while wired CarPlay/AA plays (their
 `scripts/capture-cluster.sh` pattern). Facts only; no code copied
-(GPL/LIVI boundary, see the publishing rule).
+(GPL/LIVI boundary, see the publishing rule). Our own capture probe:
+`packages/hudnav/scripts/capture-cluster-bus.sh`.
+- Cluster variant warning (2026-12-11, same source): the IONIQ 5/6 cluster
+is the `3gen` family (`0x4CC`/`0x4E8`/`0x6E7`, the ids in docs/34), while
+the `0x115`/`0x123`/`0x1E7`/`0x49B` codec in this repo matches the `2D`
+cluster (Inster). Which variant the owner's IONIQ 5 actually carries must
+be settled by the diag capture before any TX: if it is 3gen, the deployable
+backend needs the 0x4CC-family layout derived (docs/34 §4.2), not the
+`--cluster` backend alone.
 
 ## Next gates
 

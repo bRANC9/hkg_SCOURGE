@@ -61,7 +61,9 @@ the deployable path uses the measured repo codec; `--can` is reference-only.
 - EU `260128` profile derived and car kit built (2026-12-11,
   `scripts/derive-eu-profile.sh`, kit in ignored `work/hudnav-eu260128/car-kit`);
   verdict needs-review. No EU `260820` profile yet.
-- No VM loader proof or car read-only/diag/dry/TX validation has been run here yet.
+- VM loader proof passed for the EU `aa_shim.so` (2026-12-11, vendor-kernel
+  guest). Parked-car diag/dry/TX still pending; the capture probe is
+  `scripts/capture-cluster-bus.sh`.
 - Projection+ has a separate fetched-only package under `packages/projection/`;
   `compose.sh` integration is still pending.
 

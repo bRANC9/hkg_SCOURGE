@@ -46,6 +46,16 @@ def main():
     assert len((kit / "firmware.sha256").read_text().splitlines()) == 6
     p = run("sh", "-c", "sha256sum -c SHA256SUMS >/dev/null", cwd=kit)
     assert p.returncode == 0, p.stdout + p.stderr
+    capture = PKG / "scripts" / "capture-cluster-bus.sh"
+    assert capture.is_file(), "cluster bus capture probe missing"
+    body = capture.read_text()
+    for marker in ("com.lge.car.micom.can", "com.lge.car.micom.ihu",
+                   "com.lge.car.micom.cem", "com.lge.car.micom.audio",
+                   "com.lge.hkmc.avn.appprojection", "/proc/$pid/environ"):
+        assert marker in body, marker
+    p = run("sh", "-n", str(capture))
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert p.returncode == 0, p.stdout + p.stderr
     print("HUD Nav integration checks passed")
 
 if __name__ == "__main__":
