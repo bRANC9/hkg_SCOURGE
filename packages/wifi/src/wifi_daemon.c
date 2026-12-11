@@ -1329,6 +1329,14 @@ static int find_service_any(const char *services, char *service, size_t service_
 /* config                                                              */
 /* ------------------------------------------------------------------ */
 
+/* Channels this firmware can actually beacon on: 2.4 GHz 1-14 and 5 GHz
+ * 32-177. Anything else (e.g. the old UI default 36) is refused so a bad
+ * value can never be persisted into config.conf. */
+static bool valid_wifi_channel(int ch)
+{
+    return (ch >= 1 && ch <= 14) || (ch >= 32 && ch <= 177);
+}
+
 static void config_defaults(void)
 {
     memset(&g_cfg, 0, sizeof(g_cfg));
@@ -1406,7 +1414,9 @@ static void config_load(void)
             else if (!strcmp(v, "5")) g_cfg.cp_band = 2;
             else g_cfg.cp_band = 0;
         } else if (!strcmp(k, "carplay_channel")) {
-            g_cfg.cp_channel = atoi(v);
+            int want_ch = atoi(v);
+            if (valid_wifi_channel(want_ch)) g_cfg.cp_channel = want_ch;
+            else log_msg("config: ignoring invalid carplay_channel %d", want_ch);
         } else if (!strcmp(k, "carplay_hidden")) {
             g_cfg.cp_hidden = atoi(v) != 0;
         } else if (!strcmp(k, "carplay_max_sta")) {
@@ -1694,7 +1704,7 @@ static bool parse_wifi_txt(const char *path)
     if (cp_ssid[0]) str_copy(g_cfg.cp_ssid, sizeof(g_cfg.cp_ssid), cp_ssid);
     if (cp_psk[0]) str_copy(g_cfg.cp_psk, sizeof(g_cfg.cp_psk), cp_psk);
     if (cp_band >= 0) g_cfg.cp_band = cp_band;
-    if (cp_channel > 0) g_cfg.cp_channel = cp_channel;
+    if (valid_wifi_channel(cp_channel)) g_cfg.cp_channel = cp_channel;
     if (cp_hidden >= 0) g_cfg.cp_hidden = cp_hidden != 0;
     if (cp_max > 0) g_cfg.cp_max_sta = cp_max;
     if (cp_manufacturer[0]) str_copy(g_cfg.cp_manufacturer, sizeof(g_cfg.cp_manufacturer), cp_manufacturer);
@@ -7938,6 +7948,14 @@ static void http_handle(int fd)
          * needs exactly this (5 GHz AP + DHCP) and its bootstrap brings its own
          * credentials, so the AP must be testable without the CarPlay label. */
         char ssid[64] = "", psk[128] = "", ch[16] = "";
+        if (query_get(query, "channel", ch, sizeof(ch)) && ch[0]) {
+            int want_ch = atoi(ch);
+            if (!valid_wifi_channel(want_ch)) {
+                code = 400;
+                snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"invalid channel (valid: 1-14, 32-177)\"}\n");
+                goto ap_start_done2;
+            }
+        }
         if (query_get(query, "ssid", ssid, sizeof(ssid)) && strlen(ssid) >= 1 &&
             strlen(ssid) <= 32)
             str_copy(g_cfg.cp_ssid, sizeof(g_cfg.cp_ssid), ssid);

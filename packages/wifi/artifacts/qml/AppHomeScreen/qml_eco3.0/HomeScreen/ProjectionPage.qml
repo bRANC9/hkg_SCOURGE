@@ -29,7 +29,9 @@ Item {
     property bool apActive: false
     property string apSsid: ""
     property string carplaySsid: ""
-    property int carplayChannel: 36
+    // 149 = this firmware's first valid 5 GHz channel (36-48 do not beacon on
+    // the Broadcom FullMAC here); the daemon default is also 149.
+    property int carplayChannel: 149
     property string wifiIp: ""
     property bool hudRunning: false
     property bool hudTapRunning: false
@@ -42,6 +44,8 @@ Item {
     readonly property bool canConfigure: AppHomeModel.drivingRestriction === false
 
     function open() {
+        busy = false
+        reading = false
         requested = true
         openedAt = Date.now()
         homeSeq = -1
@@ -94,7 +98,7 @@ Item {
             apActive = d.ap_active === true
             apSsid = d.ap_ssid || ""
             carplaySsid = d.carplay_ssid || ""
-            carplayChannel = typeof d.carplay_channel === "number" ? d.carplay_channel : 36
+            carplayChannel = typeof d.carplay_channel === "number" && d.carplay_channel > 0 ? d.carplay_channel : 149
             wifiIp = d.ip || ""
           })
       }
@@ -143,8 +147,8 @@ Item {
         if (!canConfigure || busy) return
         busy = true
         request("POST", path, function(d, status) {
-            if (!requested) return
             busy = false
+            if (!requested) return
             message = d ? accepted : qsTr("Capture request failed · HTTP ") + status
             refreshCapture()
             refresh()
@@ -155,8 +159,8 @@ Item {
         if (!canConfigure || busy) return
         busy = true
         request("POST", "/hud-capture/start", function(d, status) {
-            if (!requested) return
             busy = false
+            if (!requested) return
             if (!d) {
                 message = qsTr("Capture start failed · HTTP ") + status
                 refreshCapture()
@@ -183,8 +187,8 @@ Item {
         if (!canConfigure || busy) return
         busy = true
         request("POST", path, function(d, status) {
-            if (!requested) return
             busy = false
+            if (!requested) return
             message = d ? accepted : qsTr("Request failed · HTTP ") + status
             refresh()
         })

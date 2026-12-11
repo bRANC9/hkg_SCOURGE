@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The head unit is an Atom-class x86-64 baseline CPU; never fall back to the host
 # compiler, whose static glibc may contain instructions newer than the HU supports.
-MUSL_CC ?= $(shell command -v musl-gcc 2>/dev/null)
+MUSL_CC := $(firstword $(wildcard $(CURDIR)/../../../work/x86_64-linux-musl-cross/bin/musl-gcc) $(shell command -v musl-gcc 2>/dev/null))
 ifeq ($(strip $(MUSL_CC)),)
 $(error musl-gcc is required to build WiFi artifacts for the head unit)
 endif

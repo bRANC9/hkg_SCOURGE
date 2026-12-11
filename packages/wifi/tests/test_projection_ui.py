@@ -65,9 +65,10 @@ for icon in ("wifi_icon_n.png", "projection_icon_n.png"):
     assert image.width >= 160 and image.height >= 160, f"{icon}: low-resolution artwork"
     assert average[1] > average[0] + 40 and average[2] > average[0] + 30, f"{icon}: not mint gradient"
 
-# A missing PNG falls back to the visible glyph; app names have high contrast.
+# Tiles render the factory icon image (no glyph fallback any more); app
+# names use the theme-aware primary text colour on the transparent face.
 assert 'status === Image.Ready' in tile
-assert 'appIcon.status === Image.Error' in tile
+assert 'source: root.tileIcon' in tile
 assert 'textColor: theme.textPrimary' in tile
 
 # SSH_BOUND contains -p addr:port specifications, so compare against the expected list.
@@ -75,9 +76,9 @@ watchdog = daemon[daemon.index('static void watchdog'):daemon.index('/* -----', 
 assert 'wlan_listen_specs("wlan0", port, g_observed.ip, want' in watchdog
 assert 'strcmp(b, want)' in watchdog and 'strcmp(b, g_observed.ip)' not in watchdog
 
-# Ambient's live log uses the same palette as other SCOURGE app panels.
-log_panel = ambient[ambient.index('// ---- daemon live log'):]
-for token in ("theme.panelBg", "theme.panelBorder", "theme.cardBg", "theme.textPrimary", "theme.textDim"):
-    assert token in log_panel, f"Ambient log is missing shared theme token {token}"
+# The Ambience page is now the luce app: it talks to luced on 8790 and
+# draws its day/night cabin preview from the bundled masks.
+assert 'apiBase: "http://127.0.0.1:8790"' in ambient
+assert 'cabin_bg.png' in ambient and 'cabin_mask_upper.png' in ambient
 
-print("PASS: Wi-Fi mode controls, projection tabs/status, launcher fallback and themed Ambient logs")
+print("PASS: Wi-Fi mode controls, projection tabs/status, launcher tiles and luce Ambient page")
