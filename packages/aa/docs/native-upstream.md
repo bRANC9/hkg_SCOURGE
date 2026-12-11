@@ -8,7 +8,7 @@ its own Wi-Fi/AP daemon. The upstream text-only source is fetched into the
 ignored third_party/gen5w-wireless-aa directory at commit
 85ae4cfa010f343df90bf9de43955e290d9e92ff; its full SHA256SUMS manifest
 is verified. The active build applies the combined rebased local patch
-`native-aa-delta-v4.patch`; previous patch files remain for audit/history.
+`native-aa-delta-v5.patch`; previous patch files remain for audit/history.
 The upstream refresh split wifi1b into its own package and reorganized files;
 the AA library builder and VBTD patcher sources are unchanged from 5097aad.
 
@@ -20,7 +20,7 @@ With the owner-extracted stock rootfs at work/rootfs:
 
 This builds into ignored work/aa-native-candidates:
 
-- liblinux-head-unit.candidate.so + a complete, preimage-checked delta-v4 JSON;
+- liblinux-head-unit.candidate.so + a complete, preimage-checked delta-v5 JSON;
 - vbtd-51.spp-tap.candidate + its generated helper blobs;
 - candidate-sha256.txt.
 

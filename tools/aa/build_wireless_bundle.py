@@ -23,7 +23,7 @@ PINNED_STOCK = {
 }
 UPSTREAM_REPOSITORY = "https://github.com/rastalr/gen5w-wireless-aa"
 UPSTREAM_PIN = "85ae4cfa010f343df90bf9de43955e290d9e92ff"
-LOCAL_PATCH = "native-aa-delta-v4.patch"
+LOCAL_PATCH = "native-aa-delta-v5.patch"
 ARTIFACT_NAMES = (
     "liblinux-head-unit.candidate.so",
     "vbtd-51.spp-tap.candidate",
