@@ -17,18 +17,14 @@ Item {
 
     property bool pressActive: false
     property string tileTitle: ""
-    property string tileGlyph: ""
-    // Tiles are plain light faces with a text glyph: no OEM icon images and
-    // no theme-image background, by owner decision (2026-12-11). The tileIcon
-    // manifest key is ignored; the glyph is the only artwork.
+    // The factory launcher icon (an OEM AppHomeScreen image-provider URL from
+    // the manifest). The tile face itself is transparent, so the carousel
+    // background follows the vendor day/night theme like every stock tile
+    // (owner decision, 2026-12-11, replacing the light glyph faces).
+    property string tileIcon: ""
     // Optional bus-style illustration for signal/monitor apps.
     property bool signalIcon: false
     signal clicked()
-
-    Rectangle {
-        anchors.fill: parent
-        color: mouseArea.pressed && root.pressActive ? "#E2E2E2" : "#F5F5F5"
-    }
 
     Item {
         id: icon
@@ -38,13 +34,6 @@ Item {
         width: 99
         height: 99
 
-        Rectangle {
-            anchors.fill: parent
-            radius: 14
-            color: "#FFFFFF"
-            border.color: "#BDBDBD"
-            border.width: 2
-        }
         Rectangle { visible: root.signalIcon; x: 12; y: 30; width: 75; height: 2; color: theme.stateOn }
         Repeater {
             visible: root.signalIcon
@@ -55,16 +44,16 @@ Item {
                 color: theme.ok
             }
         }
-        Rectangle { visible: root.signalIcon; x: 12; y: 52; width: 75; height: 2; color: "#BDBDBD" }
+        Rectangle { visible: root.signalIcon; x: 12; y: 52; width: 75; height: 2; color: theme.panelBorder }
 
-        SLabel {
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 6
-            text: root.tileGlyph
-            fontSize: 22
-            textColor: "#111111"
-            elideText: false
+        Image {
+            id: appIcon
+            anchors.fill: parent
+            source: root.tileIcon
+            visible: root.tileIcon !== "" && status === Image.Ready
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            opacity: mouseArea.pressed && root.pressActive ? 0.6 : 1.0
         }
     }
 
@@ -74,7 +63,7 @@ Item {
         anchors.verticalCenterOffset: 38
         text: root.tileTitle
         fontSize: ConstantModel.FONT_SIZE_39
-        textColor: "#111111"
+        textColor: theme.textPrimary
         elideText: false
         horizontalAlignment: Text.AlignHCenter
     }

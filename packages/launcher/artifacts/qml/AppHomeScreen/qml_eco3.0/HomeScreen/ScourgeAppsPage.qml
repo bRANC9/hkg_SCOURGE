@@ -120,7 +120,7 @@ Item {
                 width: root.tileWidth
                 height: root.tileHeight
                 tileTitle: modelData.title
-                tileGlyph: modelData.glyph
+                tileIcon: modelData.icon ? modelData.icon : ""
                 signalIcon: modelData.signalIcon === true
                 onClicked: root.activeApp = modelData
             }

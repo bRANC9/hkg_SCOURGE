@@ -11,6 +11,11 @@
 #include <QtQuickTest/quicktest.h>
 #include <QQmlEngine>
 #include <QQmlContext>
+#include <QHashFunctions>
+#include <QImage>
+#include <QPainter>
+#include <QQuickImageProvider>
+#include <QStringList>
 #include <qqml.h>
 
 class Model : public QObject {
@@ -79,6 +84,45 @@ class AppHomeEnum : public QObject {
     Q_OBJECT
 };
 
+// Placeholder for the vendor AppHomeScreen image provider (99x99 home icons
+// ship as ASTC textures on the unit): every requested icon becomes a tinted
+// rounded tile with its short key, so renders show the real layout and icon
+// placement without any OEM artwork.
+class TileImageProvider : public QQuickImageProvider {
+public:
+    TileImageProvider() : QQuickImageProvider(QQuickImageProvider::Pixmap) {}
+    QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override {
+        QString key = id.section(QLatin1Char('/'), -1);
+        if (key.startsWith(QLatin1String("home_"))) key = key.mid(5);
+        if (key.endsWith(QLatin1String("_99_n"))) key = key.left(key.size() - 5);
+        if (key.endsWith(QLatin1String("_n"))) key = key.left(key.size() - 2);
+        static const char *palette[] = {"#8E44AD", "#2980B9", "#27AE60", "#D35400",
+                                        "#16A085", "#C0392B", "#7D3C98", "#2E86C1"};
+        QColor color(palette[qHash(key, 0) % 8]);
+        int w = requestedSize.width() > 0 ? requestedSize.width() : 99;
+        int h = requestedSize.height() > 0 ? requestedSize.height() : 99;
+        QImage img(w, h, QImage::Format_ARGB32);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setBrush(color);
+        p.setPen(Qt::NoPen);
+        p.drawRoundedRect(0, 0, w, h, 18, 18);
+        QStringList parts = key.split(QLatin1Char('_'), Qt::SkipEmptyParts);
+        QString shortKey = parts.isEmpty() ? key : parts.first();
+        if (parts.size() > 1 && shortKey.size() < 3) shortKey = parts.at(0) + parts.at(1);
+        p.setPen(Qt::white);
+        QFont font = p.font();
+        font.setPixelSize(qMin(w, h) / 3);
+        font.setBold(true);
+        p.setFont(font);
+        p.drawText(img.rect(), Qt::AlignCenter, shortKey.toUpper().left(3));
+        p.end();
+        if (size) *size = img.size();
+        return img;
+    }
+};
+
 class Setup : public QObject {
     Q_OBJECT
     Model model;
@@ -101,6 +145,7 @@ public slots:
         engine->rootContext()->setContextProperty("QML_Handler", &handler);
         engine->rootContext()->setContextProperty("DEVICE_WIDTH", 1920);
         engine->rootContext()->setContextProperty("DEVICE_HEIGHT", 720);
+        engine->addImageProvider(QStringLiteral("AppHomeScreen"), new TileImageProvider);
     }
 };
 QUICK_TEST_MAIN_WITH_SETUP(ambient_render, Setup)
