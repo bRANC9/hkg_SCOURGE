@@ -51,21 +51,34 @@ no measured guidance frame exists in the repo codec.
 ## Deliberately not landed
 
 - `packages/compose.sh` registration/order-independence.
-- EU `260128` or `260820` HUD Nav profiles.
+- EU `260820` HUD Nav profile. (EU `260128` landed 2026-12-11, see below.)
 - Destination/ETA, street text, roundabout/exits/on-ramp cluster vectors.
 - Any on-car activation, CAN transmit or USB write.
 
+## EU 260128 profile (2026-12-11)
+
+- Derived with the fetched `port_check.py` against the owner's extracted EU
+  `260128` rootfs (`packages/hudnav/scripts/derive-eu-profile.sh`): 36 OK /
+  1 MISSING (receiver build tag) / 4 reference-DIFF (the EU stock hashes
+themselves, cross-checked against the repo pins) / 1 EXPECTED-ABSENT.
+All required CarPlay signatures and AA symbols unique-match; the AA
+symbol offsets are identical to AU. The EU receiver-lib is the same
+  projectionprotocol 0.6.9-r3 / receiver-lib 1.5 generation; its build tag
+is `260121101627` (17 hits, like AU's tag on AU) instead of AU's
+`260312102711` (0 hits on EU) — accepted in the derivation script.
+- Car kit built with the profile (`work/hudnav-eu260128/car-kit`, ignored):
+static `hudnavd`/`hudnavd-diag`, `aa_shim.so`/`cp_hook.so` at
+GLIBC_2.14 or below, `target.env` pins = the EU stock hashes.
+Verdict stays **needs-review** until the VM/car gates below.
+
 ## Next gates
 
-1. Extract the target stock `AppProjection`, `iAP2Service-2.0`,
-   `liblinux-head-unit.so`, `libreceiver-lib.so`, `AppLauncher.sh` and
-   `carplay_iAP2.service`; derive and review a profile with `port_check.py`.
-2. Build with that profile and verify every runtime pin against the target.
-3. VM loader/binding proof on the vendor kernel, with stock controls.
-4. Parked read-only capture, then `diag`, then `dry`; confirm real AA and
+1. ~~Derive EU 260128 profile~~ (done 2026-12-11, above) and build with it.
+2. VM loader/binding proof on the vendor kernel, with stock controls.
+3. Parked read-only capture, then `diag`, then `dry`; confirm real AA and
    CarPlay events, ownership changes and cluster frames.
-5. Only after owner sign-off: parked TX, short drive, soak and recovery proof.
-6. Integrate Projection+ and the combo installer after the backend is proven.
+4. Only after owner sign-off: parked TX, short drive, soak and recovery proof.
+5. Integrate Projection+ and the combo installer after the backend is proven.
 
 ## Checked here
 

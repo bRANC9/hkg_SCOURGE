@@ -58,8 +58,10 @@ the deployable path uses the measured repo codec; `--can` is reference-only.
   short-write, profile-gate and recovery tests.
 - Stock-file acceptance test skips when no decrypted target rootfs is available.
 - Root-only installer/preload tests skip when run unprivileged.
-- No EU `260128`/`260820` HUD Nav profile has been derived in this checkout.
-- No VM loader proof or car read-only/diag/dry/TX validation has been run here.
+- EU `260128` profile derived and car kit built (2026-12-11,
+  `scripts/derive-eu-profile.sh`, kit in ignored `work/hudnav-eu260128/car-kit`);
+  verdict needs-review. No EU `260820` profile yet.
+- No VM loader proof or car read-only/diag/dry/TX validation has been run here yet.
 - Projection+ has a separate fetched-only package under `packages/projection/`;
   `compose.sh` integration is still pending.
 
