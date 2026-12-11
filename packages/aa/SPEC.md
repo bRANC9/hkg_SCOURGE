@@ -127,31 +127,40 @@ under ASan/UBSan:
 | AA1 | Frame layer (`aa_wire`) + channel vocabulary + tests | Done offline: strict and ASan/UBSan builds pass |
 | AA2 | Protobuf wire codec (`aa_proto`) + control-channel state machine (`aa_control`): version, auth complete, service discovery, channel open, ping, shutdown | Done offline: strict and ASan/UBSan builds pass; focus requests are counted as ignored until the audio/video channels exist |
 | AA3 | TLS seam (`aa_tls`) + session glue (`aa_session`): handshake sequencing, encryption table, frame queue | Done offline: a scripted phone drives version → handshake → auth → discovery → channel open → ping → shutdown, normally and under ASan/UBSan |
-| AA4 | Sensor channel (`aa_sensor`): start handshake, simple value events, EV energy model toward the phone, wired into the session | Done offline: fixed vectors plus the model parsed back field by field; the scripted phone requests type 23 and receives the live state of charge. The Battery `/status` → snapshot seam is `aa_vehicle_status`, with `aa_dump status` as the host probe; no runtime transport calls it yet |
+| AA3b | Real TLS providers (`transport/aa_tls_openssl`) | Host-tested: strict TLS 1.2 verification plus explicit AASDK compatibility (client identity still presented; phone chain/name skipped); fake peers prove client identity, encrypted round-trips and strict wrong-trust/name refusal. No real phone tested. |
+| AA-D2 | AAP-framed session runner (`daemon/aa_session_daemon.c`) | Host fake-phone integration passes; baseline x86-64 musl/static target binary builds with pinned OpenSSL 3.5.10. It sends `SSL_HANDSHAKE` records inside AA control frames; this is not the WPP raw-TLS-on-TCP 5288 transport. Not HU/phone-tested; HUD/media remain unwired. |
+| AA4 | Sensor channel (`aa_sensor`): start handshake, simple value events, EV energy model toward the phone, wired into the session | Host `aa_sessiond` reads Battery `/status` through `aa_vehicle_status` only when a registered profile is explicitly verified. Fake phone verifies SoC/capacity push and stale suppression. Current profile: 2021 Ioniq 5 LR RWD only; no generic Gen5W fallback. Not car-validated; range/power/regen remain unknown. |
 | AA5 | Navigation channel: turn-by-turn extraction, cluster/HUD delivery path | Done offline for partial receive decoding: 0x8003/0x8004/0x8005/0x8006/0x8007 with fixed vectors; 0x8006 extracts only the pinned first-step maneuver/road and first destination name. No live session or cluster writes. |
 | AA5b | Gen5W cluster byte encoders (`aa_cluster`) | Done offline only: pure 0x115/0x123/0x1E7 CAN envelopes and 0x049B UTF-16LE text payload bytes, fixed vectors; no sender or TP segmentation, parked-car validation still required |
 | AA6 | AOA accessory-mode responder (`aa_aoap`): protocol query, six identification strings, START gate, descriptor values | Done offline for the responder half; the bulk frame pipe and the phone-role protocol mirror are AA8 |
 | AA7b | Wireless path orchestration (`aa_wireless`): AP readback → bootstrap packets → phone joins the AP → a live head-unit-role session, with no socket or Bluetooth code inside | Done offline end to end with the real Wifi1b numbers (10.42.0.1/24) through READY and an EV push |
-| AA7a | AP-to-bootstrap seam (`aa_ap`): turns the access-point readback (SSID, PSK, BSSID, IPv4, port) into the two RFCOMM messages, with the validation delegated to `aa_btboot` | Done offline against a Wifi1b-shaped readback (10.42.0.1); the AP layer still has to expose the BSSID and its address |
-| AA7 | Wireless bootstrap codec (aa_btboot): RFCOMM framing, the start/info/status messages, credential validation, five-stage state machine | Done offline for the codec half; the BlueZ SDP/HFP/RFCOMM plumbing and the TCP listener are the transport half |
+| AA7a | AP-to-bootstrap seam (`aa_ap`): validated WiFi endpoint readback feeds WPP start/info | Host-tested; `wifi_daemon` publishes `aa_endpoint.conf` after AP success, and the Bluetooth shim waits for it. AP hardware still must succeed on the unit. |
+| AA7 | Wireless bootstrap codec + vendor seam (`aa_btboot`, `tools/aa/aa_bootstrap.c`) | Host-tested against fake VBTD and fake WiFi HTTP API. The field implementation still uses fixed RFCOMM channel 8 and is not car-validated. |
+| AA7e | External owner’s wireless-AA field report (same EU 260128 build, 2026-12-05) | Vendor `ListenSPP` chose channel 3; phone exchanged legacy WPP and joined the AP, then stopped at TCP/TLS 5288 with no listener. External evidence only; it does not validate this repo’s shim/session daemon or prove rendered video. |
+| AA7f | Native WPP 4.1 Bluetooth bootstrap | `aa_btboot_begin_wpp41` is host-tested: ID 4 with field-6 endpoint, ID 5 → ID 1 with AP data, then ID 7/2/6. Modern WPP 16.1+ codecs (4/5/11) remain separate. No phone capture, VBTD listener, native AppProjection hook or car test. |
+| AA7g | WPP raw TLS/TCP 5288 | Host-tested socket-level TLS client and bounded TCP accept primitive exist; they are not integrated into a 5288 service, AA session, or renderer. Existing `aa_sessiond` is AAP-framed with TLS handshake messages inside AA control frames. Native AppProjection remains preferred if its start gate can be reached safely. |
+| AA7h | Native AA SPP/WPP runtime (`aa_vbtd_spp_daemon`, `aa_native_relay`) | Host-tested source and WIP bundle/recovery/keepalive tooling: owner-rootfs SHA gates, VBTD SPP FIFO → WPP 4.1 bootstrap, relay 5277 → 127.0.0.1:5278, PID-change ListenSPP re-registration, reversible bind-mount HU trial. Owner-side ADB confirms WPA2 association to the HU AP. A temporary manual firewall allowance produced ESTABLISHED TCP on 5277/5278, but the HU still shows the wired USB Phone Projection prompt while the phone says Wireless Android Auto is connected; HMI/video remains unproven. Current AppProjection hook trace includes an early 0x01 callback, then an enabled 0xBF start path and later 0x03 one-shot skips; the guard did not block the eligible start. The supplied 15-minute run uses an unreproducible pure-v5 DSO and different bridge/AP; current bundle is not equivalent. CarPlay path is unchanged. |
 | AA7c | TCP transport (`transport/aa_tcp.c`): bind/listen, accept one peer, pump bytes between the socket and the session, drain the queued frames before the first read | Done, host-tested over a real loopback socket (`tests/test_tcp.py`) with the stand-in provider; the bind address and the firewall rule still depend on the unit probe |
-| AA-P | Compose payload (`scripts/build_payload.sh`, `run_stuff.sh`, `run_stuff_restore.sh`, wrapper/disarm): builds the target-ABI `libaa_bootstrap.so` (glibc 2.25 ceiling, no RPATH) and installs it dormant to `/rw_data/aa/bt/`; optional `aa_arm` stick marker patches the vendor boot script for a trial boot with wrapper/watchdog fallback and auto-disarm after two failed boots; `aa_reboot` consumes itself and issues one clean reboot. Restore removes all of it | Done, package-tested (`tests/test_package.py`); default install is dormant |
+| AA-P | Compose payload (`scripts/build_payload.sh`, `run_stuff.sh`, `run_stuff_restore.sh`, wrapper/disarm): builds the target-ABI `libaa_bootstrap.so` (glibc 2.25 ceiling, no RPATH) and installs it dormant to `/rw_data/aa/bt/`; optional `AA_INCLUDE_SESSIOND=1` builds and installs static target `aa_sessiond` dormant; on the experimental legacy shim path, the shim starts it after AP endpoint readiness only with external identity files and the explicit AASDK-compat marker; restore stops by PID, removes the binary, and preserves TLS files. `aa_arm` remains opt-in with wrapper/watchdog fallback. The runner is AAP-framed and is not a raw WPP TLS listener on 5288. | Host package/launch/restore tests pass; no HU deployment. |
 | AA-D | Debug daemon (`daemon/aa_daemon.c`): `GET /status`, `GET /ap-check`, `GET /saved` on 127.0.0.1:8095; a successful `/ap-check` pins the validated AP readback to a state file | Done, host-tested (`tests/test_daemon.py`); not installed, no service unit, no session behind it |
 | AA8 | Phone-role mirror (`aa_mirror`): version answer, discovery request, channel opens, sensor start, EV read-back | Done offline for the protocol half, driven by head-unit-side messages generated with `aa_control`/`aa_sensor`; needed only on the bridge fallback (`docs/22` §5e) |
+| AA8b | Framed phone-role session (`aa_mirror_session`) | Done host-only: version → TLS-server handshake → auth/discovery → SENSOR/NAVIGATION opens → EV receive, with decrypted channel observers. No AOA USB pipe. |
+| AA8c | Opened-channel router (`aa_bridge_router`) | Done host-only: transport-neutral router forwards encrypted non-control messages only when both session objects have opened the channel; SENSOR stays local and NAVIGATION remains observable. The same core is intended for AOA-USB and wireless-TCP adapters, but the USB adapter is not implemented or parity-tested. |
+| AA8d | Paired-session coordinator (`aa_bridge_runtime`) | Host-only tested: composes both session roles, transparent video/audio/NAVIGATION relay, Battery-local request-gated EV SENSOR, and a bounded HUD output queue. No physical AOA/TCP adapter, TLS provisioning, MICOM sender, or car validation. |
 | BB1 | RFCOMM frame layer + head-unit multiplexer (`aa_rfcomm`): GSM 07.10 framing, the GSM CRC-8 FCS, SABM/UA/DM/DISC/UIH, the PN/MSC contract, credit flow, resynchronisation | Done offline: both canonical frames reproduce byte for byte (`03 3F 01 1C`, `03 73 01 D7`), the full phone-side handshake and byte-at-a-time feeding pass, the C/R and MTU byte-order doubts are exposed as knobs |
 | BB2 | SDP record + responder (`aa_sdp`): data element encoding, the AA service record (UUID alone, L2CAP PSM 3, RFCOMM channel), ServiceSearch/ServiceAttribute/ServiceSearchAttribute answers, ErrorResponse | Done offline: the record is checked against real-record encodings, all three request kinds answer, an unknown handle and an unsupported PDU become errors instead of silence |
-| AA9 | On-unit Bluetooth ownership (`probes/bt_owner.c`): can our process bind L2CAP PSM 1 (SDP) and RFCOMM channel 8, or does `vbtd` hold them | Tool done, self-tested on the host; **not yet run on the unit** — it is the measurement that decides the on-unit route |
+| AA9 | On-unit Bluetooth ownership (`probes/bt_owner.c`): can our process bind L2CAP PSM 1 (SDP) and RFCOMM channel 8, or does `vbtd` hold them | Measured on the unit (2026-12-02): both kernel socket families return `EAFNOSUPPORT`; the stock 4.1.27-abl module tree has no Bluetooth modules, so `modprobe` cannot fix this image. The kernel-socket route is unavailable; use the vendor API route (AA9b/AA9c). |
 | AA10 | Video track for the on-unit route: H.264 decode, ivi surface on Weston 1.10, input events | Pending — the largest open item, and it inherits "never crash Weston" (its death resets the head unit) |
 
 ## 8. Risks and open questions
 
-- Wireless AA on the head unit: there is no BlueZ (measured 2026-11-23), but the
-  vendor `vbtd` stack is reversed (Ghidra): pairing/discoverability is the
-  CommonAPI `v2::org::bluez::Adapter` on the session bus, HFP AG already runs
-  for telephony, and the two sockets AA actually needs — L2CAP PSM 1 for SDP and
-  RFCOMM channel 8 — are *kernel* sockets, so they may be ours without touching
-  the vendor ABI at all. `probes/bt_owner.c` measures that; until it has been
-  run on the unit, "no vendor ABI work needed" is a hypothesis, not a fact.
+- Wireless AA on the head unit: there is no BlueZ, and the on-unit kernel probe
+  (2026-12-02) returned `EAFNOSUPPORT` for both L2CAP PSM 1 and RFCOMM channel 8.
+  The stock 4.1.27-abl module tree contains no Bluetooth modules, so this is not
+  fixed by `modprobe`. The vendor `vbtd` stack exposes SDP/RFCOMM APIs (AA9b);
+  that vendor route is the viable path, but successful SDP/RFCOMM registration
+  is not yet a completed phone session. The active bridge/session handoff remains
+  incomplete and must be validated on the unit.
 - The on-unit route makes the unit the receiver, so video is ours, and it is a
   **two-process** design by measurement, not by preference: `AppProjection`
   links no decoder at all (the vendor media service decodes), the platform's
@@ -165,6 +174,16 @@ under ASan/UBSan:
   `EGL_EXT_image_dma_buf_import` in `libEGL`, `wl_drm`/`zwp_linux_dmabuf_v1`
   in Weston, and `vaExportSurfaceHandle` in `libva`; missing any of them drops
   the target to 720p30 over `wl_shm` (`docs/22` §5e-2, §8).
+- The TLS providers and mirror/router are host-tested. `aa_sessiond.target` now
+  builds as baseline x86-64 musl/static with pinned OpenSSL 3.5.10, but has not been
+  run on the HU or a real phone. AASDK compatibility skips phone-server certificate
+  verification; the external JVC Kenwood identity and phone acceptance remain
+  unvalidated on-car. The public key is never included in source/default output. The
+  router forwards only non-control channels already opened on both session
+  objects; it does not negotiate capabilities. USB AOAP and wireless TCP should
+  use the same session/router core, but the USB bulk adapter and parity test are
+  absent. Full bridge runtime, HUD sender, range/power/regen profiles and media
+  channel support remain open.
 - The EV energy model is reverse-engineered protocol (undocumented sensor
   type), so it is version-sensitive: validate against the phone's AA version
   before claiming support.

@@ -11,6 +11,7 @@ the wire is a socket rather than a buffer.
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 import socket
 import subprocess
@@ -18,7 +19,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
-BUILD_ROOT = Path("/tmp/opencode/aa")
+BUILD_ROOT = Path(tempfile.gettempdir()) / "aa"
 
 COMMON = [
     "-std=c11",
@@ -133,6 +134,20 @@ def main() -> int:
         phone.sendall(frame(SENSOR, bytes.fromhex("8001081710e807"), True))
         channel, body, encrypted = read_frame(phone)
         assert channel == SENSOR and body.hex() == "80020800", (channel, body.hex())
+
+    # The raw accept API is used by WPP/TLS, before any AAP session framing.
+    accept_probe = subprocess.Popen(
+        [str(binary), "--accept-probe"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    assert accept_probe.stdout is not None
+    accept_line = accept_probe.stdout.readline().strip()
+    assert accept_line.startswith("port="), accept_line
+    accept_port = int(accept_line.split("=", 1)[1])
+    with socket.create_connection(("127.0.0.1", accept_port), timeout=5) as raw_peer:
+        assert raw_peer.recv(32) == b"ACCEPT_OK"
+    accept_status = accept_probe.wait(timeout=10)
+    assert accept_status == 0, accept_status
+    assert accept_probe.stdout.readline().strip() == "accept=ok"
 
     # Closing the socket must end the serve loop cleanly, not as an I/O error.
     status = process.wait(timeout=20)

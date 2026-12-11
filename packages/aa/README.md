@@ -6,16 +6,24 @@ TLS over TCP) share the same frame layer, protobuf message set and channels, so
 anything implemented above the transport — EV energy data, navigation
 turn-by-turn, video, input — only has to be written once.
 
-**Status: research-quality, host-tested source plus a dormant compose payload.**
+**Status: research-quality, host-tested source plus a dormant compose payload. A hash-gated WIP bundle builder, reversible HU test deploy, and VBTD-restart SPP keepalive now exist; no complete wireless-AA phone session or rendered AA display is validated.**
+
+For the owner-firmware build, cross-repository hash comparison, experimental HU install/status/restore flow, and current blockers, see [Wireless AA WIP deployment](../../docs/39-wireless-aa-deployment.md). The runtime installer requires explicit WIP confirmation, does not persist across reboot by default, and can opt into a reboot autostart unit (see that doc).
+
+External-owner field report (same EU 260128 build, 2026-12-05): vendor `ListenSPP` opened a dynamic RFCOMM channel (3 on that car); the phone exchanged WPP, joined the AP and started AA, then failed at TCP/TLS 5288 because no listener was active. This does not validate our fixed-channel-8 shim or `aa_sessiond`. See [the report](https://github.com/Fidel10/ioniq5-gen5w-car-tweaks/commit/45a7a891cbf5e52750ac474f36404b1699fc3701).
+
+The phone-side [WPP reference](https://github.com/mrmees/open-android-auto/blob/main/docs/channels/wifi-projection.md) documents newer messages 4/5/11. `aa_btboot` now has host-tested codec-only helpers for those messages, but the runtime adapter still uses legacy IDs 1/2/3/6/7; modern setup/token sequencing is not enabled. Our `aa_sessiond` is an AAP-framed session runner, not a WPP raw-TLS TCP listener: it sends `SSL_HANDSHAKE` records inside AAP control frames. WPP requires TLS on TCP first, then AA framing. A separate `aa_wpp_tls_socket` primitive is now host-tested for phone-as-TLS-server/HU-as-TLS-client, but it is not integrated into a 5288 listener, AA session, or renderer. Do not treat its host TLS tests as a 5288 WPP interoperability test.
 
 OpenSSL TLS client/server providers, the phone-facing `aa_sessiond` runner and
 the car-facing `aa_mirror_session` wrapper are host-tested against fake peers.
 The bridge core is transport-neutral so AOA-USB and wireless-TCP adapters can use
 the same session/router behavior. AOA USB is not implemented yet; host tests only
-prove forwarding of non-control channels already opened on both session legs. Both roles require externally provisioned CA/identity files; production
-credentials are never generated or bundled. Tests use disposable certificates.
-Target OpenSSL 1.0.2 headers/ABI and legitimate AA identities/trust remain
-activation gates. Default listener bind is loopback-only.
+prove forwarding of non-control channels already opened on both session legs.
+TLS identities are always caller-supplied; strict mode also requires a CA and peer
+name. No credentials are generated or included by default. Tests use disposable
+certificates. A pinned OpenSSL 3.5.10 static-musl target build is available. The
+Bluetooth shim can start it after WPP endpoint readiness only when the target binary
+and external identity files exist; neither is deployed/phone-tested on the HU.
 The debug daemon is not installed or activated. The `aa` compose package builds
 the target-ABI `libaa_bootstrap.so` and installs it under `/rw_data/aa/bt/`
 without arming it or restarting vbtd. There is no deployed production bridge or car validation. `aa_sessiond` reads
@@ -28,6 +36,40 @@ clears the snapshot; range, charge/discharge limits and regen remain unknown. aa
 decrypted NAVIGATION messages to aa_bridge, which queues measured cluster CAN
 frames / TP text payloads, but no sender is wired. Tests are host-side proofs only,
 not on-car validation.
+
+## TLS identity without phone modification
+
+OpenAuto is built on AASDK. The [AA-Bridge provenance note](https://github.com/alimorgaan/AA-Bridge/blob/main/app/src/main/assets/aa/PROVENANCE.md)
+identifies `headunit.crt`/`headunit.key` as the publicly distributed AASDK head-unit
+identity: a JVC Kenwood leaf certificate under the Google Automotive Link chain.
+Presenting it does not install anything on the phone or change its trust store; it
+means the phone sees the HU as JVC Kenwood. Its public availability is not a
+guarantee of continued Google acceptance, and the private key must not be
+committed to this repository or published in a release.
+
+`aa_sessiond` keeps strict phone chain and hostname verification by default. The
+explicit `--aasdk-compat` option mirrors the AASDK interop behavior: it still
+presents the caller-supplied HU certificate/key, but skips verification of the
+phone server certificate and omits SNI. This weakens server authentication; use
+only on the paired, password-protected AA WLAN. On the HU, this policy is gated by
+an explicit empty `aa_aasdk_compat` marker at the USB root; the installer creates
+`/rw_data/aa/AASDK_COMPAT`. Without the marker, the shim does not start the session
+daemon. The phone-role TLS provider remains strict. Example compatibility launch
+(host/debug only):
+
+```sh
+aa_sessiond --aasdk-compat --cert /rw_data/aa/tls/headunit.crt --key /rw_data/aa/tls/headunit.key --bind 127.0.0.1
+```
+
+To fetch the public AASDK identity yourself, run `sh packages/aa/scripts/fetch_aasdk_identity.sh`.
+It verifies the upstream Git blob hashes, the published leaf fingerprint and the
+certificate/key match, then writes a private copy under `work/aa-aasdk-identity`.
+It refuses to overwrite an existing destination. Build a private USB payload with:
+`AA_INCLUDE_SESSIOND=1 AA_TLS_IDENTITY_DIR=work/aa-aasdk-identity sh packages/aa/scripts/build_payload.sh work/aa-aasdk-usb`.
+The default build still contains no credentials; the key is never added to source.
+To enable the compatibility mode, put an empty `aa_aasdk_compat` marker at the
+stick root. No private payload has been deployed on the HU or tested with a real
+phone.
 
 ## Why this exists
 
@@ -55,10 +97,11 @@ not on-car validation.
 | `src/aa_aoap.h`, `src/aa_aoap.c` | AOA accessory-mode responder: the vendor control requests a head-unit host sends (protocol query, six identification strings, START), the string table, the START gate and the descriptor values a platform layer needs. |
 | `src/aa_sensor.h`, `src/aa_sensor.c` | Sensor channel: repeated channel open, start handshake, the five simple value events and the EV energy model toward the phone. Encodes only the model fields with real-car evidence. |
 | `transport/aa_tcp.c`, `transport/aa_tcp.h` | The wireless pipe: listener, accept, and a byte pump between a socket and the session (queued frames leave before the first read). The engine stays socket-free. |
-| `transport/aa_tls_openssl.c`, `transport/aa_tls_openssl.h` | TLS 1.2 client and phone-role server providers using memory BIOs, explicit CA + peer-name verification, and caller-supplied cert/key. Host-tested only; no credentials included or installed. |
-| `scripts/build_payload.sh`, `scripts/run_stuff.sh`, `scripts/run_stuff_restore.sh`, `scripts/aa-vbtd-wrapper.sh`, `scripts/aa-disarm.sh`, `scripts/aa-arm-now.sh`, `scripts/aa-popup-choice.sh` | The `aa` compose payload: builds and installs the target-ABI `libaa_bootstrap.so` dormant under `/rw_data/aa/bt/`; `aa_arm` patches the vendor boot script for a trial boot, with wrapper/watchdog fallback and automatic disarm after two failed boots; `aa_reboot` arms immediately and only asks for a reboot on failure; `aa_select` patches the **AppProjection app screen itself** (`/app/share/AppProjection/qml/main.qml`). Unit DLT showed AppProjection asserting its dim/SSOSD state while SystemPopup had `rowCount=0` and sent no notification. The app overlay appears only while AppProjection is shown, offers Android Auto / CarPlay, and POSTs `/ap/start` only after a button tap. The generic USB and AA-init SystemPopup QML remain untouched. Backups are byte-exact and md5-rotated after firmware changes; `revert` refuses to overwrite a file with no patch marker. The stage reports `popup_surface=phone_projection_app`. Restore removes the patch. |
+| `transport/aa_tls_openssl.c`, `transport/aa_tls_openssl.h` | TLS 1.2 client and phone-role server providers using memory BIOs. The client defaults to explicit CA + peer-name verification; opt-in AASDK compatibility presents caller-supplied cert/key while skipping phone-server verification/SNI. Host-tested only. |
+| `scripts/build_payload.sh`, `scripts/build_sessiond_target.sh`, `scripts/run_stuff.sh`, `scripts/run_stuff_restore.sh`, `scripts/aa-vbtd-wrapper.sh`, `scripts/aa-disarm.sh`, `scripts/aa-arm-now.sh`, `scripts/aa-popup-choice.sh` | The `aa` compose payload: builds and installs the target-ABI `libaa_bootstrap.so` dormant under `/rw_data/aa/bt/`; `AA_INCLUDE_SESSIOND=1` also builds and stages static target `aa_sessiond`; the installer copies it dormant, and the Bluetooth shim launches it only after WPP endpoint readiness when `aa_aasdk_compat` and the external identity exist; restore stops it by PID and removes the binary while preserving TLS files; `aa_arm` patches the vendor boot script for a trial boot, with wrapper/watchdog fallback and automatic disarm after two failed boots; `aa_reboot` arms immediately and only asks for a reboot on failure; `aa_select` patches the **AppProjection app screen itself** (`/app/share/AppProjection/qml/main.qml`). Unit DLT showed AppProjection asserting its dim/SSOSD state while SystemPopup had `rowCount=0` and sent no notification. The app overlay appears only while AppProjection is shown, offers Android Auto / CarPlay, and POSTs `/ap/start` only after a button tap. The generic USB and AA-init SystemPopup QML remain untouched. Backups are byte-exact and md5-rotated after firmware changes; `revert` refuses to overwrite a file with no patch marker. The stage reports `popup_surface=phone_projection_app`. Restore removes the patch. |
+| `tools/aa/aa_bootstrap.c`, `src/aa_btboot.c` | On RFCOMM open, send WPP StartRequest to the fixed AA endpoint and request the existing local `/ap/start?method=static&purpose=aa` route if no endpoint exists; wait for WiFi daemon endpoint publication before replying with SSID/key/BSSID. Fake VBTD + fake WiFi API test passes. The real radio/AP is not proven. |
 | `daemon/aa_daemon.c` | Debug daemon: `/status`, `/ap-check` (validates an AP readback with the bootstrap rules and pins it) and `/saved`. The WiFi app ships its own Android Auto tab (`/aa/check` in `wifi_daemon`, commit `8744dec`), so this daemon carries no page snippet any more: what it adds is the validation and the pinned AP readback. |
-| `daemon/aa_session_daemon.c` | Manually launched, host-tested TCP/TLS AA session runner. Requires explicit CA, peer name and client identity; defaults to `127.0.0.1`. Battery EV output also requires a registered `--vehicle-profile` and explicit `--profile-verified`; otherwise it clears/suppresses EV state. Not installed or auto-started. |
+| `daemon/aa_session_daemon.c` | Host-tested TCP/TLS runner; strict mode requires CA, peer name and client identity, while `--aasdk-compat` requires the caller-supplied HU identity and skips phone-server verification. The target shim binds the AP endpoint and launches it before sending WifiInfoResponse, only when the optional binary, external TLS identity and explicit `aa_aasdk_compat` marker are installed. Battery EV output still requires a registered `--vehicle-profile` and explicit `--profile-verified`. No HU/phone test yet. |
 | `src/aa_wireless.h`, `src/aa_wireless.c` | The wireless path as one object: AP readback in, bootstrap packets out, and once the phone joins the AP a live head-unit-role session. No sockets, no Bluetooth, no clocks — a transport only moves bytes. |
 | `src/aa_mirror.h`, `src/aa_mirror.c` | Phone-role protocol state machine: answers the version request, sends discovery, opens wanted channels, starts the EV sensor and reports the energy model it receives. |
 | `src/aa_mirror_session.h`, `src/aa_mirror_session.c` | Car-facing phone-role protocol wrapper: AAP framing, TLS-server handshake, encrypted mirror replies and decrypted channel observers. No USB/AOA I/O. |
@@ -75,7 +118,7 @@ not on-car validation.
 | `tests/aa_proto_test.c` | Varint vectors and errors, field iteration and skipping, UTF-8 and string bounds, nested writer including its overflow mode. |
 | `tests/aa_control_test.c` | The happy path to READY, fixed message vectors, channel-open accept/refuse, ping echo, shutdown, and the error policy. |
 | `tests/aa_tls_test.c` | Provider contract and guards: establishment gate, handshake rounds, blob bound, provider errors, `take()` buffer handling. |
-| `tests/aa_tls_openssl_test.c`, `tests/test_tls_openssl.py` | Fake-phone TLS 1.2 integration: mutual certificate exchange, chain/name verification, encrypted request/reply, and wrong-CA/hostname refusal. Ephemeral cert/key are generated and deleted in a temporary directory. |
+| `tests/aa_tls_openssl_test.c`, `tests/test_tls_openssl.py` | Fake-phone TLS 1.2 integration: strict chain/name rejection, AASDK-compatible no-SNI handshake, HU client-identity validation, encrypted request/reply and wrong-CA/hostname refusal. Ephemeral cert/key are generated and deleted in a temporary directory. |
 | `tests/test_session_daemon.py` | Full loopback integration with a Python TLS MemoryBIO phone: version negotiation, TLS 1.2, discovery, sensor open/start, initial EV SoC/capacity push, updated Battery snapshot push, READY state, and clean peer close. Test credentials/status file live only in a temporary directory. |
 | `tests/aa_nav_test.c` | Fixed vectors for 0x8003/0x8004/0x8005/0x8006/0x8007, including 0x8006 road fallback, unknown fields and truncated nested-message refusal, plus the -1 optional-time regression. |
 | `tests/aa_cluster_test.c` | Exact 11-byte frames for supported maneuvers, near/far and 400 m boundary, bar ceiling, destination/ETA, UTF-16LE (including surrogate pairs), invalid UTF-8, unsupported maneuvers and missing ETA. |

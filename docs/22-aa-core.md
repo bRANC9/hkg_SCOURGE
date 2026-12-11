@@ -371,16 +371,17 @@ reorders the whole plan, and mostly cancels its most expensive part:
   the phone (accessory, `aa_aoap`'s AOA responder + a TLS **server** half, which
   is the one genuinely new piece).
 
-So the shortest useful result is no longer "wireless AA in this car" — it is
-**EV + cluster through a pass-through bridge**. The first host-only integration
-slice now attaches aa_bridge to aa_session: decrypted phone NAVIGATION events
-produce a bounded queue of measured cluster bytes, and aa_bridge_update_vehicle
-accepts a Battery-owned snapshot for the existing request-gated EV SENSOR
-encoder. `aa_vehicle_status` is the provider seam: it parses the Battery
-daemon's `/status` object (including the EV SoC permille) into that snapshot and
-refuses a missing or invalid EV block. The queue still has no MICOM sender, no
-runtime transport calls the provider yet, and no two-sided pass-through is
-implemented.
+So the shortest useful result is **EV + cluster through a message-level
+pass-through bridge**, not a new receiver. The host-only `aa_bridge_runtime` now
+composes the phone-facing `aa_session`, car-facing `aa_mirror_session`,
+`aa_bridge_router`, and feature bridge. Its scripted-peer test verifies
+video/audio/NAVIGATION forwarding, local request-gated EV SENSOR updates, and
+NAVIGATION-to-HUD queue outputs. `aa_vehicle_status` remains the Battery
+`/status` provider seam. This is a protocol-core milestone only: no physical
+USB/AOA or wireless transport adapter, no production TLS provisioning, no MICOM
+sender, and no on-car validation. The dongle's existing projection is untouched;
+the bridge needs an actual in-path transport before these messages can affect the
+phone or cluster.
 
 ## 5c. The AA entry on the WiFi page, and why it is not an AP toggle
 
@@ -480,7 +481,7 @@ the expensive half turned out to be already done:
 | What the on-unit route was missing | State now |
 |---|---|
 | a way to be pairable/discoverable without BlueZ | **solved** — vendor CommonAPI `v2::org::bluez::Adapter` on the session bus, reversed with Ghidra (§5b) |
-| the HFP AG presence the phone insists on before wireless setup starts | **already shipped** — `vbtd` runs the telephony profiles for the car |
+| the HFP AG presence the phone insists on before wireless setup starts | **not established; live mismatch observed (2026-12-07)** — the connected HU service reports local UUID `0x111E` (HF), while the phone reports remote `0x111F` (AG); this does not establish a HU-side AG profile |
 | an SDP record and RFCOMM listener of our own | **solved in principle** — the unit loads no Bluetooth module at all and `vbtd` is the stack on `/dev/ttyS0`, but that stack *exports* `SDP_CreateRecord`, `SDP_AddAttribute`, `SDP_AddServiceClassIdList` and `RFCOMM_CreateConnection`, and our existing `LD_PRELOAD` shim already runs inside it (§5b) |
 | a real TLS provider | **open** — no crypto in this tree yet; either the unit's own libssl or a TLS built into the musl-static binary |
 | rendering the phone's video | **open, and the biggest item, but now measured** — no decoder is linked into the projection app at all; the platform has VA-API + the Intel i965 driver but only as glibc libraries. See §5e-2 for the two-process shape this forces |
@@ -504,7 +505,7 @@ make target-bt-owner     # musl, baseline ISA, static-pie (§5d)
 |---|---|
 | `sdp=ours-possible rfcomm8=ours-possible` | we own the bootstrap: the vendor stack is only pairing, and the Bluetooth half of this route is software we already have |
 | `vendor-owned` on either socket | that socket needs the vendor ABI (`vbtd`), and the honest options are finding that API or the bridge board |
-| `kernel-unavailable` | the `bluetooth`/`l2cap`/`rfcomm` modules are not loaded; load them and re-run — a different problem from an occupied port |
+| `kernel-unavailable` | On the stock 4.1.27-abl image the module tree has no `bluetooth`/`l2cap`/`rfcomm` modules, so `modprobe` cannot fix this kernel-socket probe. This is distinct from the vendor `vbtd` SDP/RFCOMM API route (§5b), which must be checked separately. |
 | `permission-denied` | run as root; on the unit we are |
 
 The probe also sweeps RFCOMM channels 1–14, so if channel 8 is taken the output

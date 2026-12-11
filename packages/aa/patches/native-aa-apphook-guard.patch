@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# Local hardening delta for the pinned, fetched-only native-AA source.
+
+diff --git a/scripts/aa-lib/liblinux_appshim.c b/scripts/aa-lib/liblinux_appshim.c
+index 96ee00b..35e7d35 100644
+--- a/scripts/aa-lib/liblinux_appshim.c
++++ b/scripts/aa-lib/liblinux_appshim.c
+@@ -53,6 +53,21 @@ unsigned long app_start_time __attribute__((section(".text"))) = 0;
+ unsigned char app_tried __attribute__((section(".text"))) = 0;
+ unsigned char app_enable __attribute__((section(".text"))) = 0;
+ 
++/* The target AppProjection 18.3.164954-release.daily entry prologue at +0x91bb0.
++ * Refuse to patch a different build; verified against the owner rootfs SHA-256
++ * 8f0096bcc0734d4c9766c15bac54c42f302ed7057182c2573b5ac543913960e3. */
++static const unsigned char app_hook_preimage[12] = {
++    0x41, 0x57, 0x41, 0x56, 0x49, 0x89, 0xce, 0x41, 0x55, 0x49, 0x89, 0xd5
++};
++
++static int app_hook_site_matches(void)
++{
++    const unsigned char *p = (const unsigned char *)(app_base + 0x91bb0UL);
++    for (int i = 0; i < (int)sizeof app_hook_preimage; i++)
++        if (p[i] != app_hook_preimage[i]) return 0;
++    return 1;
++}
++
+ static int starts_with(const char *s, const char *p)
+ {
+     while (*p) {
+@@ -123,6 +138,12 @@ static void shim_init(void)
+     app_start_time = (unsigned long)sys_time();
+     log_marker("I", 1);
+ 
++    /* Do not alter sink data or patch code in a different AppProjection build. */
++    if (!app_hook_site_matches()) {
++        log_marker("X", 1);
++        return;
++    }
++
+     {
+         int sid = read_sink_id();
+         if (sid) patch_sink_surface_id((unsigned)sid);
+@@ -140,16 +161,26 @@ static void shim_init(void)
+         }
+     }
+ 
++    unsigned char *hook_site = (unsigned char *)(app_base + 0x91bb0UL);
++    if (!app_hook_site_matches()) {
++        log_marker("X", 1);
++        return;
++    }
+     if (sys_mprotect((void *)((app_base + 0x91bb0UL) & ~0xfffUL), 0x1000, 7) < 0) {
+         log_marker("M", 1);
+         return;
+     }
+-    {
+-        unsigned char *p = (unsigned char *)(app_base + 0x91bb0UL);
+-        u64 hook = (u64)get_app_hook();
+-        p[0] = 0x48; p[1] = 0xB8;              /* movabs rax, imm64 */
+-        *(u64 *)(p + 2) = hook;
+-        p[10] = 0xFF; p[11] = 0xE0;            /* jmp rax */
++    u64 hook = (u64)get_app_hook();
++    hook_site[0] = 0x48; hook_site[1] = 0xB8;  /* movabs rax, imm64 */
++    *(u64 *)(hook_site + 2) = hook;
++    hook_site[10] = 0xFF; hook_site[11] = 0xE0; /* jmp rax */
++    if (sys_mprotect((void *)((app_base + 0x91bb0UL) & ~0xfffUL), 0x1000, 5) < 0) {
++        /* A failed RX restore is serious: put the original instructions back. */
++        for (int i = 0; i < (int)sizeof app_hook_preimage; i++)
++            hook_site[i] = app_hook_preimage[i];
++        (void)sys_mprotect((void *)((app_base + 0x91bb0UL) & ~0xfffUL), 0x1000, 5);
++        log_marker("R", 1);
++        return;
+     }
+     log_marker("P", 1);
+ }
+@@ -184,18 +215,23 @@ static void patch_sink_surface_id(unsigned id)
+     char d[4];
+     char *p1 = (char *)(app_base + 0x1b946eUL);
+     char *p2 = (char *)(app_base + 0x1b955eUL);
+-    if (sys_mprotect((void *)page, 0x3000, 7) < 0) return;
+     if (!(p1[0] == '4' && p1[1] == '0' && p1[2] == '1' && p1[3] == '0' &&
+           p2[0] == '4' && p2[1] == '0' && p2[2] == '1' && p2[3] == '0')) {
+         log_marker("X", 1);
+         return;
+     }
++    /* .rodata is read-only, not executable: grant only write while patching. */
++    if (sys_mprotect((void *)page, 0x3000, 3) < 0) return;
+     d[0] = (char)('0' + (id / 1000) % 10);
+     d[1] = (char)('0' + (id / 100) % 10);
+     d[2] = (char)('0' + (id / 10) % 10);
+     d[3] = (char)('0' + id % 10);
+     p1[0] = d[0]; p1[1] = d[1]; p1[2] = d[2]; p1[3] = d[3];
+     p2[0] = d[0]; p2[1] = d[1]; p2[2] = d[2]; p2[3] = d[3];
++    if (sys_mprotect((void *)page, 0x3000, 1) < 0) {
++        log_marker("R", 1);
++        return;
++    }
+     log_marker("S", 1);
+ }
+ 

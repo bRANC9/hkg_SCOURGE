@@ -66,6 +66,29 @@ void aa_tcp_close(aa_tcp_listener *listener)
     listener->port = 0u;
 }
 
+aa_tcp_status aa_tcp_accept(aa_tcp_listener *listener, int accept_timeout_ms, int *peer_fd)
+{
+    if (listener == NULL || listener->listener < 0 || peer_fd == NULL ||
+        accept_timeout_ms < 0)
+        return AA_TCP_ERR_ARGUMENT;
+    *peer_fd = -1;
+
+    struct timeval timeout;
+    timeout.tv_sec = accept_timeout_ms / 1000;
+    timeout.tv_usec = (accept_timeout_ms % 1000) * 1000;
+    if (setsockopt(listener->listener, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) < 0)
+        return AA_TCP_ERR_IO;
+
+    int peer = -1;
+    do {
+        peer = accept(listener->listener, NULL, NULL);
+    } while (peer < 0 && errno == EINTR);
+    if (peer < 0)
+        return (errno == EAGAIN || errno == EWOULDBLOCK) ? AA_TCP_ERR_TIMEOUT : AA_TCP_ERR_IO;
+    *peer_fd = peer;
+    return AA_TCP_OK;
+}
+
 static aa_tcp_status write_all(int fd, const uint8_t *data, size_t len)
 {
     size_t sent = 0u;
@@ -95,19 +118,29 @@ static aa_tcp_status drain(aa_session *session, int fd)
     }
 }
 
-aa_tcp_status aa_tcp_serve(aa_tcp_listener *listener, aa_session *session, int accept_timeout_ms)
+static aa_tcp_status serve(aa_tcp_listener *listener, aa_session *session,
+                          int accept_timeout_ms, int io_tick_ms,
+                          aa_tcp_tick_handler tick, void *context)
 {
-    if (listener == NULL || session == NULL || listener->listener < 0)
+    if (listener == NULL || session == NULL || listener->listener < 0 ||
+        accept_timeout_ms < 0 || ((tick == NULL) != (io_tick_ms == 0)) || io_tick_ms < 0)
         return AA_TCP_ERR_ARGUMENT;
 
-    struct timeval timeout;
-    timeout.tv_sec = accept_timeout_ms / 1000;
-    timeout.tv_usec = (accept_timeout_ms % 1000) * 1000;
-    (void)setsockopt(listener->listener, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    int peer = -1;
+    const aa_tcp_status accepted = aa_tcp_accept(listener, accept_timeout_ms, &peer);
+    if (accepted != AA_TCP_OK)
+        return accepted;
 
-    const int peer = accept(listener->listener, NULL, NULL);
-    if (peer < 0)
-        return (errno == EAGAIN || errno == EWOULDBLOCK) ? AA_TCP_ERR_TIMEOUT : AA_TCP_ERR_IO;
+    if (tick != NULL) {
+        struct timeval peer_timeout;
+        peer_timeout.tv_sec = io_tick_ms / 1000;
+        peer_timeout.tv_usec = (io_tick_ms % 1000) * 1000;
+        if (setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, &peer_timeout,
+                       sizeof peer_timeout) < 0) {
+            close(peer);
+            return AA_TCP_ERR_IO;
+        }
+    }
 
     aa_tcp_status result = AA_TCP_OK;
     uint8_t buffer[AA_TCP_IO_BUFFER];
@@ -132,12 +165,23 @@ aa_tcp_status aa_tcp_serve(aa_tcp_listener *listener, aa_session *session, int a
         if (got < 0) {
             if (errno == EINTR)
                 continue;
+            if (tick != NULL && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                  tick(context);
+                  const aa_tcp_status tick_pumped = drain(session, peer);
+                if (tick_pumped != AA_TCP_OK) {
+                    result = tick_pumped;
+                    break;
+                }
+                continue;
+            }
             result = AA_TCP_ERR_IO;
             break;
         }
 
         const aa_session_status fed =
             aa_session_feed(session, buffer, (size_t)got, &out);
+        if (fed == AA_SESSION_OK && tick != NULL && out.event != AA_CONTROL_EVENT_SHUTDOWN)
+            tick(context);
         const aa_tcp_status pumped = drain(session, peer);
         if (pumped != AA_TCP_OK) {
             result = pumped;
@@ -156,6 +200,20 @@ aa_tcp_status aa_tcp_serve(aa_tcp_listener *listener, aa_session *session, int a
     (void)shutdown(peer, SHUT_RDWR);
     close(peer);
     return result;
+}
+
+aa_tcp_status aa_tcp_serve(aa_tcp_listener *listener, aa_session *session, int accept_timeout_ms)
+{
+    return serve(listener, session, accept_timeout_ms, 0, NULL, NULL);
+}
+
+aa_tcp_status aa_tcp_serve_with_tick(aa_tcp_listener *listener, aa_session *session,
+                                     int accept_timeout_ms, int io_tick_ms,
+                                     aa_tcp_tick_handler tick, void *context)
+{
+    if (tick == NULL || io_tick_ms <= 0)
+        return AA_TCP_ERR_ARGUMENT;
+    return serve(listener, session, accept_timeout_ms, io_tick_ms, tick, context);
 }
 
 const char *aa_tcp_status_name(aa_tcp_status status)

@@ -100,9 +100,9 @@ static void test_wifi1b_shaped(void)
     check("start ip", strcmp(start.ip, "10.42.0.1") == 0);
     check("start port", start.port == AA_AP_DEFAULT_PORT);
 
-    /* End to end: the seam feeds the codec and the first packet is exactly what
-     * the phone expects.  "10.42.0.1" is nine bytes, so the body is 15 and the
-     * declared length 17. */
+    /* End to end: the seam feeds the codec and the first packet matches the
+     * vendor framing. "10.42.0.1" is nine bytes; the protobuf body is 14 bytes,
+     * and the 2-byte message id is excluded from the length. */
     aa_btboot boot;
     aa_btboot_reset(&boot);
     check("codec credentials", aa_btboot_set_credentials(&boot, &info) == AA_BTBOOT_OK);
@@ -111,7 +111,7 @@ static void test_wifi1b_shaped(void)
     check("codec begin", aa_btboot_begin(&boot, &start, packet, sizeof packet, &packet_len) ==
                              AA_BTBOOT_OK);
     check("start packet", packet_is(packet, packet_len,
-                                    "001000010a0931302e34322e302e3110a829"));
+                                    "000e00010a0931302e34322e302e3110a829"));
     check("state after begin", boot.state == AA_BTBOOT_START_SENT);
 }
 

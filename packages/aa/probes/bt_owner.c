@@ -101,9 +101,9 @@ static const char *classify(int err)
     case EPERM:
         return "EPERM — not root, or the capability is missing";
     case EAFNOSUPPORT:
-        return "EAFNOSUPPORT — kernel Bluetooth support is not loaded";
+        return "EAFNOSUPPORT — AF_BLUETOOTH is unavailable in the running kernel";
     case EPROTONOSUPPORT:
-        return "EPROTONOSUPPORT — the l2cap/rfcomm module is not loaded";
+        return "EPROTONOSUPPORT — the requested Bluetooth protocol is unavailable";
     case ENODEV:
         return "ENODEV — no Bluetooth adapter is registered";
     case EBUSY:
@@ -146,6 +146,13 @@ static const char *grade_name(enum bt_owner owner)
 
 /* Try to become the SDP server: bind L2CAP PSM 1 and listen.  Returns 0 on
  * success, else the errno of the failing step. */
+static const char *unavailable_guidance(void)
+{
+    return "kernel AF_BLUETOOTH is unavailable in this stock 4.1.27-abl image; its module tree has no "
+           "bluetooth/l2cap/rfcomm modules, so modprobe cannot fix this kernel probe. Check the "
+           "vendor vbtd route with vbtd_api.target instead";
+}
+
 #ifndef AA_BT_OWNER_SELFTEST
 static int try_sdp_psm(uint16_t psm)
 {
@@ -291,8 +298,7 @@ static int run_probe(void)
         printf("verdict: the bind needs privileges — re-run as root (on the unit we are)\n");
         return 4;
     }
-    printf("verdict: the kernel side is not ready — load bluetooth/l2cap/rfcomm first, then"
-           " re-run\n");
+    printf("verdict: %s\n", unavailable_guidance());
     return 3;
 }
 #endif /* AA_BT_OWNER_SELFTEST */
@@ -324,6 +330,9 @@ static void selftest(void)
                        strcmp(grade_name(BT_OWNER_TAKEN), "vendor-owned") == 0);
     check("text free", strstr(classify(0), "can bind") != NULL);
     check("text taken", strstr(classify(EADDRINUSE), "vendor daemon") != NULL);
+    check("text unavailable", strstr(classify(EAFNOSUPPORT), "AF_BLUETOOTH") != NULL);
+    check("unavailable guidance", strstr(unavailable_guidance(), "modprobe cannot fix") != NULL &&
+                                      strstr(unavailable_guidance(), "vbtd_api.target") != NULL);
     check("sdp psm constant", SDP_PSM == 0x0001u);
     check("aa channel constant", AA_RFCOMM_CHANNEL == 8u);
 

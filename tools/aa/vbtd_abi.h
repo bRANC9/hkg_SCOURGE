@@ -11,27 +11,24 @@
  *   PORT_SetEventCallback are all DEFINED (st_shndx != SHN_UNDEF) in
  *   /app/bin/vbtd-51.  That is the condition for dlsym() to find them.
  *
- * WHAT IS INFERRED (disassembly of the vendor's own HSP2 profile):
- *   - RFCOMM_CreateConnection's argument list.  The HSP2 listener at
- *     0x80a500 calls it with edi=0x1101, esi=<server channel>, edx=1,
- *     ecx=0x80, r8=&bd_addr, r9=&handle and one stack argument (the
- *     callback).  That is seven arguments: (service_uuid, scn, is_server,
- *     mtu, bd_addr, p_handle, p_cb).
- *   - The callback shape.  hsp2_rfc_mgmt_cb_common (0x8086c0) reads its
- *     arguments as (event, port_handle, context) and switches on event
- *     values; hsp2_rfc_port_cback_common (0x808660) forwards the same shape
- *     into the profile state machine.
- *   - The event numbers in aa_vbtd_rfcomm_event below.  They are the ones the
- *     vendor profile branches on, but the mapping of number to meaning is read
- *     from the profile code, not from a header.  A real capture replaces them.
+ * WHAT IS OBSERVED by REA/Ghidra on both vbtd-51 and vbtd-63:
+ *   - RFCOMM_CreateConnection takes seven arguments; its final callback is the
+ *     RFCOMM management callback (not the PORT event callback). HSP2 calls it
+ *     with UUID 0x1101, a server channel, is_server=1, MTU=0x80, a non-null
+ *     local Bluetooth address, output handle, and callback.
+ *   - The management callback is (event, port_handle, context). HSP2 handles
+ *     events 0 (connected), 0x10 (disconnected), and 0x18 (retry/failure).
+ *   - HSP2 separately registers PORT_SetEventCallback(handle, callback) and
+ *     PORT_SetEventMask(handle, 0x8201); its port callback tests event bit 0
+ *     and then its state machine drains PORT_ReadData.
+ *   - PORT_ReadData and PORT_WriteData each take (handle, buffer, length,
+ *     out_length) and return a status code (0 is success). PORT_SetDataCallback
+ *     takes only (handle, callback); BTA-DG callback is (handle, data, len).
+ *   - BTM_GetLocalDeviceAddr synchronously fills a six-byte Bluetooth address.
  *
- * WHAT IS NOT KNOWN AT ALL:
- *   - whether a received RFCOMM payload arrives through the RFCOMM callback as
- *     a data event or through PORT_ReadData() after PORT_SetDataCallback();
- *     the adapter handles both and logs which one fired.
- *   - the alignment/exact typedefs (BOOLEAN vs int, uint16_t vs uint32_t).
- *     The prototypes below use the widths the disassembly implies.
- *
+ * These are static vendor observations, not proof that the same callbacks cover
+ * every RFCOMM service. There is still no on-car WPP data capture.
+
  * Nothing here allocates.  This header is the single statement of the ABI that
  * both the adapter and the host fake implement, so a disagreement shows up as a
  * failing test instead of a crashed Bluetooth stack on the car.
@@ -63,22 +60,44 @@ typedef struct {
 #define AA_VBTD_ATTR_SERVICE_CLASS_ID_LIST 0x0001u
 #define AA_VBTD_ATTR_PROTOCOL_DESCRIPTOR_LIST 0x0004u
 #define AA_VBTD_ATTR_BROWSE_GROUP_LIST 0x0005u
+#define AA_VBTD_ATTR_LANGUAGE_BASE 0x0006u
 #define AA_VBTD_ATTR_BLUETOOTH_PROFILE_DESCRIPTOR_LIST 0x0009u
 #define AA_VBTD_ATTR_SERVICE_NAME 0x0100u
+#define AA_VBTD_ATTR_LANGUAGE_BASE 0x0006u
 
-/* RFCOMM callback events.  INFERRED: the numbers the vendor HSP2 profile
- * branches on.  See the header comment. */
+#define AA_VBTD_UUID_HFP_AG 0x111fu
+#define AA_VBTD_UUID_HFP_PROFILE 0x111eu
+#define AA_VBTD_HFP_VERSION_1_8 0x0108u
+#define AA_VBTD_HFP_AG_PROBE_CHANNEL 8u
+
+#define AA_VBTD_UUID_HFP_AG 0x111fu
+#define AA_VBTD_UUID_HFP_PROFILE 0x111eu
+#define AA_VBTD_HFP_VERSION_1_8 0x0108u
+#define AA_VBTD_HFP_AG_PROBE_CHANNEL 8u
+
+/* RFCOMM management events observed in HSP2's RFCOMM_CreateConnection callback. */
 typedef enum {
-    AA_VBTD_RFCOMM_OPEN_EVT = 1,   /* channel open; data path is usable */
-    AA_VBTD_RFCOMM_CLOSE_EVT = 2,  /* peer or stack closed the channel */
-    AA_VBTD_RFCOMM_DATA_EVT = 3,   /* payload received on the data channel */
-    AA_VBTD_RFCOMM_FLOW_EVT = 4,   /* credit/flow state changed */
-    AA_VBTD_RFCOMM_CONG_EVT = 5,   /* congestion */
-    AA_VBTD_RFCOMM_ERROR_EVT = 6   /* stack-level failure */
+    AA_VBTD_RFCOMM_CONNECTED_EVT = 0,
+    AA_VBTD_RFCOMM_DISCONNECTED_EVT = 0x10,
+    AA_VBTD_RFCOMM_RETRY_EVT = 0x18
 } aa_vbtd_rfcomm_event;
 
-/* The vendor callback: (event, port handle, context).  The context is ours. */
-typedef void (*aa_vbtd_rfcomm_cb)(uint16_t event, uint16_t port_handle, void *context);
+#define AA_VBTD_PORT_EVENT_DATA 0x00000001u
+#define AA_VBTD_PORT_EVENT_MASK 0x00008201u
+
+typedef void (*aa_vbtd_rfcomm_cb)(uint32_t event, uint16_t port_handle, void *context);
+typedef void (*aa_vbtd_port_event_cb)(uint32_t events, void *port_state, void *context);
+
+/* Startup API observed in vbtd-51/-63. The dispatcher takes a callback and
+ * opaque argument, and posts it to the vendor Device Manager task (event 0x011f).
+ * Check controller/dispatcher readiness before calling it from the waiter. */
+#define AA_VBTD_DM_SUBSYSTEM 1u
+
+typedef struct {
+    uint8_t (*is_device_up)(void);
+    uint8_t (*is_registered)(uint8_t subsystem);
+    void (*post)(void (*callback)(void *), void *context);
+} aa_vbtd_startup;
 
 /* Function table filled by dlsym(RTLD_DEFAULT, ...) in the adapter, and by a
  * static table in the host fake.  Every member is optional: a NULL is reported
@@ -91,24 +110,27 @@ typedef struct {
     bool (*sdp_add_attribute)(uint32_t handle, uint16_t attr_id, uint8_t type,
                               uint16_t len, const uint8_t *value);
     bool (*sdp_add_protocol_list)(uint32_t handle, uint16_t count, const uint8_t *list);
+    bool (*sdp_add_uuid_sequence)(uint32_t handle, uint16_t attr_id, uint16_t count,
+                                  const uint16_t *uuids);
     bool (*sdp_add_profile_descriptor_list)(uint32_t handle, uint16_t uuid16,
                                             uint16_t version);
 
-    /* RFCOMM.  Service uuid 0x1101 in the vendor's own usage; AA passes its own
-     * 16-bit stand-in (0x1101 keeps the vendor stack on a path it already uses)
-     * and the AA UUID lives in the SDP record, which is what the phone reads. */
+    /* HSP2 server path. The final RFCOMM_CreateConnection argument is the
+     * management callback; the API does not take a separate callback context. */
+    void (*btm_get_local_device_addr)(aa_vbtd_bd_addr *address);
     uint16_t (*rfcomm_create_connection)(uint16_t service_uuid, uint8_t scn, uint8_t is_server,
                                          uint16_t mtu, const aa_vbtd_bd_addr *bd_addr,
-                                         uint16_t *p_handle, aa_vbtd_rfcomm_cb p_cb,
-                                         void *context);
+                                         uint16_t *p_handle, aa_vbtd_rfcomm_cb p_cb);
     uint16_t (*rfcomm_remove_connection)(uint16_t handle);
     uint16_t (*rfcomm_remove_server)(uint16_t handle);
 
-    /* Port data path (the second, likely route for payload). */
-    bool (*port_set_data_callback)(uint16_t port_handle, void (*cb)(uint16_t handle, void *ctx),
-                                   void *context);
-    int32_t (*port_read_data)(uint16_t port_handle, uint8_t *buf, uint16_t len);
-    int32_t (*port_write_data)(uint16_t port_handle, const uint8_t *buf, uint16_t len);
+    /* HSP2 port-event path: bit 0 signals readable data; drain PORT_ReadData. */
+    uint16_t (*port_set_event_callback)(uint16_t port_handle, aa_vbtd_port_event_cb callback);
+    uint16_t (*port_set_event_mask)(uint16_t port_handle, uint32_t mask);
+    uint16_t (*port_read_data)(uint16_t port_handle, uint8_t *buf, uint16_t max_len,
+                               uint16_t *read_len);
+    uint16_t (*port_write_data)(uint16_t port_handle, const uint8_t *buf, uint16_t len,
+                                uint16_t *written_len);
 
     /* The AA bootstrap's own context pointer is passed back in the callback. */
 } aa_vbtd_api;
@@ -118,7 +140,7 @@ typedef struct {
 bool aa_vbtd_resolve(aa_vbtd_api *api);
 
 /* Human-readable event name, for logs. */
-const char *aa_vbtd_event_name(uint16_t event);
+const char *aa_vbtd_event_name(uint32_t event);
 
 #ifdef __cplusplus
 }

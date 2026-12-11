@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../src/aa_session.h"
 #include "../src/aa_tls.h"
@@ -105,6 +106,27 @@ static aa_tls_status stand_in_read(void *context, uint8_t *out, size_t out_cap, 
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && strcmp(argv[1], "--accept-probe") == 0) {
+        aa_tcp_listener probe_listener;
+        if (aa_tcp_open(&probe_listener, "127.0.0.1", 0u) != AA_TCP_OK)
+            return 2;
+        (void)printf("port=%u\n", (unsigned)probe_listener.port);
+        (void)fflush(stdout);
+        int peer = -1;
+        const aa_tcp_status accepted = aa_tcp_accept(&probe_listener, 5000, &peer);
+        if (accepted != AA_TCP_OK) {
+            aa_tcp_close(&probe_listener);
+            return 3;
+        }
+        static const char reply[] = "ACCEPT_OK";
+        const ssize_t sent = write(peer, reply, sizeof reply - 1u);
+        close(peer);
+        aa_tcp_close(&probe_listener);
+        if (sent != (ssize_t)(sizeof reply - 1u))
+            return 4;
+        (void)puts("accept=ok");
+        return 0;
+    }
     unsigned port = 0u;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--port") && i + 1 < argc)

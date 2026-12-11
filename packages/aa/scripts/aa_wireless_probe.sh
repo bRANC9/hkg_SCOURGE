@@ -1,67 +1,125 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-#
-# aa_wireless_probe.sh — one file that answers "did the phone even try wireless AA?"
+# aa_wireless_probe.sh — read-only boundary check for a wireless-AA attempt.
 #
 #   sh /rw_data/aa/bin/aa_wireless_probe.sh [output]
 #
-# Reads (never changes) the live state and writes $USB_DIR/aa_wireless.txt by
-# default.  The AP PSK never appears: the endpoint and config are filtered.
+# It records presence/counts and sanitized logs only. It never calls ListenSPP,
+# starts/stops a service, changes radio state, or dumps WPP bytes / AP credentials.
 set -u
 PATH=${AA_PROBE_PATH:-/bin:/sbin:/usr/bin:/usr/sbin}
 OUT=${1:-${USB_DIR:-/media/usb}/aa_wireless.txt}
-AA=/rw_data/aa
-WIFI=/rw_data/wifi
+AA=${AA_PROBE_ROOT:-/rw_data/aa}
+WIFI=${WIFI_PROBE_ROOT:-/rw_data/wifi}
+UIPC=${AA_PROBE_UIPC_DIR:-/run/iap2bt}
+
 say() { printf '%s\n' "$*" >> "$OUT"; }
 sec() { printf '\n== %s ==\n' "$*" >> "$OUT"; }
-tailf() { [ -f "$1" ] && tail -n "${2:-15}" "$1" 2>/dev/null; }
+san() {
+    sed -e 's/\(ssid\|key\|psk\|passphrase\|bssid\)=\([^[:space:]]*\)/\1=<redacted>/Ig' \
+        -e 's/\([[:xdigit:]][[:xdigit:]]:\)\{5\}[[:xdigit:]][[:xdigit:]]/<mac-redacted>/Ig' \
+        -e 's/\([0-9]\{1,3\}\.\)\{3\}[0-9]\{1,3\}/<ip-redacted>/g'
+}
+tailf() { [ -f "$1" ] && tail -n "${2:-15}" "$1" 2>/dev/null | san >> "$OUT"; }
+json_number() {
+    [ -s "$WIFI/status.json" ] || return 1
+    sed -n "s/.*\"$1\":[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p" "$WIFI/status.json" 2>/dev/null | head -n 1
+}
 
 : > "$OUT" 2>/dev/null || exit 1
 say "SCOURGE_AA_WIRELESS_PROBE $(date -u 2>/dev/null)"
-say "boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null) uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)"
+say "uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)"
 
 sec "markers"
 for f in "$AA/ARMED" "$AA/AASDK_COMPAT" "$AA/popup.state" "$WIFI/regd.state"; do
-    [ -f "$f" ] && say "$(basename "$f")=$(head -c 200 "$f" 2>/dev/null | tr '\n' ' ')"
+    [ -f "$f" ] && say "$(basename "$f")=present"
 done
 
-sec "shim"
-V=$(pidof vbtd 2>/dev/null)
-say "vbtd_pid=${V:-none}"
-[ -n "$V" ] && say "libaa_bootstrap_maps=$(grep -c libaa_bootstrap "/proc/$V/maps" 2>/dev/null)"
-say "shim_size=$(wc -c < "$AA/bt/libaa_bootstrap.so" 2>/dev/null)"
+sec "vendor Bluetooth / shim"
+if command -v pidof >/dev/null 2>&1 && pidof vbtd >/dev/null 2>&1; then
+    say "vbtd=running"
+else
+    say "vbtd=not-found"
+fi
+if [ -f "$AA/bt/libaa_bootstrap.so" ]; then
+    say "shim_bytes=$(wc -c < "$AA/bt/libaa_bootstrap.so" 2>/dev/null)"
+else
+    say "shim=absent"
+fi
+if [ -f "$AA/aa_stats.txt" ]; then
+    cat "$AA/aa_stats.txt" 2>/dev/null | san >> "$OUT"
+else
+    say "aa_stats=absent"
+fi
 
-sec "stats (written by the shim)"
-cat "$AA/aa_stats.txt" 2>/dev/null || echo "aa_stats.txt absent (the shim never registered)"
+sec "vendor SPP/UIPC tap metadata (no payload bytes)"
+for name in rx tx; do
+    path="$UIPC/$name"
+    if [ -p "$path" ]; then
+        say "$name=fifo-present"
+    elif [ -f "$path" ]; then
+        say "$name=file-present bytes=$(wc -c < "$path" 2>/dev/null)"
+    else
+        say "$name=absent"
+    fi
+done
 
-sec "ap"
-grep -E '"(ap_[a-z_]*|mode|wlan_on|client_[a-z_]*)"[[:space:]]*:' \
-    "$WIFI/status.json" 2>/dev/null | grep -v -i -e key -e pass | tr -d '",' | head -20
-say "wl_ap=$(wl -i wlan0 2>/dev/null | sed -n 's/^Current [A-Z]*: //p' | head -n 1)"
-say "wl_channel=$(wl -i wlan0 channel 2>/dev/null | sed -n 's/target channel[[:space:]]*//p')"
-say "assoclist:"; wl -i wlan0 assoclist 2>/dev/null | head -5
-say "arp:"; tail -n +2 /proc/net/arp 2>/dev/null | head -5
+sec "AP association"
+if [ -s "$WIFI/status.json" ]; then
+    say "wifi_status_json=present"
+    ap_clients=$(json_number ap_clients 2>/dev/null || true)
+    ap_leases=$(json_number ap_dhcp_leases 2>/dev/null || true)
+    configured_channel=$(json_number carplay_channel 2>/dev/null || true)
+    if grep -q '"ap_clients_known":true' "$WIFI/status.json" 2>/dev/null; then clients_known=yes; else clients_known=no; fi
+    if grep -q '"ap_dhcp_running":true' "$WIFI/status.json" 2>/dev/null; then dhcp_running=yes; else dhcp_running=no; fi
+    say "ap_clients=${ap_clients:-unknown} known=$clients_known configured_channel=${configured_channel:-unknown}"
+    say "ap_dhcp_leases=${ap_leases:-unknown} running=$dhcp_running"
+else
+    say "wifi_status_json=absent"
+    if command -v wl >/dev/null 2>&1; then
+        assoc_count=$(wl -i wlan0 assoclist 2>/dev/null | awk 'index($0, ":") > 0 {n++} END {print n+0}')
+        say "ap_clients=${assoc_count:-0} known=vendor-cli"
+    else
+        say "ap_clients=unknown"
+    fi
+fi
+if command -v iw >/dev/null 2>&1; then
+    wlan_type=$(iw dev wlan0 info 2>/dev/null | awk '/type / {print $2; exit}')
+    wlan_channel=$(iw dev wlan0 info 2>/dev/null | awk '/channel / {print $2; exit}')
+    say "wlan_type=${wlan_type:-unknown} reported_channel=${wlan_channel:-unknown}"
+else
+    say "wlan_type=unknown reported_channel=unknown (iw unavailable)"
+fi
+if [ -s "$WIFI/dhcp.leases" ] || [ -s "$WIFI/ap-udhcpd.leases" ] || [ -s /tmp/ap-udhcpd.leases ]; then say "dhcp_lease_file=present"; else say "dhcp_lease_file=absent"; fi
 
-sec "endpoint (key redacted)"
-sed -e 's/\(psk\|key\|passphrase\)=.*/\1=<redacted>/I' "$WIFI/aa_endpoint.conf" 2>/dev/null || say "aa_endpoint.conf absent"
+sec "AA endpoint (credentials redacted)"
+if [ -f "$WIFI/aa_endpoint.conf" ]; then
+    endpoint_port=$(sed -n 's/^port=//p' "$WIFI/aa_endpoint.conf" 2>/dev/null | head -n 1)
+    say "aa_endpoint=present port=${endpoint_port:-unknown} ssid=<redacted> key=<redacted> bssid=<redacted>"
+else
+    say "aa_endpoint=absent"
+fi
 
-sec "sessiond"
-say "pid=$(cat "$AA/sessiond.pid" 2>/dev/null)"
-say "listening: $(netstat -ltn 2>/dev/null | grep 5288 | head -1)"
-tailf "$AA/sessiond.log" 8
+sec "TCP/TLS 5288 gate"
+if command -v netstat >/dev/null 2>&1; then
+    if netstat -ltn 2>/dev/null | grep -q ':5288'; then listening=yes; else listening=no; fi
+    established=$(netstat -tn 2>/dev/null | grep -c ':5288' 2>/dev/null || true)
+    say "listener_5288=$listening established_5288=${established:-0}"
+else
+    say "listener_5288=unknown (netstat unavailable)"
+fi
+if [ -x "$AA/bin/aa_sessiond" ]; then say "aa_sessiond=installed"; else say "aa_sessiond=absent"; fi
 
-sec "aa bootstrap log (last 25)"
-tailf "$AA/aa_bootstrap.log" 25
-
-sec "popup log (last 8)"
-tailf "$AA/aa_popup.log" 8
-
-sec "wifi daemon (last 15)"
-tailf "$WIFI/daemon.log" 15
+sec "AA bootstrap log (last 25; sanitized)"
+tailf "$AA/aa_bootstrap.log" 25 || say "aa_bootstrap.log=absent"
+sec "session daemon log (last 8; sanitized)"
+tailf "$AA/sessiond.log" 8 || say "sessiond.log=absent"
+sec "WiFi daemon / AP logs (last 15; sanitized)"
+tailf "$WIFI/daemon.log" 15 || say "daemon.log=absent"
+tailf "$WIFI/ap.log" 15 || true
 
 say ""
-say "READ THIS FIRST: sdp_attributes>0 means the record was published; rfcomm_opens>0 means"
-say "a phone actually opened the AA channel.  opens=0 with a phone that just paired is the"
-say "phone side (pairing cache / AA app setting), not this side."
+say "Interpretation: AP/WPP success is not a TCP/TLS 5288 session or rendered-video proof."
+say "No ListenSPP call, service restart, radio change, raw WPP payload, AP key, SSID or BSSID is emitted."
 exit 0

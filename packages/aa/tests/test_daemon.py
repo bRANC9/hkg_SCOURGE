@@ -24,7 +24,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 DAEMON = ROOT / "daemon" / "aa_daemon.c"
-BUILD_ROOT = Path("/tmp/opencode/aa")
+BUILD_ROOT = Path(tempfile.gettempdir()) / "aa"
 
 COMMON = [
     "-std=c11",

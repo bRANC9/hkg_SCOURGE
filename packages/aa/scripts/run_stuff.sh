@@ -117,6 +117,11 @@ else
     replace_shim || fail "cannot stage and replace libaa_bootstrap.so"
     log "shim verified and replaced atomically"
 fi
+# vbtd runs with SMACK64EXEC=App::bluetooth.  A shim labelled "_" cannot be
+# mapped by that subject, and the loader silently falls back to stock vbtd.
+if command -v chsmack >/dev/null 2>&1; then
+    chsmack -a App::bluetooth "$shim_path" || fail "cannot label the AA shim for vbtd"
+fi
 
 [ -f "$PAYLOAD/docs/README.txt" ] && cp -f "$PAYLOAD/docs/README.txt" "$RW_DIR/README.txt" 2>/dev/null || true
 for helper in aa-vbtd-wrapper.sh aa-disarm.sh aa-arm-now.sh aa-popup-choice.sh; do
@@ -166,18 +171,42 @@ if [ -f "$STICK_ROOT/aa_arm" ] || [ -f "$USB_DIR/aa_arm" ] || [ -f "$RW_DIR/ARME
         [ "${IO_ACTIVE:-0}" = 1 ] || io_init || fail "cannot inspect the root mount"
         io_settle_root || fail "root did not become writable"
     fi
+    # The vendor vbtd can re-exec itself; an env-only LD_PRELOAD is then lost.
+    # Keep a rootfs copy and load it globally so the re-exec inherits the shim.
+    root_lib="${AA_ROOTFS_LIB_DIR:-/app/lib}"
+    root_shim="$root_lib/libaa_bootstrap.so"
+    if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
+        io_mkdir "$(dirname "$root_shim")" || fail "cannot create /app/lib"
+        io_copy "$shim_path" "$root_shim" || fail "cannot install rootfs AA shim"
+    else
+        mkdir -p "$(dirname "$root_shim")" || fail "cannot create /app/lib"
+        cp -f "$shim_path" "$root_shim" || fail "cannot install rootfs AA shim"
+    fi
+    chmod 755 "$root_shim" 2>/dev/null || true
+    if command -v chsmack >/dev/null 2>&1; then
+        # ld.so.preload loads this file into every process, so it must be
+          # readable by every SMACK subject; keep the shared-object label neutral.
+        chsmack -a _ "$root_shim" || fail "cannot label the rootfs AA shim"
+    fi
     ld_preload="$ETC_DIR/ld.so.preload"
-    ld_backup="$RW_DIR/backup/ld.so.preload.orig"
-    if [ -f "$ld_preload" ] && [ ! -f "$ld_backup" ]; then
-        if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
-            io_copy "$ld_preload" "$ld_backup" || fail "cannot back up $ld_preload"
-        else
-            cp -f "$ld_preload" "$ld_backup" || fail "cannot back up $ld_preload"
-        fi
-    fi
-    if ! grep -qxF "$RW_DIR/bt/libaa_bootstrap.so" "$ld_preload" 2>/dev/null; then
-        printf '%s\n' "$RW_DIR/bt/libaa_bootstrap.so" >> "$ld_preload" || fail "cannot update $ld_preload"
-    fi
+    # Load the rootfs copy globally.  The old /rw_data entry was removed: it
+    # ran before /rw_data was mounted and every boot binary failed to preload.
+      _ld_new="$RW_DIR/backup/ld.so.preload.scourge"
+      if [ -f "$ld_preload" ]; then
+        grep -vxF "$RW_DIR/bt/libaa_bootstrap.so" "$ld_preload" 2>/dev/null > "$_ld_new"
+          _ld_rc=$?
+        [ "$_ld_rc" -le 1 ] || fail "cannot filter $ld_preload"
+      else
+        : > "$_ld_new"
+      fi
+      grep -qxF "$root_shim" "$_ld_new" 2>/dev/null || printf '%s\n' "$root_shim" >> "$_ld_new"
+      if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
+          io_copy "$_ld_new" "$ld_preload" || fail "cannot update $ld_preload"
+      else
+        cp -f "$_ld_new" "$ld_preload" || fail "cannot update $ld_preload"
+      fi
+    rm -f "$_ld_new"
+    log "installed rootfs AA shim and global ld.so.preload entry: $root_shim"
     backup="$RW_DIR/backup/setup_bt_patchram.sh.orig"
     if [ ! -f "$backup" ]; then
         if grep -q 'SCOURGE AA bootstrap wrapper' "$boot_script" 2>/dev/null; then
@@ -197,6 +226,13 @@ if [ -f "$STICK_ROOT/aa_arm" ] || [ -f "$USB_DIR/aa_arm" ] || [ -f "$RW_DIR/ARME
         cat >> "$temporary" <<'EOF'
 # SCOURGE AA bootstrap wrapper
 _aa_base="${AA_RW_DIR:-/rw_data/aa}"
+# The boot script can run before /rw_data is mounted; without this wait the
+# ARMED marker is invisible and the stock vbtd starts without the shim.
+_aa_wait=0
+while [ ! -f "$_aa_base/ARMED" ] && [ "$_aa_wait" -lt 20 ]; do
+    sleep 1
+    _aa_wait=$((_aa_wait + 1))
+done
 if [ -f "$_aa_base/ARMED" ]; then
     "$_aa_base/bin/aa-vbtd-wrapper.sh" "${VBTD_FILE}" "${VBTD_FILE_LINK}" 2>/dev/null || true
 fi
@@ -210,6 +246,23 @@ EOF
         chmod 755 "$boot_script" 2>/dev/null || true
         rm -f "$temporary"
         log "patched $boot_script for trial arm"
+    elif ! grep -q '_aa_wait=' "$boot_script" 2>/dev/null; then
+          # Upgrade the older wrapper in place.  Without the mount wait it runs
+        # before /rw_data and silently leaves the stock vbtd in place.
+        _upgrade="$RW_DIR/backup/setup_bt_patchram.sh.upgrade"
+        {
+            sed -n '1,/^_aa_base=/p' "$boot_script"
+            printf '%s\n'                   '_aa_wait=0'                   'while [ ! -f "$_aa_base/ARMED" ] && [ "$_aa_wait" -lt 20 ]; do'                   '    sleep 1'                   '    _aa_wait=$((_aa_wait + 1))'                   'done'
+            sed -n '/^_aa_base=/,$p' "$boot_script" | tail -n +2
+        } > "$_upgrade" || fail "cannot stage $boot_script upgrade"
+        if [ -f "$PAYLOAD/lib/install_io.sh" ]; then
+            io_copy "$_upgrade" "$boot_script" || fail "cannot upgrade $boot_script"
+        else
+            cp -f "$_upgrade" "$boot_script" || fail "cannot upgrade $boot_script"
+        fi
+        chmod 755 "$boot_script" 2>/dev/null || true
+        rm -f "$_upgrade"
+        log "upgraded existing AA wrapper with mount wait"
     fi
     was_armed=no
     [ -f "$RW_DIR/ARMED" ] && was_armed=yes
@@ -289,9 +342,9 @@ fi
 if [ "$reboot_requested" = yes ]; then
     : > "$RW_DIR/reboot_requested"
     sync 2>/dev/null || true
-    result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=yes" "reboot=requested"
+    result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=yes" "select=$select_patched" "popup_surface=$popup_surface" "tls_identity=$tls_identity" "tls_compat=$tls_compat" "sessiond=$sessiond" "reboot=requested"
     log "aa_reboot: combo master will reboot after all stages"
 elif [ "$armed_now" = yes ]; then
-    result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=yes" "reboot=no"
+    result "status=OK" "shim=$RW_DIR/bt/libaa_bootstrap.so" "md5=$md5_after" "armed=yes" "select=$select_patched" "popup_surface=$popup_surface" "tls_identity=$tls_identity" "tls_compat=$tls_compat" "sessiond=$sessiond" "reboot=no"
 fi
 log "=== AA bootstrap install done ==="

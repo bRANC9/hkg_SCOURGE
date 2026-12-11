@@ -9,11 +9,12 @@ errors, the second re-runs the same logic under ASan/UBSan — and the
 source-policy checks keep the engine transport-agnostic and dependency-free so
 one codec can serve the USB and the wireless transport.
 
-Build artifacts live under /tmp/opencode only.
+Build artifacts live under the temp dir (tempfile.gettempdir()) only.
 """
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 import re
 import shutil
@@ -23,7 +24,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 TESTS = ROOT / "tests"
-BUILD_ROOT = Path("/tmp/opencode")
+BUILD_ROOT = Path(tempfile.gettempdir())
 
 PROGRAMS = [
     ("aa_wire", ["src/aa_wire.c", "src/aa_channels.c", "tests/aa_wire_test.c"]),
@@ -55,6 +56,55 @@ PROGRAMS = [
         ],
     ),
     (
+        "aa_mirror_session",
+        [
+            "src/aa_mirror_session.c",
+            "src/aa_mirror.c",
+            "src/aa_proto.c",
+            "src/aa_wire.c",
+            "src/aa_channels.c",
+            "src/aa_sensor.c",
+            "src/aa_tls.c",
+            "tests/aa_mirror_session_test.c",
+        ],
+    ),
+    (
+        "aa_bridge_router",
+        [
+            "src/aa_bridge_router.c",
+            "src/aa_session.c",
+            "src/aa_mirror_session.c",
+            "src/aa_mirror.c",
+            "src/aa_tls.c",
+            "src/aa_wire.c",
+            "src/aa_channels.c",
+            "src/aa_control.c",
+            "src/aa_proto.c",
+            "src/aa_sensor.c",
+            "tests/aa_bridge_router_test.c",
+        ],
+    ),
+    (
+        "aa_bridge_runtime",
+        [
+            "src/aa_bridge_runtime.c",
+            "src/aa_bridge_router.c",
+            "src/aa_bridge.c",
+            "src/aa_session.c",
+            "src/aa_mirror_session.c",
+            "src/aa_mirror.c",
+            "src/aa_nav.c",
+            "src/aa_cluster.c",
+            "src/aa_wire.c",
+            "src/aa_channels.c",
+            "src/aa_proto.c",
+            "src/aa_control.c",
+            "src/aa_tls.c",
+            "src/aa_sensor.c",
+            "tests/aa_bridge_runtime_test.c",
+        ],
+    ),
+    (
         "aa_sensor",
         ["src/aa_proto.c", "src/aa_channels.c", "src/aa_sensor.c", "tests/aa_sensor_test.c"],
     ),
@@ -68,6 +118,7 @@ PROGRAMS = [
             "tests/aa_vehicle_status_test.c",
         ],
     ),
+    ("aa_vehicle_profile", ["src/aa_vehicle_profile.c", "tests/aa_vehicle_profile_test.c"]),
     (
         "aa_session",
         [
@@ -455,7 +506,7 @@ def assert_source_policy() -> None:
             "80020800",
         ],
         "aa_wireless_test.c": [
-            "001000010a0931302e34322e302e3110a829",
+            "000e00010a0931302e34322e302e3110a829",
             "10.42.0.1",
             "0a0a53434f555247452d4141",
             "1a1144433a41363a33323a45373a35413a4645",
@@ -463,7 +514,7 @@ def assert_source_policy() -> None:
         ],
         "aa_ap_test.c": [
             "10.42.0.1",
-            "001000010a0931302e34322e302e3110a829",
+            "000e00010a0931302e34322e302e3110a829",
             "DC:A6:32:E7:5A:FE",
             "AA_AP_DEFAULT_PORT",
         ],
@@ -475,9 +526,11 @@ def assert_source_policy() -> None:
             "AA_CONTROL_CHANNEL_OPEN_RESPONSE",
         ],
         "aa_btboot_test.c": [
-            "00100001120931302e302e322e313018a829",
+            "000e0001120931302e302e322e313018a829",
             "200c",
-            "001000010a0931302e302e322e313010a829",
+            "0a0931302e302e322e313010a8291800",
+            "18ffffffffffffffffff01",
+            "000e00010a0931302e302e322e313010a829",
             "0a0a53434f555247452d4141",
             "1a1144433a41363a33323a45373a35413a4645",
             "DC:A6:32:E7:5A:FE",

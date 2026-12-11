@@ -12,6 +12,7 @@ set -u
 REAL=${1:-}
 LINK=${2:-/tmp/vbtd}
 BASE=${AA_RW_DIR:-/rw_data/aa}
+SHIM=${AA_SHIM_PATH:-/app/lib/libaa_bootstrap.so}
 MARKER="$BASE/ARMED"
 TRIES="$BASE/tries"
 LOG="$BASE/aa_guard.log"
@@ -37,18 +38,31 @@ GEN="/tmp/vbtd.aa.$$"
 cat > "$GEN" <<EOF
 #!/bin/sh
 BASE="$BASE"
+SHIM="$SHIM"
 REAL="$REAL"
 LINK="$LINK"
-env AA_BOOTSTRAP_RUN=1 \\
-    AA_BOOTSTRAP_ENDPOINT=/rw_data/wifi/aa_endpoint.conf \\
-    AA_BOOTSTRAP_LOG="$BASE/aa_bootstrap.log" \\
-    LD_PRELOAD="$BASE/bt/libaa_bootstrap.so" \\
-    "$REAL" "\$@" &
+env AA_BOOTSTRAP_RUN=1 \
+    AA_BOOTSTRAP_ENDPOINT=/rw_data/wifi/aa_endpoint.conf \
+    AA_BOOTSTRAP_LOG="$BASE/aa_bootstrap.log" \
+    LD_PRELOAD="$SHIM" \
+    "$REAL" "$@" &
 child=\$!
+sleep 2
+if ! grep -q 'libaa_bootstrap' "/proc/\$child/maps" 2>/dev/null; then
+    echo "\$(date -u 2>/dev/null) child \$child has no shim; falling back" >> "$BASE/aa_guard.log"
+    kill -TERM "\$child" 2>/dev/null
+fi
 (
     sleep "\${AA_GUARD_SLEEP:-15}"
     if [ -f "$BASE/ARMED" ]; then
-        if kill -0 "\$child" 2>/dev/null || pidof vbtd-51 vbtd-63 >/dev/null 2>&1; then
+        if kill -0 "\$child" 2>/dev/null; then
+            if grep -q 'libaa_bootstrap' "/proc/\$child/maps" 2>/dev/null; then
+                echo 0 > "$BASE/tries"
+            else
+                echo "\$(date -u 2>/dev/null) child \$child alive without shim; falling back" >> "$BASE/aa_guard.log"
+                kill -TERM "\$child" 2>/dev/null
+            fi
+        elif pidof vbtd-51 vbtd-63 >/dev/null 2>&1; then
             echo 0 > "$BASE/tries"
         else
             ( unset LD_PRELOAD AA_BOOTSTRAP_RUN AA_BOOTSTRAP_ENDPOINT AA_BOOTSTRAP_LOG; \

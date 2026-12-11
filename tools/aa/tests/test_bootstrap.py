@@ -89,7 +89,7 @@ def build(build_dir: Path):
     run([cc, "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
          "-fPIC", "-shared", *sessiond_defines, "-o", str(adapter),
          str(TOOLS / "aa_bootstrap.c"), str(AA / "aa_btboot.c"), str(AA / "aa_proto.c"),
-         str(AA / "aa_ap.c"), "-ldl", "-pthread"])
+         str(AA / "aa_ap.c"), str(AA / "aa_hfp_ag.c"), "-ldl", "-pthread"])
     driver = build_dir / "vbtd-51"
     run([cc, "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-o", str(driver),
          str(TOOLS / "tests" / "bootstrap_driver.c"), "-ldl"])
@@ -190,21 +190,48 @@ def main() -> int:
         expect("server", "1")
         expect("service_uuid", "0x1101")
         expect("mtu", "640")
+        expect("local_addr_nonzero", "1")
+        expect("port_event_callback", "1")
+        expect("port_event_mask", "0x00008201")
+        expect("last_mgmt_event", "0")
+        if int(fields.get("port_read_calls", "0")) < 1:
+            raise SystemExit("FAIL vendor PORT_ReadData callback path was not exercised")
+        if int(fields.get("port_write_calls", "0")) < 2:
+            raise SystemExit("FAIL status/out-length PORT_WriteData path was not exercised")
+        if int(fields.get("last_write_len", "0")) == 0:
+            raise SystemExit("FAIL PORT_WriteData did not report bytes written")
         # vbtd wraps each SEQ attribute when serializing it over SDP. Assert the
         # exact bodies, including inner lengths and the RFCOMM UINT8 element tag.
         expect("attr_0x0001_type", "6")
         expect("attr_0x0001", "1c" + AA_UUID)
+        # Mirror vbtd's HSP2 record: a Public Browse Root group-list entry
+        # makes the AA UUID discoverable through ordinary SDP browse.
+        expect("attr_0x0005_type", "6")
+        expect("attr_0x0005", "191002")
         expect("attr_0x0004_type", "6")
         expect("attr_0x0004", "3506190100090003" "35051900030808")
 
         adapter_bytes = fields.get("adapter_hex", "")
         if not adapter_bytes:
             raise SystemExit("FAIL the adapter wrote nothing to the phone")
-        # WPP start request (id 1) and info response (id 3), both big-endian framed.
-        if "0001" not in adapter_bytes:
-            raise SystemExit(f"FAIL no WPP start request in {adapter_bytes}")
-        if "0003" not in adapter_bytes:
-            raise SystemExit(f"FAIL no WPP info response in {adapter_bytes}")
+        # The target writes [body_length_be16][message_id_be16][body].
+        # Parse the full write stream so an include-ID length cannot pass by
+        # merely containing the message-id byte sequence somewhere in the body.
+        frames = []
+        raw = bytes.fromhex(adapter_bytes)
+        offset = 0
+        while offset < len(raw):
+            if len(raw) - offset < 4:
+                raise SystemExit("FAIL truncated WPP header in adapter stream")
+            body_len = int.from_bytes(raw[offset:offset + 2], "big")
+            message_id = int.from_bytes(raw[offset + 2:offset + 4], "big")
+            end = offset + 4 + body_len
+            if end > len(raw):
+                raise SystemExit("FAIL WPP header length exceeds adapter stream")
+            frames.append((message_id, raw[offset + 4:end]))
+            offset = end
+        if [message_id for message_id, _ in frames] != [1, 3]:
+            raise SystemExit(f"FAIL unexpected WPP frames: {[item[0] for item in frames]}")
         for label, value in (("ssid", SSID.encode().hex()), ("bssid", BSSID.encode().hex()),
                              ("key", KEY.encode().hex())):
             if value not in adapter_bytes:
@@ -221,10 +248,109 @@ def main() -> int:
                        # profile list / service name need these two (2026-12-03).
                        "sdp: profile descriptor list published (Serial Port 0x1101 v1.2)",
                        "sdp: service name published (Android Auto)",
-                       "rfcomm: create channel 8", "wpp:",
+                       "rfcomm: create service uuid=0x1101 channel 8", "wpp:",
                        "ap: requested AA AP through WiFi daemon"):
             if needle not in text:
                 raise SystemExit(f"FAIL adapter log lacks {needle!r}\n{text}")
+
+        # The HFP-AG-only probe must stay isolated from AP, WPP, and sessiond.
+        hfp_endpoint = build_dir / "hfp-endpoint.conf"
+        hfp_stats = build_dir / "hfp-stats.txt"
+        hfp_log = build_dir / "hfp-bootstrap.log"
+        hfp_fake_log = build_dir / "hfp-fake.log"
+        sessiond_before_hfp = sessiond_log.read_bytes() if sessiond_log.exists() else b""
+        hfp_env = dict(env)
+        hfp_env.update({
+            "AA_BOOTSTRAP_HFP_AG_PROBE": "1",
+            "AA_BOOTSTRAP_ENDPOINT": str(hfp_endpoint),
+            "AA_BOOTSTRAP_LOG": str(hfp_log),
+            "AA_STATS_FILE": str(hfp_stats),
+            "FAKE_VBTD_LOG": str(hfp_fake_log),
+        })
+        hfp_out = run([str(driver)], env=hfp_env)
+        hfp_fields = {}
+        for line in hfp_out.splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                hfp_fields[key] = value
+        for key, value in (("scn", "8"), ("server", "1"),
+                           ("service_uuid", "0x111f"),
+                           ("port_event_callback", "1"),
+                           ("port_event_mask", "0x00008201")):
+            if hfp_fields.get(key) != value:
+                raise SystemExit(f"FAIL HFP probe {key}: expected {value!r}, got {hfp_fields.get(key)!r}\n{hfp_out}")
+        hfp_adapter = bytes.fromhex(hfp_fields.get("adapter_hex", ""))
+        for response in (b"+BRSF: 0", b"+CIND:", b"OK"):
+            if response not in hfp_adapter:
+                raise SystemExit(f"FAIL HFP probe response missing {response!r}: {hfp_adapter!r}")
+        for key, value in (("attr_0x0001_type", "6"),
+                           ("attr_0x0001", "19111f"),
+                           ("attr_0x0004_type", "6"),
+                           ("attr_0x0004", "350319010035051900030808"),
+                           ("attr_0x0009_type", "6"),
+                           ("attr_0x0009", "350619111e090108")):
+            if hfp_fields.get(key) != value:
+                raise SystemExit(f"FAIL HFP probe SDP {key}: expected {value!r}, got {hfp_fields.get(key)!r}\n{hfp_out}")
+        hfp_text = hfp_log.read_text(encoding="utf-8") if hfp_log.exists() else ""
+        if "hfp-ag: SLC_READY" not in hfp_text:
+            raise SystemExit(f"FAIL HFP SLC did not reach ready state:\n{hfp_text}")
+        if "wpp:" in hfp_text or "ap: requested" in hfp_text:
+            raise SystemExit(f"FAIL HFP-only mode entered WPP/AP:\n{hfp_text}")
+        if hfp_endpoint.exists():
+            raise SystemExit("FAIL HFP-only mode touched the AA endpoint")
+        sessiond_after_hfp = sessiond_log.read_bytes() if sessiond_log.exists() else b""
+        if sessiond_after_hfp != sessiond_before_hfp:
+            raise SystemExit("FAIL HFP-only mode changed the AA session daemon log")
+
+        # Exercise the native HU HFP-AG profile alone. This mode must not touch
+        # AP credentials, WPP, or the session daemon.
+        hfp_endpoint = build_dir / "hfp-endpoint.conf"
+        hfp_stats = build_dir / "hfp-stats.txt"
+        hfp_log = build_dir / "hfp-bootstrap.log"
+        hfp_fake_log = build_dir / "hfp-fake.log"
+        sessiond_before_hfp = sessiond_log.read_bytes() if sessiond_log.exists() else b""
+        hfp_env = dict(env)
+        hfp_env.update({
+            "AA_BOOTSTRAP_HFP_AG_PROBE": "1",
+            "AA_BOOTSTRAP_ENDPOINT": str(hfp_endpoint),
+            "AA_BOOTSTRAP_LOG": str(hfp_log),
+            "AA_STATS_FILE": str(hfp_stats),
+            "FAKE_VBTD_LOG": str(hfp_fake_log),
+        })
+        hfp_out = run([str(driver)], env=hfp_env)
+        hfp_fields = {}
+        for line in hfp_out.splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                hfp_fields[key] = value
+        for key, value in (("scn", "8"), ("server", "1"),
+                           ("service_uuid", "0x111f"),
+                           ("port_event_callback", "1"),
+                           ("port_event_mask", "0x00008201")):
+            if hfp_fields.get(key) != value:
+                raise SystemExit(f"FAIL HFP probe {key}: expected {value!r}, got {hfp_fields.get(key)!r}\n{hfp_out}")
+        for key, value in (("attr_0x0001_type", "6"),
+                           ("attr_0x0001", "19111f"),
+                           ("attr_0x0004_type", "6"),
+                           ("attr_0x0004", "350319010035051900030808"),
+                           ("attr_0x0009_type", "6"),
+                           ("attr_0x0009", "350619111e090108")):
+            if hfp_fields.get(key) != value:
+                raise SystemExit(f"FAIL HFP probe SDP {key}: expected {value!r}, got {hfp_fields.get(key)!r}\n{hfp_out}")
+        hfp_adapter = bytes.fromhex(hfp_fields.get("adapter_hex", ""))
+        for response in (b"+BRSF: 0", b"+CIND:", b"OK"):
+            if response not in hfp_adapter:
+                raise SystemExit(f"FAIL HFP probe response missing {response!r}")
+        hfp_text = hfp_log.read_text(encoding="utf-8") if hfp_log.exists() else ""
+        if "hfp-ag: SLC_READY" not in hfp_text:
+            raise SystemExit(f"FAIL HFP SLC did not reach ready state:\n{hfp_text}")
+        if "wpp:" in hfp_text or "ap: requested" in hfp_text:
+            raise SystemExit(f"FAIL HFP-only mode entered WPP/AP:\n{hfp_text}")
+        if hfp_endpoint.exists():
+            raise SystemExit("FAIL HFP-only mode touched the AA endpoint")
+        sessiond_after_hfp = sessiond_log.read_bytes() if sessiond_log.exists() else b""
+        if sessiond_after_hfp != sessiond_before_hfp:
+            raise SystemExit("FAIL HFP-only mode changed the AA session daemon log")
 
         for mode, overrides in (
             ("no dispatcher", {"FAKE_VBTD_NO_DM": "1"}),

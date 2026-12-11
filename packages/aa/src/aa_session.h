@@ -94,6 +94,11 @@ typedef struct {
 
 typedef void (*aa_session_navigation_handler)(void *context, uint16_t message_id,
                                              const uint8_t *body, size_t body_len);
+/* Raw channel observer/relay hook. The body is decrypted and excludes the
+ * two-byte message ID. Return true to consume; false leaves native handling on. */
+typedef bool (*aa_session_channel_handler)(void *context, uint8_t channel,
+                                           uint16_t message_id, const uint8_t *body,
+                                           size_t body_len);
 
 typedef struct {
     const aa_tls_provider *provider;
@@ -112,6 +117,8 @@ typedef struct {
     uint32_t ignored_channels;
     aa_session_navigation_handler navigation_handler;
     void *navigation_context;
+    aa_session_channel_handler channel_handler;
+    void *channel_context;
 } aa_session;
 
 /* Prepare a fresh session.  provider may be NULL only when no handshake is
@@ -132,6 +139,8 @@ aa_session_status aa_session_feed(aa_session *session, const uint8_t *data, size
  * behavior. */
 void aa_session_set_navigation_handler(aa_session *session,
                                        aa_session_navigation_handler handler, void *context);
+void aa_session_set_channel_handler(aa_session *session,
+                                    aa_session_channel_handler handler, void *context);
 
 /* Push the current vehicle state.  When the phone has requested sensor type 23
  * this queues an EV energy event; when the state is not valid or out of range
@@ -142,6 +151,12 @@ aa_session_status aa_session_set_vehicle(aa_session *session, const aa_sensor_ve
  * brake, speed).  Requires that the phone started the sensor channel. */
 aa_session_status aa_session_send_sensor_value(aa_session *session, aa_sensor_value kind,
                                               int32_t raw);
+
+/* Encrypt and queue an already-opened non-control channel message. body excludes
+ * the two-byte message ID; SENSOR remains owned by the local EV provider. */
+aa_session_status aa_session_send_channel_message(aa_session *session, uint8_t channel,
+                                                  uint16_t message_id, const uint8_t *body,
+                                                  size_t body_len);
 
 /* Peek the oldest queued frame; consume it once it has been sent. */
 bool aa_session_peek(const aa_session *session, const uint8_t **data, size_t *len);

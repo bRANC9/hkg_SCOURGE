@@ -3,24 +3,27 @@
  *
  * bootstrap_driver — the process the bootstrap test loads both libraries into.
  *
- * It does nothing itself: aa_bootstrap's constructor runs first (LD_PRELOAD),
- * resolves the vendor symbols against fake_vbtd, registers the record, opens the
- * channel and exchanges the WPP packets with the scripted phone.  This program
- * then asks the fake what it saw.
+ * The preloaded adapter starts its readiness waiter before main. The fake then
+ * brings the controller and DM dispatcher up, runs the queued registration on
+ * its simulated Bluetooth task and exchanges WPP with the scripted phone.
  *
  * Build and run are driven by tests/test_bootstrap.py.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 int main(void)
 {
     void (*dump)(FILE *) = (void (*)(FILE *))dlsym(RTLD_DEFAULT, "fake_vbtd_dump");
-    if (!dump) {
+    void (*run)(bool) = (void (*)(bool))dlsym(RTLD_DEFAULT, "fake_vbtd_run");
+    if (!dump || !run) {
         fprintf(stderr, "driver: fake_vbtd_dump not resolvable; was libvbtd_fake preloaded?\n");
         return 2;
     }
+    run(getenv("FAKE_VBTD_NO_DM") == NULL);
     dump(stdout);
     return 0;
 }

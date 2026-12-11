@@ -29,6 +29,7 @@ SOURCES = [
     AA / "aa_ap.c",
     AA / "aa_sdp.c",
     AA / "aa_rfcomm.c",
+    AA / "aa_hfp_ag.c",
 ]
 
 
@@ -66,7 +67,7 @@ def verify(path: Path) -> str:
     soname = re.search(r"\(SONAME\)\s+Library soname: \[([^]]+)\]", dynamic)
     if not soname or soname.group(1) != "libaa_bootstrap.so":
         raise BuildError(f"unexpected SONAME: {soname.group(1) if soname else None!r}")
-    if set(needed) != {"libc.so.6", "libdl.so.2"}:
+    if set(needed) != {"libc.so.6", "libdl.so.2", "libpthread.so.0"}:
         raise BuildError(f"unexpected NEEDED libraries: {needed!r}")
     if "RPATH" in dynamic or "RUNPATH" in dynamic:
         raise BuildError("shim must not carry RPATH/RUNPATH")
@@ -87,7 +88,8 @@ def build(rootfs: Path, out: Path, cc: str) -> None:
     libdir = rootfs / "lib"
     libc = libdir / "libc-2.25.so"
     libdl = libdir / "libdl-2.25.so"
-    for lib in (libc, libdl):
+    libpthread = libdir / "libpthread-2.25.so"
+    for lib in (libc, libdl, libpthread):
         if not lib.is_file():
             raise BuildError(f"target library missing: {lib}")
     for source in SOURCES:
@@ -108,7 +110,7 @@ def build(rootfs: Path, out: Path, cc: str) -> None:
              "-Wl,-z,relro,-z,now,-z,noexecstack", "-Wl,--fatal-warnings",
              "-L", str(libdir), "-Wl,-rpath-link," + str(libdir),
              "-Wl,--no-as-needed", "-o", str(candidate), *objects,
-             "-l:libdl-2.25.so", "-l:libc-2.25.so"])
+             "-l:libpthread-2.25.so", "-l:libdl-2.25.so", "-l:libc-2.25.so"])
         max_version = verify(candidate)
         os.chmod(candidate, 0o755)
         shutil.copyfile(candidate, out)

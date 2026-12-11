@@ -20,6 +20,7 @@
 
 #define AA_SDP_HEADER_LEN 5u
 #define AA_SDP_SERVICE_NAME_TEXT "Android Auto"
+#define AA_SDP_HFP_AG_SERVICE_NAME "Android Auto Hands-Free"
 #define AA_SDP_UUID_L2CAP 0x0100u
 #define AA_SDP_UUID_RFCOMM 0x0003u
 #define AA_SDP_UUID_PUBLIC_BROWSE_ROOT 0x1002u
@@ -241,6 +242,89 @@ aa_sdp_status aa_sdp_build_aa_record(const aa_sdp_record *record, uint8_t *out, 
     if (wr.overflow)
         return AA_SDP_ERR_BUFFER;
 
+    *out_len = wr.len;
+    return AA_SDP_OK;
+}
+
+aa_sdp_status aa_sdp_build_hfp_ag_record(const aa_sdp_record *record, uint8_t *out, size_t cap,
+                                         size_t *out_len)
+{
+    aa_sdp_writer wr;
+    size_t at;
+
+    if (record == NULL || out == NULL || out_len == NULL)
+        return AA_SDP_ERR_ARGUMENT;
+    if (record->channel == 0u || record->channel > 30u)
+        return AA_SDP_ERR_ARGUMENT;
+    if (cap < 8u)
+        return AA_SDP_ERR_BUFFER;
+
+    wr.buf = out;
+    wr.cap = cap;
+    wr.len = 0u;
+    wr.overflow = false;
+
+    at = seq_begin(&wr);
+
+    w_attr_id(&wr, AA_SDP_ATTR_SERVICE_RECORD_HANDLE);
+    w_uint32(&wr, record->handle);
+
+    w_attr_id(&wr, AA_SDP_ATTR_SERVICE_CLASS_ID_LIST);
+    {
+        const size_t list = seq_begin(&wr);
+        w_uuid16(&wr, AA_SDP_UUID_HFP_AG);
+        seq_end(&wr, list);
+    }
+
+    w_attr_id(&wr, AA_SDP_ATTR_PROTOCOL_DESCRIPTOR_LIST);
+    {
+        const size_t outer = seq_begin(&wr);
+        {
+            const size_t l2cap = seq_begin(&wr);
+            w_uuid16(&wr, AA_SDP_UUID_L2CAP);
+            seq_end(&wr, l2cap);
+        }
+        {
+            const size_t rfcomm = seq_begin(&wr);
+            w_uuid16(&wr, AA_SDP_UUID_RFCOMM);
+            w_uint8(&wr, record->channel);
+            seq_end(&wr, rfcomm);
+        }
+        seq_end(&wr, outer);
+    }
+
+    w_attr_id(&wr, AA_SDP_ATTR_BROWSE_GROUP_LIST);
+    {
+        const size_t list = seq_begin(&wr);
+        w_uuid16(&wr, AA_SDP_UUID_PUBLIC_BROWSE_ROOT);
+        seq_end(&wr, list);
+    }
+
+    w_attr_id(&wr, AA_SDP_ATTR_LANGUAGE_BASE);
+    {
+        const size_t list = seq_begin(&wr);
+        w_uint16(&wr, 0x656Eu);
+        w_uint16(&wr, 0x006Au);
+        w_uint16(&wr, 0x0100u);
+        seq_end(&wr, list);
+    }
+
+    w_attr_id(&wr, AA_SDP_ATTR_BLUETOOTH_PROFILE_DESCRIPTOR_LIST);
+    {
+        const size_t outer = seq_begin(&wr);
+        const size_t profile = seq_begin(&wr);
+        w_uuid16(&wr, AA_SDP_UUID_HFP_PROFILE);
+        w_uint16(&wr, AA_SDP_HFP_VERSION_1_8);
+        seq_end(&wr, profile);
+        seq_end(&wr, outer);
+    }
+
+    w_attr_id(&wr, AA_SDP_ATTR_SERVICE_NAME);
+    w_text(&wr, AA_SDP_HFP_AG_SERVICE_NAME);
+
+    seq_end(&wr, at);
+    if (wr.overflow)
+        return AA_SDP_ERR_BUFFER;
     *out_len = wr.len;
     return AA_SDP_OK;
 }

@@ -56,9 +56,11 @@
 #include "../../packages/aa/src/aa_ap.h"
 #include "../../packages/aa/src/aa_sdp.h"
 #include "../../packages/aa/src/aa_btboot.h"
+#include "../../packages/aa/src/aa_hfp_ag.h"
 #include "../../packages/aa/src/aa_rfcomm.h"
 
 #define AA_BOOTSTRAP_MARKER "AA_BOOTSTRAP_RUN"
+#define AA_HFP_AG_PROBE_ENV "AA_BOOTSTRAP_HFP_AG_PROBE"
 #define AA_BOOTSTRAP_LOG_ENV "AA_BOOTSTRAP_LOG"
 #define AA_BOOTSTRAP_ENDPOINT_ENV "AA_BOOTSTRAP_ENDPOINT"
 #define AA_BOOTSTRAP_ENDPOINT_DEFAULT "/rw_data/wifi/aa_endpoint.conf"
@@ -96,15 +98,22 @@
 #define AA_BOOTSTRAP_READY_POLLS 200u
 #endif
 #define AA_BOOTSTRAP_READY_POLL_US 100000u
+#define AA_RFCOMM_READ_CHUNK 0x80u
 
-/* One context: the vendor hands this back in every callback, so the bridge does
- * not need globals that could be wrong if vbtd ever opens a second server. */
+/* vbtd callback context is vendor-owned, not an AA context. This opt-in shim
+ * owns one listener per vbtd process, so callbacks use this process-local state. */
 typedef struct {
     aa_vbtd_api api;
     aa_vbtd_bd_addr local_addr;
     uint16_t port_handle;
     bool have_port;
+    uint8_t rx_pending[AA_BTBOOT_MAX_PACKET * 4u];
+    size_t rx_pending_len;
     aa_btboot boot;
+    aa_hfp_ag hfp_ag;
+    bool hfp_ag_probe_mode;
+    bool hfp_ag_slc_logged;
+    bool hfp_ag_connected;
     char ap_address[AA_AP_MAX_ADDRESS + 1u];
     uint16_t ap_port;
     pid_t sessiond_pid;
@@ -115,8 +124,8 @@ typedef struct {
     uint32_t data_out;
     uint32_t events;
     /* Evidence a phone even tried: the counters go to AA_STATS_PATH after every
-     * relevant event, so a failed pairing leaves one file to read instead of a
-     * 17 kB log (2026-12-03: "the phone never offered wireless AA"). */
+     * management/connection event, not for each small data chunk, so a failed
+     * pairing leaves one file to read instead of a 17 kB log. */
     uint32_t sdp_attributes;
     uint32_t rfcomm_opens;
     uint32_t rfcomm_data;
@@ -544,6 +553,26 @@ static bool register_sdp(aa_bootstrap_ctx *ctx)
         bs_log("sdp: AddAttribute(service class list) failed for handle %u", handle);
         return false;
     }
+    /* HSP2 registers BrowseGroupList (attribute 0x0005) through this exact
+     * vendor helper. Without Public Browse Root, generic SDP browse clients do
+     * not enumerate our otherwise-created AA record. */
+    static const uint16_t browse_group[] = {AA_SDP_UUID_PUBLIC_BROWSE_ROOT};
+    bool browse_ok = ctx->api.sdp_add_uuid_sequence &&
+                     ctx->api.sdp_add_uuid_sequence(handle, AA_VBTD_ATTR_BROWSE_GROUP_LIST,
+                                                   1u, browse_group);
+    if (!browse_ok && ctx->api.sdp_add_attribute) {
+        static const uint8_t browse_body[] = {0x19u, 0x10u, 0x02u};
+        browse_ok = ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_BROWSE_GROUP_LIST,
+                                               AA_VBTD_SDP_TYPE_SEQ,
+                                               (uint16_t)sizeof browse_body, browse_body);
+    }
+    if (!browse_ok) {
+        bs_log("sdp: BrowseGroupList (Public Browse Root) could not be published");
+        return false;
+    }
+    ctx->sdp_attributes++;
+    bs_log("sdp: BrowseGroupList published (Public Browse Root 0x1002)");
+
     /* ProtocolDescriptorList body: L2CAP UUID + uint16 PSM, then RFCOMM UUID
      * + uint8 channel. Match the body emitted by the vendor encoder. */
     static const uint8_t proto[] = {
@@ -605,53 +634,183 @@ static bool register_sdp(aa_bootstrap_ctx *ctx)
     return true;
 }
 
+/* Publish the HFP-AG record used only by the explicit SLC probe mode. The service
+ * class is Audio Gateway 0x111F, while the HFP profile descriptor is Hands-Free
+ * 0x111E/version 1.8 (the UUID assigned to the profile itself). */
+static bool register_hfp_ag_sdp(aa_bootstrap_ctx *ctx)
+{
+    static const uint16_t class_uuid[] = {AA_VBTD_UUID_HFP_AG};
+    static const uint16_t browse_group[] = {AA_SDP_UUID_PUBLIC_BROWSE_ROOT};
+    static const uint8_t class_body[] = {0x19u, 0x11u, 0x1Fu};
+    /* Attribute value body: L2CAP descriptor followed by RFCOMM + channel. */
+    const uint8_t proto[] = {
+        0x35u, 0x03u, 0x19u, 0x01u, 0x00u,
+        0x35u, 0x05u, 0x19u, 0x00u, 0x03u, 0x08u,
+        (uint8_t)AA_VBTD_HFP_AG_PROBE_CHANNEL,
+    };
+    static const uint8_t language[] = {
+        0x09u, 0x65u, 0x6Eu, 0x09u, 0x00u, 0x6Au, 0x09u, 0x01u, 0x00u,
+    };
+    static const uint8_t profile[] = {
+        0x35u, 0x06u, 0x19u, 0x11u, 0x1Eu, 0x09u, 0x01u, 0x08u,
+    };
+    static const char service_name[] = "Android Auto Hands-Free";
+    uint32_t handle;
+
+    if (ctx == NULL || ctx->api.sdp_create_record == NULL ||
+        ctx->api.sdp_add_attribute == NULL)
+        return false;
+    handle = ctx->api.sdp_create_record();
+    bs_log("hfp-ag sdp: record handle %u", handle);
+    if (handle == 0u)
+        return false;
+
+    bool class_ok = ctx->api.sdp_add_uuid_sequence &&
+                    ctx->api.sdp_add_uuid_sequence(handle, AA_VBTD_ATTR_SERVICE_CLASS_ID_LIST,
+                                                   1u, class_uuid);
+    if (!class_ok)
+        class_ok = ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_SERVICE_CLASS_ID_LIST,
+                                              AA_VBTD_SDP_TYPE_SEQ,
+                                              (uint16_t)sizeof class_body, class_body);
+    if (!class_ok) {
+        bs_log("hfp-ag sdp: service class 0x111F failed");
+        return false;
+    }
+
+    if (!ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_PROTOCOL_DESCRIPTOR_LIST,
+                                    AA_VBTD_SDP_TYPE_SEQ, (uint16_t)sizeof proto, proto)) {
+        bs_log("hfp-ag sdp: protocol descriptor list failed");
+        return false;
+    }
+
+    bool browse_ok = ctx->api.sdp_add_uuid_sequence &&
+                     ctx->api.sdp_add_uuid_sequence(handle, AA_VBTD_ATTR_BROWSE_GROUP_LIST,
+                                                    1u, browse_group);
+    if (!browse_ok) {
+        static const uint8_t browse_body[] = {0x19u, 0x10u, 0x02u};
+        browse_ok = ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_BROWSE_GROUP_LIST,
+                                               AA_VBTD_SDP_TYPE_SEQ,
+                                               (uint16_t)sizeof browse_body, browse_body);
+    }
+    if (!browse_ok) {
+        bs_log("hfp-ag sdp: BrowseGroupList failed");
+        return false;
+    }
+
+    if (!ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_LANGUAGE_BASE,
+                                    AA_VBTD_SDP_TYPE_SEQ, (uint16_t)sizeof language,
+                                    language)) {
+        bs_log("hfp-ag sdp: LanguageBase failed");
+        return false;
+    }
+
+    bool profile_ok = ctx->api.sdp_add_profile_descriptor_list &&
+                      ctx->api.sdp_add_profile_descriptor_list(
+                          handle, AA_VBTD_UUID_HFP_PROFILE, AA_VBTD_HFP_VERSION_1_8);
+    if (!profile_ok)
+        profile_ok = ctx->api.sdp_add_attribute(
+            handle, AA_VBTD_ATTR_BLUETOOTH_PROFILE_DESCRIPTOR_LIST,
+            AA_VBTD_SDP_TYPE_SEQ, (uint16_t)sizeof profile, profile);
+    if (!profile_ok) {
+        bs_log("hfp-ag sdp: profile descriptor 0x111E/v1.8 failed");
+        return false;
+    }
+
+    if (!ctx->api.sdp_add_attribute(handle, AA_VBTD_ATTR_SERVICE_NAME,
+                                    AA_VBTD_SDP_TYPE_TEXT,
+                                    (uint16_t)(sizeof service_name - 1u),
+                                    (const uint8_t *)service_name)) {
+        bs_log("hfp-ag sdp: ServiceName failed");
+        return false;
+    }
+
+    ctx->sdp_attributes = 6u;
+    bs_log("hfp-ag sdp: record complete (class=0x111F profile=0x111E/v1.8 channel=%u)",
+           AA_VBTD_HFP_AG_PROBE_CHANNEL);
+    aa_stats_write(ctx);
+    return true;
+}
+
 /* Send one WPP payload to the phone.
  *
  * The vendor stack owns RFCOMM: it runs the multiplexer, negotiates the DLCI and
- * raises OPEN when the channel is usable.  What travels through PORT_WriteData is
- * therefore the WPP payload itself, not a GSM 07.10 frame - aa_rfcomm exists for
- * the case where we have to be the multiplexer ourselves, which is not this one.
- * Encoding it here would double-frame every message. */
+ * reports management event 0 when a peer is connected.  What travels through
+ * PORT_WriteData is the WPP payload itself, not a GSM 07.10 frame - aa_rfcomm
+ * exists for the case where we have to be the multiplexer ourselves. */
 static void send_to_phone(aa_bootstrap_ctx *ctx, const uint8_t *payload, size_t len)
 {
     if (!ctx->have_port || !payload || len == 0u) return;
-    if (!ctx->api.port_write_data) {
-        bs_log("wpp: no PORT_WriteData; cannot answer the phone");
+    if (!ctx->api.port_write_data || len > UINT16_MAX) {
+        bs_log("wpp: no usable PORT_WriteData; cannot answer the phone");
         return;
     }
-    int32_t wrote = ctx->api.port_write_data(ctx->port_handle, payload, (uint16_t)len);
-    if (wrote > 0) {
+    uint16_t written = 0u;
+    const uint16_t status = ctx->api.port_write_data(ctx->port_handle, payload,
+                                                       (uint16_t)len, &written);
+    if (status == 0u && written == len) {
         ctx->data_out++;
-        bs_log("wpp: wrote %zu bytes to the phone", len);
+        bs_log("wpp: wrote %u bytes to the phone", (unsigned)written);
     } else {
-        bs_log("wpp: port_write_data returned %d", wrote);
+        bs_log("wpp: PORT_WriteData status=%u wrote=%u/%zu", (unsigned)status,
+               (unsigned)written, len);
     }
 }
 
-/* Hand whatever the phone sent to the WPP state machine.  The vendor stack has
- * already deframed it: these are WPP messages, back to back.  Replies go out
- * through send_to_phone(). */
+/* Reassemble the WPP byte stream from PORT_ReadData chunks, then pass complete
+ * packets to the state machine. Replies go out through send_to_phone(). */
 static void handle_phone_bytes(aa_bootstrap_ctx *ctx, const uint8_t *data, size_t len)
 {
+    if (!ctx || !data || len == 0u) return;
     ctx->data_in++;
+    if (len > sizeof ctx->rx_pending - ctx->rx_pending_len) {
+        bs_log("wpp: receive buffer overflow; dropping partial stream");
+        ctx->rx_pending_len = 0u;
+        return;
+    }
+    memcpy(ctx->rx_pending + ctx->rx_pending_len, data, len);
+    ctx->rx_pending_len += len;
+
     size_t at = 0u;
-    while (at < len) {
+    while (ctx->rx_pending_len - at >= AA_BTBOOT_HEADER_LEN) {
+        const uint8_t *frame = ctx->rx_pending + at;
+        const size_t remaining = ctx->rx_pending_len - at;
+        const size_t declared = ((size_t)frame[0] << 8) | frame[1];
+        const bool includes_id = ctx->boot.length_includes_message_id;
+        if (includes_id && declared < 2u) {
+            bs_log("wpp: invalid short frame length %zu", declared);
+            ctx->rx_pending_len = 0u;
+            return;
+        }
+        const size_t frame_len = includes_id ? declared + 2u : declared + AA_BTBOOT_HEADER_LEN;
+        if (frame_len > AA_BTBOOT_MAX_PACKET) {
+            bs_log("wpp: frame length %zu exceeds limit", frame_len);
+            ctx->rx_pending_len = 0u;
+            return;
+        }
+        if (remaining < frame_len) break;  /* RFCOMM may split a WPP frame. */
+
         uint16_t message_id = 0u;
         const uint8_t *body = NULL;
         size_t body_len = 0u;
         size_t consumed = 0u;
-        if (aa_btboot_unpack(data + at, len - at, ctx->boot.length_includes_message_id,
-                             &message_id, &body, &body_len, &consumed) != AA_BTBOOT_OK) {
-            bs_log("wpp: unpack failed at %zu of %zu", at, len);
+        const aa_btboot_status unpack_status =
+            aa_btboot_unpack(frame, frame_len, includes_id, &message_id, &body, &body_len,
+                             &consumed);
+        if (unpack_status != AA_BTBOOT_OK || consumed != frame_len) {
+            bs_log("wpp: unpack failed (%s)", aa_btboot_status_name(unpack_status));
+            ctx->rx_pending_len = 0u;
             return;
         }
         if (message_id == AA_BTBOOT_MSG_INFO_REQUEST &&
             ctx->boot.state == AA_BTBOOT_AWAIT_INFO && !ctx->boot.credentials_set &&
-            !wait_for_aa_ap_credentials(ctx))
+            !wait_for_aa_ap_credentials(ctx)) {
+            ctx->rx_pending_len = 0u;
             return;
+        }
         if (message_id == AA_BTBOOT_MSG_INFO_REQUEST && ctx->boot.credentials_set &&
             !start_sessiond(ctx)) {
             bs_log("sessiond: unavailable; withholding WifiInfoResponse");
+            ctx->rx_pending_len = 0u;
             return;
         }
 
@@ -662,11 +821,16 @@ static void handle_phone_bytes(aa_bootstrap_ctx *ctx, const uint8_t *data, size_
                                 &out_len);
         bs_log("wpp: message %u -> %s, state %s", (unsigned)message_id,
                aa_btboot_status_name(status), aa_btboot_state_name(ctx->boot.state));
-        if (status != AA_BTBOOT_OK && status != AA_BTBOOT_ERR_STATE)
+        if (status != AA_BTBOOT_OK && status != AA_BTBOOT_ERR_STATE) {
+            ctx->rx_pending_len = 0u;
             return;
-        if (out_len != 0u)
-            send_to_phone(ctx, out, out_len);
+        }
+        if (out_len != 0u) send_to_phone(ctx, out, out_len);
         at += consumed;
+    }
+    if (at != 0u) {
+        ctx->rx_pending_len -= at;
+        memmove(ctx->rx_pending, ctx->rx_pending + at, ctx->rx_pending_len);
     }
 }
 
@@ -708,85 +872,189 @@ static void aa_stats_write(const aa_bootstrap_ctx *ctx)
     close(fd);
 }
 
-/* The vendor callback.  Every event vbtd raises for our server lands here. */
-static void on_rfcomm_event(uint16_t event, uint16_t port_handle, void *context)
+static void handle_hfp_ag_phone_bytes(aa_bootstrap_ctx *ctx, const uint8_t *data,
+                                      size_t len)
 {
-    aa_bootstrap_ctx *ctx = context ? (aa_bootstrap_ctx *)context : &g_ctx;
+    size_t offset = 0u;
+
+    if (ctx == NULL || data == NULL || len == 0u || !ctx->have_port)
+        return;
+    ctx->data_in++;
+    while (offset < len) {
+        uint8_t response[AA_HFP_AG_RESPONSE_CAP];
+        size_t consumed = 0u;
+        size_t response_len = 0u;
+        const aa_hfp_ag_status status = aa_hfp_ag_feed(
+            &ctx->hfp_ag, data + offset, len - offset, &consumed, response,
+            sizeof response, &response_len);
+        offset += consumed;
+
+        if (response_len != 0u) {
+            size_t sent = 0u;
+            while (sent < response_len) {
+                uint16_t written = 0u;
+                const size_t remaining = response_len - sent;
+                const uint16_t request = remaining > UINT16_MAX ? UINT16_MAX :
+                                                                      (uint16_t)remaining;
+                const uint16_t write_status = ctx->api.port_write_data(
+                    ctx->port_handle, response + sent, request, &written);
+                if (write_status != 0u || written == 0u) {
+                    bs_log("hfp-ag: PORT_WriteData status=%u wrote=%u/%zu",
+                           (unsigned)write_status, (unsigned)written, remaining);
+                    return;
+                }
+                sent += written;
+            }
+            ctx->data_out++;
+            bs_log("hfp-ag: sent AT response (%zu bytes)", response_len);
+        }
+
+        if (status < AA_HFP_AG_OK) {
+            bs_log("hfp-ag: AT parser status=%d", (int)status);
+            return;
+        }
+        if (aa_hfp_ag_slc_ready(&ctx->hfp_ag) && !ctx->hfp_ag_slc_logged) {
+            ctx->hfp_ag_slc_logged = true;
+            bs_log("hfp-ag: SLC_READY (feature mask=%u)",
+                   (unsigned)ctx->hfp_ag.hf_features);
+            aa_stats_write(ctx);
+        }
+        if (status == AA_HFP_AG_NEED_MORE)
+            return;
+        if (status == AA_HFP_AG_OUTPUT_FULL) {
+            if (consumed == 0u && response_len == 0u) {
+                bs_log("hfp-ag: output buffer made no progress");
+                return;
+            }
+            continue;
+        }
+        if (offset >= len)
+            return;
+        if (consumed == 0u && response_len == 0u) {
+            bs_log("hfp-ag: AT parser made no progress");
+            return;
+        }
+    }
+}
+
+/* HSP2 uses this PORT callback for readable data (event bit 0), then drains
+ * the port with PORT_ReadData. The second/third callback arguments are vendor
+ * state, not our aa_bootstrap_ctx. */
+static void on_port_event(uint32_t events, void *port_state, void *context)
+{
+    (void)port_state;
+    (void)context;
+    aa_bootstrap_ctx *ctx = &g_ctx;
+    ctx->events++;
+    ctx->rfcomm_last_event = events;
+    if (ctx->hfp_ag_probe_mode) {
+        if ((events & AA_VBTD_PORT_EVENT_DATA) != 0u) {
+            ctx->rfcomm_data++;
+            for (unsigned attempt = 0u; attempt < 16u; attempt++) {
+                uint8_t buf[AA_RFCOMM_READ_CHUNK];
+                uint16_t got = 0u;
+                const uint16_t status = ctx->api.port_read_data(
+                    ctx->port_handle, buf, (uint16_t)sizeof buf, &got);
+                if (status != 0u) {
+                    bs_log("hfp-ag: PORT_ReadData status=%u", (unsigned)status);
+                    break;
+                }
+                if (got == 0u) break;
+                handle_hfp_ag_phone_bytes(ctx, buf, got);
+            }
+        } else {
+            aa_stats_write(ctx);
+        }
+        return;
+    }
+    if ((events & AA_VBTD_PORT_EVENT_DATA) != 0u) {
+        ctx->rfcomm_data++;
+        for (unsigned attempt = 0u; attempt < 16u; attempt++) {
+            uint8_t buf[AA_RFCOMM_READ_CHUNK];
+            uint16_t got = 0u;
+            if (!ctx->api.port_read_data) {
+                bs_log("port: PORT_ReadData is unavailable");
+                break;
+            }
+            const uint16_t status = ctx->api.port_read_data(
+                ctx->port_handle, buf, (uint16_t)sizeof buf, &got);
+            if (status != 0u) {
+                bs_log("port: PORT_ReadData status=%u", (unsigned)status);
+                break;
+            }
+            if (got == 0u) break;
+            handle_phone_bytes(ctx, buf, got);
+        }
+    }
+    if ((events & AA_VBTD_PORT_EVENT_DATA) == 0u) aa_stats_write(ctx);
+}
+
+/* RFCOMM_CreateConnection reports management events (not PORT data events). */
+static void on_rfcomm_mgmt_event(uint32_t event, uint16_t port_handle, void *context)
+{
+    (void)context;
+    aa_bootstrap_ctx *ctx = &g_ctx;
     ctx->events++;
     ctx->rfcomm_last_event = event;
-    if (event == AA_VBTD_RFCOMM_OPEN_EVT) ctx->rfcomm_opens++;
-    else if (event == AA_VBTD_RFCOMM_CLOSE_EVT) ctx->rfcomm_closes++;
-    else if (event == AA_VBTD_RFCOMM_DATA_EVT) ctx->rfcomm_data++;
-    bs_log("rfcomm: event %u (%s) port=%u opens=%u data=%u closes=%u", (unsigned)event,
-           aa_vbtd_event_name(event), (unsigned)port_handle, (unsigned)ctx->rfcomm_opens,
-           (unsigned)ctx->rfcomm_data, (unsigned)ctx->rfcomm_closes);
-    if (event != AA_VBTD_RFCOMM_DATA_EVT) aa_stats_write(ctx);
-    switch (event) {
-      case AA_VBTD_RFCOMM_OPEN_EVT: {
-          ctx->port_handle = port_handle;
-          ctx->have_port = true;
-          if (!ctx->started) {
-              if (!sessiond_files_available()) {
-                  bs_log("wpp: refusing to start the AA AP without a session daemon and TLS identity");
-                  break;
-              }
-              aa_btboot_reset(&ctx->boot);
-              ctx->ap_start_requested = false;
-              const bool endpoint_ready = load_and_set_credentials(ctx);
-              aa_btboot_start start;
-              memset(&start, 0, sizeof start);
-              snprintf(start.ip, sizeof start.ip, "%s", AA_AP_DEFAULT_ADDRESS);
-              start.port = (uint16_t)AA_AP_DEFAULT_PORT;
-
-              uint8_t packet[AA_BTBOOT_MAX_PACKET];
-              size_t packet_len = 0u;
-              if (aa_btboot_begin(&ctx->boot, &start, packet, sizeof packet,
-                                  &packet_len) == AA_BTBOOT_OK) {
-                  ctx->started = true;
-                  /* Tell the phone the fixed AA endpoint first, then ask the
-                   * existing local WiFi API to bring up the AP if absent. */
-                  bool start_sent = false;
-                  if (ctx->api.port_write_data) {
-                      const int32_t wrote = ctx->api.port_write_data(
-                          ctx->port_handle, packet, (uint16_t)packet_len);
-                      if (wrote > 0) {
-                          ctx->data_out++;
-                          start_sent = true;
-                          bs_log("wpp: sent start request (%zu bytes)", packet_len);
-                      } else {
-                          bs_log("wpp: start request write failed (%d)", wrote);
-                      }
-                  }
-                  if (start_sent && !endpoint_ready)
-                      (void)request_wifi_aa_ap(ctx);
-              } else {
-                  bs_log("wpp: begin failed; endpoint/framing refused");
-              }
-          }
-          /* Some vendor builds deliver data through a port callback rather than
-           * the RFCOMM event; attaching both routes is harmless. */
-          if (ctx->api.port_set_data_callback)
-              (void)ctx->api.port_set_data_callback(port_handle, NULL, ctx);
-          break;
-      }
-    case AA_VBTD_RFCOMM_DATA_EVT: {
-        if (ctx->api.port_read_data) {
-            uint8_t buf[AA_RFCOMM_BUFFER];
-            int32_t got = ctx->api.port_read_data(port_handle, buf, (uint16_t)sizeof buf);
-            if (got > 0) handle_phone_bytes(ctx, buf, (size_t)got);
+    bs_log("rfcomm: management event %u (%s) port=%u", (unsigned)event,
+           aa_vbtd_event_name(event), (unsigned)port_handle);
+    if (event == AA_VBTD_RFCOMM_CONNECTED_EVT) {
+        if (port_handle != 0u) ctx->port_handle = port_handle;
+        ctx->have_port = true;
+        ctx->rfcomm_opens++;
+        if (ctx->hfp_ag_probe_mode) {
+            aa_hfp_ag_reset(&ctx->hfp_ag);
+            ctx->hfp_ag_slc_logged = false;
+            ctx->hfp_ag_connected = true;
+            bs_log("hfp-ag: RFCOMM connected; waiting for phone SLC");
+            aa_stats_write(ctx);
+            return;
         }
-        break;
-    }
-    case AA_VBTD_RFCOMM_CLOSE_EVT:
-    case AA_VBTD_RFCOMM_ERROR_EVT:
+        if (!ctx->started) {
+            if (!sessiond_files_available()) {
+                bs_log("wpp: refusing to start without session daemon and TLS identity");
+            } else {
+                aa_btboot_reset(&ctx->boot);
+                ctx->ap_start_requested = false;
+                const bool endpoint_ready = load_and_set_credentials(ctx);
+                aa_btboot_start start;
+                memset(&start, 0, sizeof start);
+                snprintf(start.ip, sizeof start.ip, "%s", AA_AP_DEFAULT_ADDRESS);
+                start.port = (uint16_t)AA_AP_DEFAULT_PORT;
+                uint8_t packet[AA_BTBOOT_MAX_PACKET];
+                size_t packet_len = 0u;
+                if (aa_btboot_begin(&ctx->boot, &start, packet, sizeof packet,
+                                    &packet_len) == AA_BTBOOT_OK) {
+                    uint16_t written = 0u;
+                    const uint16_t status = ctx->api.port_write_data(
+                        ctx->port_handle, packet, (uint16_t)packet_len, &written);
+                    if (status == 0u && written == packet_len) {
+                        ctx->started = true;
+                        ctx->data_out++;
+                        bs_log("wpp: sent start request (%zu bytes)", packet_len);
+                        if (!endpoint_ready) (void)request_wifi_aa_ap(ctx);
+                    } else {
+                        bs_log("wpp: start write status=%u wrote=%u/%zu",
+                               (unsigned)status, (unsigned)written, packet_len);
+                    }
+                } else {
+                    bs_log("wpp: begin failed; endpoint/framing refused");
+                }
+            }
+        }
+    } else if (event == AA_VBTD_RFCOMM_DISCONNECTED_EVT ||
+               event == AA_VBTD_RFCOMM_RETRY_EVT) {
+        ctx->rfcomm_closes++;
         ctx->have_port = false;
         ctx->started = false;
         ctx->ap_start_requested = false;
-        aa_btboot_reset(&ctx->boot); /* clear the copied AP key on disconnect */
-        break;
-    default:
-        break;
+        ctx->rx_pending_len = 0u;
+        ctx->hfp_ag_connected = false;
+        ctx->hfp_ag_slc_logged = false;
+        aa_hfp_ag_reset(&ctx->hfp_ag);
+      aa_btboot_reset(&ctx->boot);
     }
+    aa_stats_write(ctx);
 }
 
 /* Resolve one symbol, logging its absence by name. */
@@ -805,27 +1073,29 @@ bool aa_vbtd_resolve(aa_vbtd_api *api)
     api->sdp_add_service_class_id_list = need("SDP_AddServiceClassIdList");
     api->sdp_add_attribute = need("SDP_AddAttribute");
     api->sdp_add_protocol_list = need("SDP_AddProtocolList");
+    api->sdp_add_uuid_sequence = need("SDP_AddUuidSequence");
     api->sdp_add_profile_descriptor_list = need("SDP_AddProfileDescriptorList");
+    api->btm_get_local_device_addr = need("BTM_GetLocalDeviceAddr");
     api->rfcomm_create_connection = need("RFCOMM_CreateConnection");
     api->rfcomm_remove_connection = need("RFCOMM_RemoveConnection");
     api->rfcomm_remove_server = need("RFCOMM_RemoveServer");
-    api->port_set_data_callback = need("PORT_SetDataCallback");
+    api->port_set_event_callback = need("PORT_SetEventCallback");
+    api->port_set_event_mask = need("PORT_SetEventMask");
     api->port_read_data = need("PORT_ReadData");
     api->port_write_data = need("PORT_WriteData");
-    /* Only these three are hard requirements: without them there is no record and
-     * no server, so starting would only produce a half-registered stack. */
-    return api->sdp_create_record && api->rfcomm_create_connection;
+    /* Fail closed: without the local address and both port I/O directions,
+     * advertising a record would leave an unusable RFCOMM server behind. */
+    return api->sdp_create_record && api->rfcomm_create_connection &&
+           api->btm_get_local_device_addr && api->port_set_event_callback &&
+           api->port_set_event_mask && api->port_read_data && api->port_write_data;
 }
 
-const char *aa_vbtd_event_name(uint16_t event)
+const char *aa_vbtd_event_name(uint32_t event)
 {
     switch (event) {
-    case AA_VBTD_RFCOMM_OPEN_EVT: return "open";
-    case AA_VBTD_RFCOMM_CLOSE_EVT: return "close";
-    case AA_VBTD_RFCOMM_DATA_EVT: return "data";
-    case AA_VBTD_RFCOMM_FLOW_EVT: return "flow";
-    case AA_VBTD_RFCOMM_CONG_EVT: return "congestion";
-    case AA_VBTD_RFCOMM_ERROR_EVT: return "error";
+    case AA_VBTD_RFCOMM_CONNECTED_EVT: return "connected";
+    case AA_VBTD_RFCOMM_DISCONNECTED_EVT: return "disconnected";
+    case AA_VBTD_RFCOMM_RETRY_EVT: return "retry";
     default: return "unknown";
     }
 }
@@ -834,41 +1104,87 @@ const char *aa_vbtd_event_name(uint16_t event)
 bool aa_bootstrap_start(aa_vbtd_api *provided)
 {
     aa_bootstrap_ctx *ctx = &g_ctx;
+    uint16_t handle = 0u;
+    uint16_t service_uuid;
+    uint8_t channel;
+    const char *hfp_probe = getenv(AA_HFP_AG_PROBE_ENV);
+
     memset(ctx, 0, sizeof *ctx);
+    ctx->hfp_ag_probe_mode = hfp_probe != NULL && strcmp(hfp_probe, "1") == 0;
+    aa_hfp_ag_reset(&ctx->hfp_ag);
     if (provided) {
         ctx->api = *provided;
     } else if (!aa_vbtd_resolve(&ctx->api)) {
-        bs_log("refusing: the vendor SDP/RFCOMM symbols are not resolvable here");
+        bs_log("refusing: required vendor SDP/RFCOMM/PORT APIs are missing");
         return false;
     }
-    /* SDP/RFCOMM registration must not wait for Wi-Fi. The phone's first WPP
-     * request starts the AP, and InfoRequest is answered only after the WiFi
-       * daemon publishes a validated endpoint. */
+    if (!ctx->api.btm_get_local_device_addr || !ctx->api.port_set_event_callback ||
+        !ctx->api.port_set_event_mask || !ctx->api.port_read_data ||
+        !ctx->api.port_write_data) {
+        bs_log("refusing: required local-address or PORT APIs are missing");
+        return false;
+    }
+    /* RFCOMM_CreateConnection dereferences/copies bd_addr even for a server. */
+    ctx->api.btm_get_local_device_addr(&ctx->local_addr);
+    bool have_local_addr = false;
+    for (size_t i = 0u; i < sizeof ctx->local_addr.b; i++)
+        have_local_addr = have_local_addr || ctx->local_addr.b[i] != 0u;
+    if (!have_local_addr) {
+        bs_log("refusing: BTM_GetLocalDeviceAddr returned an empty address");
+        return false;
+    }
     aa_btboot_reset(&ctx->boot);
+    if (ctx->hfp_ag_probe_mode) {
+        bs_log("hfp-ag probe: registering SLC-only profile; AA/WPP/AP remain disabled");
+          if (!register_hfp_ag_sdp(ctx)) return false;
+          service_uuid = AA_VBTD_UUID_HFP_AG;
+          channel = AA_VBTD_HFP_AG_PROBE_CHANNEL;
+      } else {
+        if (!register_sdp(ctx)) return false;
+          service_uuid = AA_BOOTSTRAP_SERVICE_UUID;
+          channel = AA_BOOTSTRAP_CHANNEL;
+      }
 
-    if (!register_sdp(ctx)) return false;
+      bs_log("rfcomm: creating service uuid=0x%04x channel %u",
+           (unsigned)service_uuid, (unsigned)channel);
+      const uint16_t rc = ctx->api.rfcomm_create_connection(
+          service_uuid, channel, 1u, (uint16_t)AA_BOOTSTRAP_MTU, &ctx->local_addr,
+          &handle, on_rfcomm_mgmt_event);
+      bs_log("rfcomm: create service uuid=0x%04x channel %u -> rc=%u handle=%u",
+           (unsigned)service_uuid, (unsigned)channel, (unsigned)rc, (unsigned)handle);
+    if (rc != 0u || handle == 0u) return false;
 
-    uint16_t handle = 0u;
-    if (!ctx->api.rfcomm_create_connection) {
-        bs_log("refusing: RFCOMM_CreateConnection is not resolvable");
+    ctx->port_handle = handle;
+    uint16_t status = ctx->api.port_set_event_callback(handle, on_port_event);
+    if (status != 0u) {
+        bs_log("port: PORT_SetEventCallback failed status=%u", (unsigned)status);
+        if (ctx->api.rfcomm_remove_server)
+            (void)ctx->api.rfcomm_remove_server(handle);
+        ctx->port_handle = 0u;
         return false;
     }
-    bs_log("rfcomm: creating channel %u", AA_BOOTSTRAP_CHANNEL);
-    uint16_t rc = ctx->api.rfcomm_create_connection(AA_BOOTSTRAP_SERVICE_UUID,
-                                                    (uint8_t)AA_BOOTSTRAP_CHANNEL, 1u,
-                                                    (uint16_t)AA_BOOTSTRAP_MTU,
-                                                    &ctx->local_addr, &handle,
-                                                    on_rfcomm_event, ctx);
-    bs_log("rfcomm: create channel %u -> rc=%u handle=%u", AA_BOOTSTRAP_CHANNEL,
-           (unsigned)rc, (unsigned)handle);
-    return rc == 0u;
+    status = ctx->api.port_set_event_mask(handle, AA_VBTD_PORT_EVENT_MASK);
+    if (status != 0u) {
+        bs_log("port: PORT_SetEventMask failed status=%u", (unsigned)status);
+        if (ctx->api.rfcomm_remove_server)
+            (void)ctx->api.rfcomm_remove_server(handle);
+        ctx->port_handle = 0u;
+        return false;
+    }
+    bs_log("port: event callback armed mask=0x%08x handle=%u",
+           AA_VBTD_PORT_EVENT_MASK, (unsigned)handle);
+    return true;
 }
 
 __attribute__((destructor)) static void aa_bootstrap_dtor(void)
 {
-    /* The AA listener belongs to this opt-in vbtd lifetime; do not orphan it if
-     * the vendor stack is restarted. */
-    if (g_owner_pid == getpid()) stop_sessiond(&g_ctx);
+    /* The AA listener belongs to this opt-in vbtd lifetime; do not orphan it. */
+    if (g_owner_pid == getpid()) {
+        if (g_ctx.port_handle != 0u && g_ctx.api.rfcomm_remove_server)
+            (void)g_ctx.api.rfcomm_remove_server(g_ctx.port_handle);
+        g_ctx.have_port = false;
+        stop_sessiond(&g_ctx);
+    }
 }
 
 /* The loader runs before vbtd's main. Sleeping here would only delay the

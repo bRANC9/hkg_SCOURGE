@@ -256,7 +256,7 @@ static void test_full_wireless_path(void)
     check("begin", aa_wireless_begin(&wireless, &ap, &provider, packet, sizeof packet, &packet_len) ==
                        AA_WIRELESS_OK);
     check("start packet", bytes_are(packet, packet_len,
-                                    "001000010a0931302e34322e302e3110a829"));
+                                    "000e00010a0931302e34322e302e3110a829"));
     check("begin twice", aa_wireless_begin(&wireless, &ap, &provider, packet, sizeof packet,
                                            &packet_len) == AA_WIRELESS_ERR_STATE);
     check("not connected yet", !aa_wireless_ready_for_tcp(&wireless));
@@ -264,13 +264,13 @@ static void test_full_wireless_path(void)
     uint8_t reply[AA_BTBOOT_MAX_PACKET];
     size_t reply_len = 0u;
 
-    /* Stage 2: the phone accepts the start request. */
+    /* Stage 2: the target schema returns IP=1, port=2 and status=3. */
     uint8_t body[32];
-    size_t body_len = hex_to_bytes("0800", body, sizeof body);
+    size_t body_len = hex_to_bytes("0a0931302e34322e302e3110a8291800", body, sizeof body);
     uint8_t framed[AA_BTBOOT_MAX_PACKET];
     size_t framed_len = 0u;
     check("pack start response",
-          aa_btboot_pack(AA_BTBOOT_MSG_START_RESPONSE, body, body_len, true, framed, sizeof framed,
+          aa_btboot_pack(AA_BTBOOT_MSG_START_RESPONSE, body, body_len, false, framed, sizeof framed,
                          &framed_len) == AA_BTBOOT_OK);
     check("start response",
           aa_wireless_on_bt_packet(&wireless, framed, framed_len, reply, sizeof reply, &reply_len) ==
@@ -280,12 +280,14 @@ static void test_full_wireless_path(void)
     /* Stage 3 and 4: the phone asks for the AP credentials. */
     framed_len = 0u;
     check("pack info request",
-          aa_btboot_pack(AA_BTBOOT_MSG_INFO_REQUEST, NULL, 0u, true, framed, sizeof framed,
+          aa_btboot_pack(AA_BTBOOT_MSG_INFO_REQUEST, NULL, 0u, false, framed, sizeof framed,
                          &framed_len) == AA_BTBOOT_OK);
     check("info request",
           aa_wireless_on_bt_packet(&wireless, framed, framed_len, reply, sizeof reply, &reply_len) ==
               AA_WIRELESS_OK);
-    check("info reply present", reply_len > 4u && reply[2] == 0x00u && reply[3] == 0x03u);
+    check("info reply uses body-only length and id 3",
+          reply_len > 4u && reply[0] == 0x00u && reply[1] == 0x2eu &&
+              reply[2] == 0x00u && reply[3] == 0x03u);
     /* The credentials the phone receives are exactly the AP readback. */
     check("info reply ssid", bytes_are(reply + 4u, 12u, "0a0a53434f555247452d4141"));
     check("info reply bssid", bytes_are(reply + 29u, 19u, "1a1144433a41363a33323a45373a35413a4645"));
@@ -294,7 +296,7 @@ static void test_full_wireless_path(void)
     body_len = hex_to_bytes("0800", body, sizeof body);
     framed_len = 0u;
     check("pack connect status",
-          aa_btboot_pack(AA_BTBOOT_MSG_CONNECT_STATUS, body, body_len, true, framed, sizeof framed,
+          aa_btboot_pack(AA_BTBOOT_MSG_CONNECT_STATUS, body, body_len, false, framed, sizeof framed,
                          &framed_len) == AA_BTBOOT_OK);
     check("connect status",
           aa_wireless_on_bt_packet(&wireless, framed, framed_len, reply, sizeof reply, &reply_len) ==

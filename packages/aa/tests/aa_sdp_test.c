@@ -205,6 +205,49 @@ static void test_attribute_request(void)
               out[0] == AA_SDP_PDU_ERROR_RESPONSE && out[5] == 0x00u && out[6] == 0x02u);
 }
 
+static void test_hfp_ag_record(void)
+{
+    aa_sdp_record record;
+    uint8_t out[AA_SDP_MAX_RECORD];
+    size_t len = 0u;
+
+    record.handle = AA_SDP_HANDLE_DEFAULT;
+    record.channel = 3u;
+    check("HFP AG record builds",
+          aa_sdp_build_hfp_ag_record(&record, out, sizeof out, &len) == AA_SDP_OK && len > 40u);
+    check("HFP AG outer sequence", out[0] == 0x35u && (size_t)out[1] + 2u == len);
+    check("HFP AG service class UUID16",
+          contains(out, len, "09 00 01 35 03 19 11 1F"));
+    check("HFP AG protocol list channel 3",
+          contains(out, len, "09 00 04 35 0C 35 03 19 01 00 35 05 19 00 03 08 03"));
+    check("HFP AG public browse root", contains(out, len, "09 00 05 35 03 19 10 02"));
+    check("HFP profile descriptor HF v1.8",
+          contains(out, len, "09 00 09 35 08 35 06 19 11 1E 09 01 08"));
+    check("HFP AG service name",
+          contains(out, len,
+                   "09 01 00 25 17 41 6E 64 72 6F 69 64 20 41 75 74 6F 20 "
+                   "48 61 6E 64 73 2D 46 72 65 65"));
+
+    record.channel = 7u;
+    check("HFP AG channel follows input",
+          aa_sdp_build_hfp_ag_record(&record, out, sizeof out, &len) == AA_SDP_OK &&
+              contains(out, len, "19 00 03 08 07"));
+    record.channel = 0u;
+    check("HFP AG refuses channel zero",
+          aa_sdp_build_hfp_ag_record(&record, out, sizeof out, &len) == AA_SDP_ERR_ARGUMENT);
+    record.channel = 31u;
+    check("HFP AG refuses out-of-range channel",
+          aa_sdp_build_hfp_ag_record(&record, out, sizeof out, &len) == AA_SDP_ERR_ARGUMENT);
+    record.channel = 3u;
+    {
+        uint8_t small[8];
+        check("HFP AG refuses small buffer",
+              aa_sdp_build_hfp_ag_record(&record, small, sizeof small, &len) == AA_SDP_ERR_BUFFER);
+        check("HFP AG refuses null arguments",
+              aa_sdp_build_hfp_ag_record(NULL, out, sizeof out, &len) == AA_SDP_ERR_ARGUMENT);
+    }
+}
+
 static void test_refusals(void)
 {
     uint8_t out[64];
@@ -248,6 +291,7 @@ int main(void)
     test_search_request();
     test_search_attribute_request();
     test_attribute_request();
+    test_hfp_ag_record();
     test_refusals();
 
     if (g_failures != 0) {

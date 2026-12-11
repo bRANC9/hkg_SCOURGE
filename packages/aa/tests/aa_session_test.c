@@ -317,26 +317,33 @@ static void test_sensor_channel(void)
     check("vehicle before request", aa_bridge_update_vehicle(&bridge, &vehicle) == AA_BRIDGE_OK);
     check("nothing queued before request", aa_session_pending(&session) == 0u);
 
-    /* Sensor start request for the EV energy model. */
-    check("sensor start",
-          feed_on(&session, (uint8_t)AA_CHANNEL_SENSOR, "8001081710e807", true, &out) ==
-              AA_SESSION_OK);
-    check("sensor start reply",
-          expect_frame_on(&session, (uint8_t)AA_CHANNEL_SENSOR, "80020800", true));
+    /* Sensor start request for the EV energy model. A preloaded snapshot must
+       * follow the acknowledgment even if the Battery producer has not changed. */
+      check("sensor start",
+            feed_on(&session, (uint8_t)AA_CHANNEL_SENSOR, "8001081710e807", true, &out) ==
+                AA_SESSION_OK);
+      check("sensor start reply",
+            expect_frame_on(&session, (uint8_t)AA_CHANNEL_SENSOR, "80020800", true));
     check("sensor ev requested", session.sensor.ev_energy_requested && session.sensor.started);
 
-    /* Now the state of charge reaches the phone. */
-    check("vehicle push", aa_bridge_update_vehicle(&bridge, &vehicle) == AA_BRIDGE_OK);
     uint8_t payload[AA_SESSION_MAX_PAYLOAD];
     size_t payload_len = 0u;
     bool encrypted = false;
     uint8_t channel = 0u;
-    check("sensor event present",
-          take_frame_on(&session, &channel, payload, &payload_len, &encrypted));
-    check("sensor event channel", channel == (uint8_t)AA_CHANNEL_SENSOR);
-    check("sensor event encrypted", encrypted);
-    check("sensor event id", payload_len > 2u && payload[0] == 0x80u && payload[1] == 0x03u);
-    check("sensor event ev field", payload_len > 4u && payload[2] == 0xBAu && payload[3] == 0x01u);
+    check("preloaded sensor event present",
+            take_frame_on(&session, &channel, payload, &payload_len, &encrypted));
+      check("preloaded event channel", channel == (uint8_t)AA_CHANNEL_SENSOR);
+    check("preloaded event encrypted", encrypted);
+    check("preloaded event id", payload_len > 2u && payload[0] == 0x80u && payload[1] == 0x03u);
+    check("preloaded event ev field", payload_len > 4u && payload[2] == 0xBAu && payload[3] == 0x01u);
+
+    /* Subsequent Battery updates still push a refreshed model. */
+    check("vehicle refresh", aa_bridge_update_vehicle(&bridge, &vehicle) == AA_BRIDGE_OK);
+    check("refreshed sensor event", take_frame_on(&session, &channel, payload,
+                                                   &payload_len, &encrypted));
+    check("refreshed event channel", channel == (uint8_t)AA_CHANNEL_SENSOR);
+    check("refreshed event encrypted", encrypted);
+    check("refreshed event id", payload_len > 2u && payload[0] == 0x80u && payload[1] == 0x03u);
 
     /* A simple value event uses the same channel. */
     check("gear event", aa_session_send_sensor_value(&session, AA_SENSOR_VALUE_GEAR, 101) ==

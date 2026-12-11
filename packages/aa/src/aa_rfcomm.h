@@ -1,13 +1,14 @@
 /* SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
  * SPDX-License-Identifier: AGPL-3.0-only
  *
- * RFCOMM (TS 07.10) frame layer and the head-unit side of a multiplexer.
+ * Experimental standalone RFCOMM (TS 07.10) server/frame layer. It is not
+ * currently wired to the target car's vendor-owned vbtd/BSA transport.
  *
- * This is the layer below aa_btboot: the phone opens an L2CAP channel to PSM 3,
- * starts an RFCOMM multiplexer on DLCI 0, negotiates one data channel (the one
- * our SDP record advertises, see aa_sdp.h) and only then can carry the WPP
- * bootstrap packets.  Without it the phone never reaches the credentials
- * exchange, so an on-car test needs this before anything wireless.
+ * In this standalone path, the phone opens L2CAP PSM 3, starts RFCOMM DLCI 0,
+ * and negotiates the data channel advertised by aa_sdp.h before WPP packets.
+ * Do not assume the test fixture's channel 8 is the vehicle channel: an external
+ * IONIQ 6 report for the same Gen5W 260128 family (CE_E prefix; local target
+ * is IONIQ 5/NE_E) observed vendor ListenSPP selecting RFCOMM channel 3. The vendor-owned ListenSPP/tap route is a separate path.
  *
  * Frame, pinned from GSM 07.10 TS 101 369 and cross-checked against the
  * Bluedroid receiver (system/stack/rfcomm):

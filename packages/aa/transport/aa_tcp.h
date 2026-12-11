@@ -47,16 +47,30 @@ typedef struct {
     uint16_t port;
 } aa_tcp_listener;
 
+typedef void (*aa_tcp_tick_handler)(void *context);
+
 /* Bind and listen.  bind_address may be NULL for loopback.  port 0 binds an
  * ephemeral port and reports it in listener->port. */
 aa_tcp_status aa_tcp_open(aa_tcp_listener *listener, const char *bind_address, uint16_t port);
 
 void aa_tcp_close(aa_tcp_listener *listener);
 
+/* Accept one raw peer for a protocol-specific transport such as WPP/TLS.
+ * The caller owns and must close *peer_fd. */
+aa_tcp_status aa_tcp_accept(aa_tcp_listener *listener, int accept_timeout_ms, int *peer_fd);
+
 /* Accept one peer (waiting at most accept_timeout_ms) and pump the session over
- * it until the peer closes or the session fails.  Everything the session queues
+ * it until the peer closes or the session fails. Everything the session queues
  * is written back; a peer that stops reading is an I/O error, not a hang. */
 aa_tcp_status aa_tcp_serve(aa_tcp_listener *listener, aa_session *session, int accept_timeout_ms);
+
+/* Variant that applies io_tick_ms to the accepted socket. On idle timeout and
+ * after each valid input chunk, tick(context) may queue session frames; the pump
+ * drains them before the next read. The callback runs synchronously on this
+ * transport thread and must not retain pointers into the session. */
+aa_tcp_status aa_tcp_serve_with_tick(aa_tcp_listener *listener, aa_session *session,
+                                     int accept_timeout_ms, int io_tick_ms,
+                                     aa_tcp_tick_handler tick, void *context);
 
 const char *aa_tcp_status_name(aa_tcp_status status);
 

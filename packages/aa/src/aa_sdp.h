@@ -4,11 +4,12 @@
  * SDP: the service record that makes a phone find us, and the two request kinds
  * a phone sends before it opens RFCOMM.
  *
- * Wireless Android Auto has no mDNS.  The phone pairs over Bluetooth, asks SDP
- * for the record that carries UUID 4de17a00-52cb-11e6-bdf4-0800200c9a66, reads
- * the RFCOMM channel out of that record's protocol descriptor list, and only
- * then dials us.  No record, no wireless session - which is why this file exists
- * next to aa_rfcomm.
+ * Standalone SDP record/responder for the experimental local RFCOMM server
+ * advertising UUID 4de17a00-52cb-11e6-bdf4-0800200c9a66.
+ * The target vehicle also has a vendor-owned D-Bus ListenSPP method that
+ * publishes the Android Auto UUID record and chooses its own RFCOMM channel;
+ * an external on-car report observed that channel as 3 (not the test fixture's
+ * channel 8). Do not register a duplicate local record on top of vendor vbtd.
  *
  * Data element encoding, pinned from the SDP specification and cross-checked
  * against real records:
@@ -60,6 +61,10 @@ extern "C" {
 #define AA_SDP_MAX_RECORD 256u
 #define AA_SDP_MAX_PDU 1024u
 #define AA_SDP_L2CAP_PSM_RFCOMM 3u
+#define AA_SDP_UUID_PUBLIC_BROWSE_ROOT 0x1002u
+#define AA_SDP_UUID_HFP_AG 0x111fu
+#define AA_SDP_UUID_HFP_PROFILE 0x111eu
+#define AA_SDP_HFP_VERSION_1_8 0x0108u
 #define AA_SDP_HANDLE_DEFAULT 0x00010000u
 
 #define AA_SDP_PDU_ERROR_RESPONSE 0x01u
@@ -113,6 +118,12 @@ aa_sdp_status aa_sdp_parse_pdu(const uint8_t *buf, size_t len, aa_sdp_pdu *pdu);
  * a response.  The UUID inside is fixed, the channel and handle are ours. */
 aa_sdp_status aa_sdp_build_aa_record(const aa_sdp_record *record, uint8_t *out, size_t cap,
                                      size_t *out_len);
+
+/* HFP Audio Gateway record for a dynamic RFCOMM channel. The service class is
+ * UUID 0x111F; the BluetoothProfileDescriptorList identifies Hands-Free
+ * 0x111E, version 1.8. Host codec only: no vendor registration or I/O. */
+aa_sdp_status aa_sdp_build_hfp_ag_record(const aa_sdp_record *record, uint8_t *out, size_t cap,
+                                         size_t *out_len);
 
 /* Answer whatever the phone asked.  Unsupported or malformed requests become an
  * ErrorResponse.  A search for another UUID gets an empty attribute list, which

@@ -226,10 +226,6 @@ static aa_session_status handle_navigation(aa_session *session, const aa_wire_me
     const uint8_t *payload = message->payload;
     size_t payload_len = message->payload_len;
 
-    if (session->navigation_handler == NULL) {
-        session->ignored_channels++;
-        return AA_SESSION_OK;
-    }
     if (message->encrypted) {
         size_t plain_len = 0u;
         const aa_tls_status tls_status =
@@ -243,8 +239,43 @@ static aa_session_status handle_navigation(aa_session *session, const aa_wire_me
     if (payload_len < 2u)
         return fail(session, AA_SESSION_ERR_PROTOCOL);
 
-    session->navigation_handler(session->navigation_context, read_u16_be(payload), payload + 2u,
-                                payload_len - 2u);
+    const uint16_t message_id = read_u16_be(payload);
+    if (session->channel_handler != NULL &&
+        session->channel_handler(session->channel_context, (uint8_t)AA_CHANNEL_NAVIGATION,
+                                 message_id, payload + 2u, payload_len - 2u))
+        return AA_SESSION_OK;
+    if (session->navigation_handler != NULL) {
+        session->navigation_handler(session->navigation_context, message_id, payload + 2u,
+                                    payload_len - 2u);
+    } else {
+        session->ignored_channels++;
+    }
+    return AA_SESSION_OK;
+}
+
+static aa_session_status handle_passthrough(aa_session *session,
+                                             const aa_wire_message *message)
+{
+    const uint8_t *payload = message->payload;
+    size_t payload_len = message->payload_len;
+    if (message->encrypted) {
+        size_t plain_len = 0u;
+        const aa_tls_status tls_status =
+            aa_tls_decrypt(&session->tls, message->payload, message->payload_len,
+                           session->scratch, sizeof session->scratch, &plain_len);
+        if (tls_status != AA_TLS_OK)
+            return fail(session, AA_SESSION_ERR_TLS);
+        payload = session->scratch;
+        payload_len = plain_len;
+    }
+    if (payload_len < 2u)
+        return fail(session, AA_SESSION_ERR_PROTOCOL);
+    const uint16_t message_id = read_u16_be(payload);
+    if (session->channel_handler != NULL &&
+        session->channel_handler(session->channel_context, message->channel, message_id,
+                                 payload + 2u, payload_len - 2u))
+        return AA_SESSION_OK;
+    session->ignored_channels++;
     return AA_SESSION_OK;
 }
 
@@ -275,7 +306,17 @@ static aa_session_status handle_sensor(aa_session *session, const aa_wire_messag
     if (reply.payload_len == 0u)
         return AA_SESSION_OK;
 
-    return queue_encrypted(session, (uint8_t)AA_CHANNEL_SENSOR, reply.payload, reply.payload_len);
+    const aa_session_status queued =
+        queue_encrypted(session, (uint8_t)AA_CHANNEL_SENSOR, reply.payload, reply.payload_len);
+    if (queued != AA_SESSION_OK)
+        return queued;
+
+    /* A snapshot may have arrived before the phone requested the EV model.
+     * Push it immediately after the sensor-start acknowledgment rather than
+     * requiring a later producer update to wake the channel. */
+    if (session->sensor.ev_energy_requested && session->vehicle.valid)
+        return aa_session_set_vehicle(session, &session->vehicle);
+    return AA_SESSION_OK;
 }
 
 size_t aa_session_pending(const aa_session *session)
@@ -349,6 +390,15 @@ void aa_session_set_navigation_handler(aa_session *session,
     session->navigation_context = context;
 }
 
+void aa_session_set_channel_handler(aa_session *session,
+                                    aa_session_channel_handler handler, void *context)
+{
+    if (session == NULL)
+        return;
+    session->channel_handler = handler;
+    session->channel_context = context;
+}
+
 aa_session_status aa_session_set_vehicle(aa_session *session, const aa_sensor_vehicle *vehicle)
 {
     if (session == NULL || vehicle == NULL)
@@ -387,6 +437,27 @@ aa_session_status aa_session_send_sensor_value(aa_session *session, aa_sensor_va
     return queue_encrypted(session, (uint8_t)AA_CHANNEL_SENSOR, payload, payload_len);
 }
 
+aa_session_status aa_session_send_channel_message(aa_session *session, uint8_t channel,
+                                                  uint16_t message_id, const uint8_t *body,
+                                                  size_t body_len)
+{
+    if (session == NULL || (body == NULL && body_len != 0u))
+        return AA_SESSION_ERR_ARGUMENT;
+    if (channel >= 32u || channel == (uint8_t)AA_CHANNEL_CONTROL ||
+        channel == (uint8_t)AA_CHANNEL_SENSOR ||
+        body_len > AA_SESSION_MAX_PAYLOAD - 2u)
+        return AA_SESSION_ERR_ARGUMENT;
+    if (session->state != AA_SESSION_READY || !aa_tls_is_established(&session->tls) ||
+        (session->control.opened_mask & (1u << channel)) == 0u)
+        return AA_SESSION_ERR_STATE;
+
+    uint8_t payload[AA_SESSION_MAX_PAYLOAD];
+    write_u16_be(payload, message_id);
+    if (body_len != 0u)
+        memcpy(payload + 2u, body, body_len);
+    return queue_encrypted(session, channel, payload, body_len + 2u);
+}
+
 aa_session_status aa_session_feed(aa_session *session, const uint8_t *data, size_t len,
                                   aa_session_out *out)
 {
@@ -423,9 +494,9 @@ aa_session_status aa_session_feed(aa_session *session, const uint8_t *data, size
         } else if (message.channel == (uint8_t)AA_CHANNEL_NAVIGATION) {
             status = handle_navigation(session, &message);
         } else {
-            /* Channels this checkpoint does not implement are counted, not
-             * fatal: the phone may open video or audio at any time. */
-            session->ignored_channels++;
+            /* Channels this checkpoint does not implement are offered to the
+             * bridge relay before they are counted as ignored. */
+            status = handle_passthrough(session, &message);
         }
         if (status != AA_SESSION_OK) {
             out->state = AA_SESSION_FAILED;

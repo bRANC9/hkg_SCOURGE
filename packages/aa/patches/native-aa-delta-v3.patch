@@ -1,0 +1,249 @@
+# SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# Rebased local delta: upstream 85ae4cfa010f343df90bf9de43955e290d9e92ff.
+diff --git a/REPRODUCIBILITY.md b/REPRODUCIBILITY.md
+index 1e23070..bf3f3a6 100644
+--- a/REPRODUCIBILITY.md
++++ b/REPRODUCIBILITY.md
+@@ -114,3 +114,31 @@ tap restores `/run/iap2bt/{rx,tx}`, and `aa_keepalive.sh` also calls
+ | vbtd SPP tap | yes, with stock `vbtd-51` | yes for `7be16555…` |
+ | final `459d9147…` vbtd | no | only from a car backup |
+ | full AA stack | no | requires vendor files + car/rootfs |
++
++
++## Independent local audit (2026-12-09; not car-validated)
++
++Using the matching stock files from the SCOURGE rootfs, the AA library builder
++ran twice with identical output on GCC 16.2.1 / GNU binutils 2.47 / Python
++3.14.10:
++
++- input liblinux-head-unit.so SHA-256:
++  11048155923138422fa3028017172761d6b40810d344d697e87669336ec95267;
++- AA_APP_AUTOSTART=1 output SHA-256
++  77bde7f7a092f64ac528a9001090494366178bc68a3f87dab53d60e7703a0f8f,
++  MD5 80e00beed675c8c45f051ac6a20bf7c0.
++
++This differs from the documented placeholder output (a538842c…) and the
++car-validated reference (9236fb6e…). The generated ELF adds an RWE PT_LOAD
++segment. The output is a deterministic local candidate, not the validated car
++binary and not approved for deployment.
++
++The first audit also found that the optional delta writer omitted patched
++call-sites. In the isolated audit worktree it was changed to emit version-2
++preimage-checked hunks and self-verify the reconstructed full-file hash. The
++22-hunk delta now reconstructs the local candidate SHA-256 above. The
++buildable vbtd patch still reproduces
++7be165556713dcd7529638a597fc735c0e28d00e1d689c388d4b8a397c8a91dc;
++the later car-validated connectable 459d9147… variant remains absent.
++
++No car installation or runtime test was performed in this audit.
+diff --git a/SHA256SUMS b/SHA256SUMS
+index fd2a217..fee52a0 100644
+--- a/SHA256SUMS
++++ b/SHA256SUMS
+@@ -6,7 +6,7 @@ a44f956ba40974d85396f9e6fef22e6a0342574ee70c173696b5589352a2586f  ./.gitignore
+ 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0  ./LICENSE
+ d1b8d0cc79e9d038231e3f9e01b9966b7223c5ef4c1e7d70d661520c297fafdb  ./MANIFEST.md
+ 381fb8005c0467a17a35098143d299bea36d9cf3e3b0078d30433484b4c89486  ./README.md
+-8898e92bd7df05e11dda8bd756af38876bd784301d6bd6d9db5214dae35ce9f3  ./REPRODUCIBILITY.md
++373ffae4b4c76cceb3205437755fd1d09600bad20a4ce4c70d86eba6541c97c8  ./REPRODUCIBILITY.md
+ 7542650e7127e16adbd0f3110bd1173ecbbe995a468bc834415066107fe12b3e  ./scripts/aa/aa_ap_off.sh
+ 78aa684f3e9d20effd9a525af3cf65853e9d56e27e8f6ab3daf0c5f4501f4fda  ./scripts/aa/aa_ap_on_5g.sh
+ cb7068a1bc869a1caefc8a630b1bc00345c3c7622ae905ca0b1c90714efb1b80  ./scripts/aa/aa_autostart.sh
+@@ -18,10 +18,10 @@ bff6d894de7ea7739c653feaf4f6c733f7179d06c4a157c4d6101c81ffeaf933  ./scripts/aa/a
+ c1ff7604e029dbcdb42ede9239c90ad408026c299cfed85eda848b467aecd2da  ./scripts/aa/aa_relay.c
+ ed9fb5696e42b2c0bba1605dc76008e14943815e163be5909f154556205c8a80  ./scripts/aa/aa_spp_bridge.c
+ 3e974c50b28e6d264594ed69bd3e68ff12cb1fd938f1c49ac80ed128c9689346  ./scripts/aa/install_spp_tap.sh
+-1b85022a1e19e8d5423aea6ea3aa3576dc52f7d0f777201d30927424838e98dd  ./scripts/aa-lib/build_liblinux_aa_tcp.py
++55d54076addd9cb5098246fb582b0ff4cd78614bcf1498e1b2a05b8803e8c508  ./scripts/aa-lib/build_liblinux_aa_tcp.py
+ 549a73fb89fb55c633a0c240a5aeeb9288610231e9d91dde6cb51057ff87c8eb  ./scripts/aa-lib/liblinux_aa_tcp.s
+ 848157524bb47aea525d63efe06122b973d4d2cd188695334004e46000b3fa08  ./scripts/aa-lib/liblinux_apphook.s
+-28c839129e5b4bbcfa01fdca82379ed4de134c31502a7276c6acb54ac5df2df8  ./scripts/aa-lib/liblinux_appshim.c
++bf430135bdf74a3c46d97110ff8d0cb0c0f2f04c39234002b61c846ae853dbe5  ./scripts/aa-lib/liblinux_appshim.c
+ 480795df6ab5092c3f02407ec98de68b6dccca6a6f95f2a1a9ebdc55ca366d6e  ./scripts/aa-lib/liblinux_cave.ld
+ 2f795714597e143b6dcf612588c969c70b249482cf0e4894740d506999849e31  ./scripts/aa/rollback_spp_tap.sh
+ 51bab7a6c58da573e8f633956e3953aed47534c32e2379e0cfb55143c3d24e2d  ./scripts/vbtd/cave.s
+diff --git a/scripts/aa-lib/build_liblinux_aa_tcp.py b/scripts/aa-lib/build_liblinux_aa_tcp.py
+index 728ae39..326a088 100755
+--- a/scripts/aa-lib/build_liblinux_aa_tcp.py
++++ b/scripts/aa-lib/build_liblinux_aa_tcp.py
+@@ -194,6 +194,7 @@ def main():
+     sha = hashlib.sha256(data).hexdigest()
+     if sha != BASE_SHA:
+         sys.exit("base sha mismatch: " + sha)
++    base_data = bytes(data)
+     if bytes(data[HOOK:HOOK + len(HOOK_ORIG)]) != HOOK_ORIG:
+         sys.exit("hook bytes mismatch: " + data[HOOK:HOOK + len(HOOK_ORIG)].hex())
+     if bytes(data[DEVHOOK:DEVHOOK + len(DEVHOOK_ORIG)]) != DEVHOOK_ORIG:
+@@ -341,28 +342,59 @@ def main():
+     print("output %s" % out_path)
+ 
+     if delta_path:
+-        # The car already has the base file.  Send only:
+-        #   - the 56-byte program header (PT_NOTE slot -> PT_LOAD)
+-        #   - the 5-byte hook
+-        #   - the appended cave at file offset 0xa0000
++        # Emit every changed byte range, not a hand-maintained subset of hooks.
++        # Each hunk includes its stock preimage so an applier can fail closed.
++        patches = []
++        i = 0
++        limit = max(len(base_data), len(data))
++        while i < limit:
++            before_byte = base_data[i] if i < len(base_data) else None
++            after_byte = data[i] if i < len(data) else None
++            if before_byte == after_byte:
++                i += 1
++                continue
++            start = i
++            before = bytearray()
++            after = bytearray()
++            while i < limit:
++                before_byte = base_data[i] if i < len(base_data) else None
++                after_byte = data[i] if i < len(data) else None
++                if before_byte == after_byte:
++                    break
++                if before_byte is not None:
++                    before.append(before_byte)
++                if after_byte is not None:
++                    after.append(after_byte)
++                i += 1
++            patches.append({
++                "offset": start,
++                "before_b64": base64.b64encode(before).decode(),
++                "after_b64": base64.b64encode(after).decode(),
++            })
++        reconstructed = bytearray(base_data)
++        for patch in patches:
++            offset = patch["offset"]
++            before = base64.b64decode(patch["before_b64"])
++            after = base64.b64decode(patch["after_b64"])
++            if bytes(reconstructed[offset:offset + len(before)]) != before:
++                sys.exit("delta self-check preimage mismatch at %#x" % offset)
++            reconstructed[offset:offset + len(before)] = after
++        if len(reconstructed) != len(data):
++            sys.exit("delta self-check size mismatch: %d != %d" %
++                     (len(reconstructed), len(data)))
++        if hashlib.sha256(reconstructed).hexdigest() != psha:
++            sys.exit("delta self-check hash mismatch")
+         delta = {
++            "format_version": 2,
+             "base_sha": BASE_SHA,
+             "patched_sha": psha,
+-            "phdr_off": note["off"],
+-            "phdr_b64": base64.b64encode(phdr_bytes).decode(),
+-            "hook_off": HOOK,
+-            "hook_b64": base64.b64encode(hook_bytes).decode(),
+-            "devhook_off": DEVHOOK,
+-            "devhook_b64": base64.b64encode(
+-                data[DEVHOOK:DEVHOOK + len(DEVHOOK_ORIG)]).decode(),
+-            "cave_off": off,
+-            "cave_b64": base64.b64encode(bytes(code)).decode(),
++            "base_size": len(base_data),
+             "final_size": len(data),
+-            "cave_len": len(code),
++            "patches": patches,
+         }
+         with open(delta_path, "w") as f:
+             json.dump(delta, f, indent=2)
+-        print("delta %s" % delta_path)
++        print("delta %s (%d complete hunks)" % (delta_path, len(patches)))
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/scripts/aa-lib/liblinux_appshim.c b/scripts/aa-lib/liblinux_appshim.c
+index 96ee00b..35e7d35 100644
+--- a/scripts/aa-lib/liblinux_appshim.c
++++ b/scripts/aa-lib/liblinux_appshim.c
+@@ -53,6 +53,21 @@ unsigned long app_start_time __attribute__((section(".text"))) = 0;
+ unsigned char app_tried __attribute__((section(".text"))) = 0;
+ unsigned char app_enable __attribute__((section(".text"))) = 0;
+ 
++/* The target AppProjection 18.3.164954-release.daily entry prologue at +0x91bb0.
++ * Refuse to patch a different build; verified against the owner rootfs SHA-256
++ * 8f0096bcc0734d4c9766c15bac54c42f302ed7057182c2573b5ac543913960e3. */
++static const unsigned char app_hook_preimage[12] = {
++    0x41, 0x57, 0x41, 0x56, 0x49, 0x89, 0xce, 0x41, 0x55, 0x49, 0x89, 0xd5
++};
++
++static int app_hook_site_matches(void)
++{
++    const unsigned char *p = (const unsigned char *)(app_base + 0x91bb0UL);
++    for (int i = 0; i < (int)sizeof app_hook_preimage; i++)
++        if (p[i] != app_hook_preimage[i]) return 0;
++    return 1;
++}
++
+ static int starts_with(const char *s, const char *p)
+ {
+     while (*p) {
+@@ -123,6 +138,12 @@ static void shim_init(void)
+     app_start_time = (unsigned long)sys_time();
+     log_marker("I", 1);
+ 
++    /* Do not alter sink data or patch code in a different AppProjection build. */
++    if (!app_hook_site_matches()) {
++        log_marker("X", 1);
++        return;
++    }
++
+     {
+         int sid = read_sink_id();
+         if (sid) patch_sink_surface_id((unsigned)sid);
+@@ -140,16 +161,26 @@ static void shim_init(void)
+         }
+     }
+ 
++    unsigned char *hook_site = (unsigned char *)(app_base + 0x91bb0UL);
++    if (!app_hook_site_matches()) {
++        log_marker("X", 1);
++        return;
++    }
+     if (sys_mprotect((void *)((app_base + 0x91bb0UL) & ~0xfffUL), 0x1000, 7) < 0) {
+         log_marker("M", 1);
+         return;
+     }
+-    {
+-        unsigned char *p = (unsigned char *)(app_base + 0x91bb0UL);
+-        u64 hook = (u64)get_app_hook();
+-        p[0] = 0x48; p[1] = 0xB8;              /* movabs rax, imm64 */
+-        *(u64 *)(p + 2) = hook;
+-        p[10] = 0xFF; p[11] = 0xE0;            /* jmp rax */
++    u64 hook = (u64)get_app_hook();
++    hook_site[0] = 0x48; hook_site[1] = 0xB8;  /* movabs rax, imm64 */
++    *(u64 *)(hook_site + 2) = hook;
++    hook_site[10] = 0xFF; hook_site[11] = 0xE0; /* jmp rax */
++    if (sys_mprotect((void *)((app_base + 0x91bb0UL) & ~0xfffUL), 0x1000, 5) < 0) {
++        /* A failed RX restore is serious: put the original instructions back. */
++        for (int i = 0; i < (int)sizeof app_hook_preimage; i++)
++            hook_site[i] = app_hook_preimage[i];
++        (void)sys_mprotect((void *)((app_base + 0x91bb0UL) & ~0xfffUL), 0x1000, 5);
++        log_marker("R", 1);
++        return;
+     }
+     log_marker("P", 1);
+ }
+@@ -184,18 +215,23 @@ static void patch_sink_surface_id(unsigned id)
+     char d[4];
+     char *p1 = (char *)(app_base + 0x1b946eUL);
+     char *p2 = (char *)(app_base + 0x1b955eUL);
+-    if (sys_mprotect((void *)page, 0x3000, 7) < 0) return;
+     if (!(p1[0] == '4' && p1[1] == '0' && p1[2] == '1' && p1[3] == '0' &&
+           p2[0] == '4' && p2[1] == '0' && p2[2] == '1' && p2[3] == '0')) {
+         log_marker("X", 1);
+         return;
+     }
++    /* .rodata is read-only, not executable: grant only write while patching. */
++    if (sys_mprotect((void *)page, 0x3000, 3) < 0) return;
+     d[0] = (char)('0' + (id / 1000) % 10);
+     d[1] = (char)('0' + (id / 100) % 10);
+     d[2] = (char)('0' + (id / 10) % 10);
+     d[3] = (char)('0' + id % 10);
+     p1[0] = d[0]; p1[1] = d[1]; p1[2] = d[2]; p1[3] = d[3];
+     p2[0] = d[0]; p2[1] = d[1]; p2[2] = d[2]; p2[3] = d[3];
++    if (sys_mprotect((void *)page, 0x3000, 1) < 0) {
++        log_marker("R", 1);
++        return;
++    }
+     log_marker("S", 1);
+ }
+ 

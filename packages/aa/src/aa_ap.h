@@ -40,6 +40,7 @@ extern "C" {
 #endif
 
 #define AA_AP_MAX_ADDRESS 15u
+#define AA_AP_DEFAULT_ADDRESS "10.42.0.1"
 /* Our announcement, not a wire fact: the phone dials whatever we send.  The
  * reference wireless setup used 5288. */
 #define AA_AP_DEFAULT_PORT 5288u
