@@ -61,6 +61,9 @@ Item {
     }
     function close() {
         requested = false
+        // Tell the host (launcher Loader) to unload us: without goHome the
+        // tile stays "active" on an invisible page and reopening is dead.
+        goHome()
     }
 
     // Factory-style back chevron, same place and weight as the stock Notifications

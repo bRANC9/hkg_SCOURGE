@@ -504,7 +504,7 @@ if [ "${adv_keep_foreign:-0}" = 1 ] && [ "$_force_menu" != 1 ]; then
     adv_keep=1
     menus_reason=foreign
 fi
-if [ "${SCOURGE_FACTORY_TILES:-0}" != 1 ]; then
+if [ "${SCOURGE_FACTORY_TILES:-0}" != 1 ] && [ "$_force_menu" != 1 ]; then
     adv_keep=1
     menus_reason=launcher-only
 fi

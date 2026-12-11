@@ -72,6 +72,8 @@ Item {
         requested = false
         mode = "confirm"
         popup.opacity = 0
+        // Tell the host (launcher Loader) to unload us, like BatteryPage.
+        goHome()
     }
 
     function dismiss() {
