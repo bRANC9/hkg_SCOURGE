@@ -247,6 +247,18 @@ projection_stop() {
     done
     [ ! -d "/proc/$stopped_projection_pid" ]
 }
+freeze_new_projection() {
+    # The candidate hook's trial needs >= 5 s since DSO init to take its
+    # direct warm-up path; callbacks that fire earlier take the deferred
+    # path against the not-yet-started engine and can leave the AA
+    # interface unstarted for the whole process. Hold a just-started
+    # candidate process briefly so the first trial callback lands past
+    # the delay. Stock starts (no bind mount) are never frozen.
+    mount_present "$LIB" || return 0
+    kill -STOP "$1" 2>/dev/null || return 1
+    sleep 6
+    kill -CONT "$1" 2>/dev/null || return 1
+}
 projection_start() {
     if ! pidof AppProjection >/dev/null 2>&1; then
         projection_request com.lge.avn.applauncher.request.launch int32:110 string:AppProjection string:/app/bin/AppProjection || return 1
@@ -257,7 +269,10 @@ projection_start() {
         case "$projection_pid" in
             '') ;;
             *[!0-9]*) return 1;;
-            *) [ "$projection_pid" != "${stopped_projection_pid:-}" ] && return 0;;
+            *) if [ "$projection_pid" != "${stopped_projection_pid:-}" ]; then
+                   freeze_new_projection "$projection_pid" || return 1
+                   return 0
+               fi;;
         esac
         sleep 1
         projection_wait=$((projection_wait+1))

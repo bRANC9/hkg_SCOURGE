@@ -363,5 +363,35 @@ class WirelessBundleTests(unittest.TestCase):
                 self.assertEqual(result.stdout, expected, body)
 
 
+    def test_projection_start_freezes_only_candidate_process(self) -> None:
+        runtime = ROOT / "tools/aa/wireless_hu_runtime.sh"
+        functions, _ = runtime.read_text(encoding="utf-8").rsplit('\ncase "$MODE" in\n', 1)
+        stub = r'''
+        KILL_LOG=$1
+        mount_present() { [ "$1" = "$LIB" ] && [ "$CANDIDATE" = 1 ]; }
+        projection_request() { :; }
+        kill() { printf 'kill %s\n' "$*" >>"$KILL_LOG"; }
+        sleep() { :; }
+        calls=0
+        pidof() {
+            calls=$((calls + 1))
+            if [ "$calls" -eq 1 ]; then return 1; fi
+            printf '4242\n'
+        }
+        stopped_projection_pid=
+        if projection_start; then echo started; else echo failed; fi
+        '''
+        with tempfile.TemporaryDirectory() as temp_dir:
+            kill_log = Path(temp_dir) / "kill.log"
+            for candidate, expected in ((1, ["kill -STOP 4242", "kill -CONT 4242"]), (0, [])):
+                kill_log.write_text("")
+                result = subprocess.run(
+                    ["sh", "-c", functions + f"\nCANDIDATE={candidate}\n" + stub,
+                     str(runtime), "status", str(kill_log)],
+                    capture_output=True, text=True, check=True)
+                self.assertEqual(result.stdout, "started\n", (candidate, result.stderr))
+                self.assertEqual(kill_log.read_text().splitlines(), expected, candidate)
+
+
 if __name__ == "__main__":
     unittest.main()
