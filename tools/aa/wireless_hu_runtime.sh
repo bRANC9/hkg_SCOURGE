@@ -518,7 +518,7 @@ write_autostart_unit() {
     {
         printf '[Unit]\n'
         printf 'Description=Scourge Wireless Android Auto (opt-in)\n'
-        printf 'After=ApplicationLauncher.service vbtd.service wifi-daemon.service\n'
+        printf 'After=multi-user.target\n'
         printf 'Wants=ApplicationLauncher.service vbtd.service wifi-daemon.service\n'
         printf '\n[Service]\n'
         printf 'Type=oneshot\n'

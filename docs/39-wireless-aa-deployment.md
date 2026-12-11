@@ -58,13 +58,13 @@ The trial is session-only, so a reboot used to end it. `enable-autostart` (or `i
     sh /rw_data/aa/wireless-aa-bundle/wireless_hu_runtime.sh enable-autostart
     sh /rw_data/aa/wireless-aa-bundle/wireless_hu_runtime.sh disable-autostart
 
-- The unit is `/etc/systemd/system/scourge-aa-autostart.service` with a hand-made `multi-user.target.wants` symlink; `systemctl enable` refuses it on this systemd, so the symlink is created directly. It runs `wireless_hu_runtime.sh boot`, ordered after ApplicationLauncher, vbtd and wifi-daemon.
+- The unit is `/etc/systemd/system/scourge-aa-autostart.service` with a hand-made `multi-user.target.wants` symlink; `systemctl enable` refuses it on this systemd, so the symlink is created directly. It runs `wireless_hu_runtime.sh boot` with `After=multi-user.target` and `Wants=` on ApplicationLauncher, vbtd and wifi-daemon; the script itself polls for those services and the AP. (Ordering directly after them left the job unexecuted on the first real reboot — ExecMainStartTimestamp stayed 0 — while wifi-daemon's `After=multi-user.target` pattern starts reliably.)
 - `/etc` is on the read-only root, so the unit and symlink are written inside a `mount -o remount,rw /` window that always ends with `remount,ro` plus a verification of the ro state. Nothing else is written to the root filesystem.
 - `boot` waits up to 120 s for ApplicationLauncher/vbtd and for `wlan0` to report `type AP`, then runs the same install path as a manual trial.
 - A state file from an older boot (`install_boot=stale_after_reboot`) is cleaned back to stock first and then reinstalled; a state file from the running boot makes `boot` a no-op, so it never tears down a live trial.
 - Any failure falls back to the stock restore path, and `restore`/`disable-autostart` removes the unit again, so a failing boot cannot loop.
 
-Verified on the owner's HU on 2026-12-11 by writing the unit, running `systemctl is-enabled scourge-aa-autostart.service` (`enabled`), confirming the root was back to `ro,noatime,data=ordered` and the live trial stayed active. **The boot path itself has not run yet**: the first real power-on with the unit enabled is still the open check.
+Verified on the owner's HU on 2026-12-11: unit written, `systemctl is-enabled` = `enabled`, root back to `ro,noatime,data=ordered`, live trial untouched. On the first real reboot the unit did **not** execute (no `autostart.log`, ExecMainStartTimestamp 0) although it was enabled and listed in multi-user.target's dependencies; a manual `systemctl start` then ran the boot path cleanly (stale-state recovery + reinstall, `boot_active`). The ordering was therefore hardened to `After=multi-user.target` (the wifi-daemon pattern) — the next power-on is the confirming check for the automatic path.
 
 ## Current evidence and open blockers
 
