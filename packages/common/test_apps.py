@@ -24,12 +24,12 @@ REGISTRY = (PACKAGES / "launcher/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScre
             / "ScourgeAppsRegistry.qml")
 
 OEM_ICON_MANIFESTS = {
-    "wifi/apps/wifi.app": "image://AppHomeScreen/home/99x99/home_wifi_99_n.png",
-    "battery/apps/battery.app": "image://AppHomeScreen/home/99x99/home_ev_99_n.png",
-    "ambient/apps/ambient.app": "image://AppHomeScreen/home/99x99/home_theme_layout_99_n.png",
-    "cand/apps/can.app": "image://AppHomeScreen/home/99x99/home_info_eu_99_n.png",
-    "fake-engine/apps/fake-engine.app": "image://AppHomeScreen/home/99x99/home_sound_99_n.png",
-    "tweaks/apps/reboot.app": "image://AppHomeScreen/home/99x99/home_system_info_99_n.png",
+    "wifi/apps/wifi.app": "file:///app/share/AppHomeScreen/wifi/wifi_icon_n.png",
+    "battery/apps/battery.app": "file:///app/share/AppHomeScreen/battery/battery_icon_n.png",
+    "ambient/apps/ambient.app": "file:///app/share/AppHomeScreen/ambient/ambient_icon_n.png",
+    "cand/apps/can.app": "file:///app/share/AppHomeScreen/cand/can_icon_n.png",
+    "fake-engine/apps/fake-engine.app": "file:///app/share/AppHomeScreen/fake-engine/engine_icon_n.png",
+    "tweaks/apps/reboot.app": "file:///app/share/AppHomeScreen/tweaks/reboot_icon_n.png",
 }
 
 FAILURES: list[str] = []
@@ -81,7 +81,7 @@ def test_register_and_generate() -> None:
         (out / "apps/battery.app").write_text("id=battery\ntitle=Battery\nglyph=EV\npage=BatteryPage.qml\norder=20\n")
         (out / "apps/can.app").write_text("id=can\ntitle=CAN monitor\nglyph=CAN\npage=CanPage.qml\norder=10\nsignalIcon=1\n")
         (out / "apps/battery.app").write_text(
-            "id=battery\ntitle=Battery\nglyph=EV\nicon=image://AppHomeScreen/home/99x99/home_ev_99_n.png\n"
+            "id=battery\ntitle=Battery\nglyph=EV\nicon=file:///app/share/AppHomeScreen/battery/battery_icon_n.png\n"
             "page=BatteryPage.qml\norder=20\n")
         (out / "apps/ghost.app").write_text("id=ghost\ntitle=Ghost\nglyph=X\npage=GhostPage.qml\norder=30\n")
         run(f'apps_install_bundle "{out}" "{qml}"')
@@ -105,8 +105,8 @@ def test_register_and_generate() -> None:
         check("apps.json carries what a tile needs",
               all(key in parsed[0] for key in ("id", "title", "glyph", "page")), parsed[:1])
         check("the package icon reaches both artefacts",
-              any(entry.get("icon") == "image://AppHomeScreen/home/99x99/home_ev_99_n.png" for entry in parsed)
-              and 'icon: "image://AppHomeScreen/home/99x99/home_ev_99_n.png"' in catalog, (parsed, "battery_icon_n.png" in catalog))
+              any(entry.get("icon") == "file:///app/share/AppHomeScreen/battery/battery_icon_n.png" for entry in parsed)
+              and 'icon: "file:///app/share/AppHomeScreen/battery/battery_icon_n.png"' in catalog, (parsed, "battery_icon_n.png" in catalog))
         check("apps.json skips the app whose page is missing",
               "ghost" not in [entry["id"] for entry in parsed], parsed)
         again = run(f'apps_install_bundle "{out}" "{qml}"; echo $app_registry_count')

@@ -182,12 +182,12 @@ STATUS = {
         # The real installed catalog (manifests, in order) so the light
         # glyph tiles render as on the car.
         "apps": [
-            {"id": "can", "title": "CAN monitor", "detail": "Signals · frames · live trace", "glyph": "CAN", "page": "CanPage.qml", "icon": "image://AppHomeScreen/home/99x99/home_info_eu_99_n.png"},
-            {"id": "battery", "title": "Battery", "detail": "EV · preconditioning · charge door", "glyph": "EV", "page": "BatteryPage.qml", "icon": "image://AppHomeScreen/home/99x99/home_ev_99_n.png"},
-            {"id": "wifi", "title": "Wi-Fi", "detail": "Client · AP · CarPlay radio", "glyph": "WiFi", "page": "WifiPage.qml", "icon": "image://AppHomeScreen/home/99x99/home_wifi_99_n.png"},
-            {"id": "ambient", "title": "Ambient", "detail": "Reactive ambient light", "glyph": "RGB", "page": "AmbientPage.qml", "icon": "image://AppHomeScreen/home/99x99/home_theme_layout_99_n.png"},
-            {"id": "fake-engine", "title": "Fake Engine", "detail": "Parked engine sound", "glyph": "SND", "page": "FakeEnginePage.qml", "icon": "image://AppHomeScreen/home/99x99/home_sound_99_n.png"},
-            {"id": "reboot", "title": "Restart", "detail": "Restart head unit", "glyph": "REST", "page": "RebootPage.qml", "icon": "image://AppHomeScreen/home/99x99/home_system_info_99_n.png"},
+            {"id": "can", "title": "CAN monitor", "detail": "Signals · frames · live trace", "glyph": "CAN", "page": "CanPage.qml", "icon": "file:///app/share/AppHomeScreen/cand/can_icon_n.png"},
+            {"id": "battery", "title": "Battery", "detail": "EV · preconditioning · charge door", "glyph": "EV", "page": "BatteryPage.qml", "icon": "file:///app/share/AppHomeScreen/battery/battery_icon_n.png"},
+            {"id": "wifi", "title": "Wi-Fi", "detail": "Client · AP · CarPlay radio", "glyph": "WiFi", "page": "WifiPage.qml", "icon": "file:///app/share/AppHomeScreen/wifi/wifi_icon_n.png"},
+            {"id": "ambient", "title": "Ambient", "detail": "Reactive ambient light", "glyph": "RGB", "page": "AmbientPage.qml", "icon": "file:///app/share/AppHomeScreen/ambient/ambient_icon_n.png"},
+            {"id": "fake-engine", "title": "Fake Engine", "detail": "Parked engine sound", "glyph": "SND", "page": "FakeEnginePage.qml", "icon": "file:///app/share/AppHomeScreen/fake-engine/engine_icon_n.png"},
+            {"id": "reboot", "title": "Restart", "detail": "Restart head unit", "glyph": "REST", "page": "RebootPage.qml", "icon": "file:///app/share/AppHomeScreen/tweaks/reboot_icon_n.png"},
         ],
     },
     "battery": {
@@ -336,23 +336,28 @@ def _prepare_icons(status) -> Path | None:
     Decoded PNGs are OEM artwork: they stay in gitignored work/, never tracked.
     """
     import re
-    names = sorted(set(re.findall(r"home/99x99/([A-Za-z0-9_]+)", json.dumps(status))))
+    names = sorted(set(re.findall(r"([A-Za-z0-9_]+\.png)", json.dumps(status))))
     if not names:
         return None
     src_dir = ROOT / "work/rootfs/app/share/images/genesis/home/99x99"
-    if not src_dir.is_dir():
-        return None
     astcenc = os.environ.get("ASTCENC") or shutil.which("astcenc") or "/tmp/astcenc"
     if not (astcenc and Path(astcenc).is_file()):
-        return None
+        astcenc = None
     cache = ROOT / "work/qmlrender-icons"
     cache.mkdir(parents=True, exist_ok=True)
     for name in names:
-        png = cache / (name + ".png")
+        png = cache / name
         if png.is_file():
             continue
-        header = src_dir / (name + ".png.astc.header")
-        blocks = src_dir / (name + ".png.astc.lz4")
+        plains = list(ROOT.glob("packages/*/artifacts/**/" + name))
+        if plains:
+            shutil.copyfile(plains[0], png)
+            continue
+        if not astcenc or not src_dir.is_dir():
+            continue
+        stem = name[:-4] if name.endswith(".png") else name
+        header = src_dir / (stem + ".png.astc.header")
+        blocks = src_dir / (stem + ".png.astc.lz4")
         if not header.is_file() or not blocks.is_file():
             continue
         hdr = header.read_bytes()
@@ -373,7 +378,7 @@ def _prepare_icons(status) -> Path | None:
         if plain is None:
             continue
         with tempfile.TemporaryDirectory(prefix="astc-icon-") as td:
-            astc_path = Path(td) / (name + ".astc")
+            astc_path = Path(td) / (stem + ".astc")
             astc_path.write_bytes(hdr + plain)
             r = subprocess.run([astcenc, "-dl", str(astc_path), str(png)],
                                capture_output=True, text=True, timeout=60)
