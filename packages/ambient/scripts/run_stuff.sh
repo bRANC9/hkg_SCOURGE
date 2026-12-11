@@ -408,6 +408,7 @@ else
         case "$_max" in ''|*[!0-9]*) ambient_skip=0 ;; *) ambient_skip=$((_max + 1)) ;; esac
         log "inject: slot=$ambient_skip (ordinals already used by the SCOURGE tiles)"
     fi
+    [ "${SCOURGE_FACTORY_TILES:-0}" != 1 ] && inject_state="launcher-only"
     if [ "$inject_state" != "skipped" ]; then
         :
     elif grep -q 'function firstEmptySlot' "$cur" 2>/dev/null; then

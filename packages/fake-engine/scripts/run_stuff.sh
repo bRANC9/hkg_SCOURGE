@@ -56,7 +56,18 @@ if [ -d "$QML_DIR" ]; then
         io_copy "$_src" "$QML_DIR/$_f" || fail "qml_copy:$_f"
     done
     _cur="$QML_DIR/$ADV"
-    if [ -f "$_cur" ] && [ -f "$PAYLOAD/lib/qml_inject.sh" ]; then
+    if [ "${SCOURGE_FACTORY_TILES:-0}" != 1 ]; then
+        echo "qml: factory tile skipped (launcher-only entry point)" >> "$LOG"
+        fe_inject="launcher-only"
+        if [ -f "$PAYLOAD/lib/apps.sh" ]; then
+            . "$PAYLOAD/lib/apps.sh"
+            if apps_install_bundle "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0" "$QML_DIR"; then
+                echo "apps: launcher catalog regenerated ($app_bundle_registered registered, $app_registry_count listed)" >> "$LOG"
+            else
+                echo "WARNING: launcher catalog regeneration failed" >> "$LOG"
+            fi
+        fi
+    elif [ -f "$_cur" ] && [ -f "$PAYLOAD/lib/qml_inject.sh" ]; then
         # Restore point before the first injection: the live Advanced file,
         # with the shared retention rule (restore point + newest snapshots,
         # pruned before the new one is allocated - docs/11).

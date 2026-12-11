@@ -504,6 +504,10 @@ if [ "${adv_keep_foreign:-0}" = 1 ] && [ "$_force_menu" != 1 ]; then
     adv_keep=1
     menus_reason=foreign
 fi
+if [ "${SCOURGE_FACTORY_TILES:-0}" != 1 ]; then
+    adv_keep=1
+    menus_reason=launcher-only
+fi
 case "$menus_reason" in
     subset) log "menus kept: subset run over a home screen that already carries the battery tile (drop force_menu on the stick to replace the menus)" ;;
     foreign) log "menus kept: the live home screen owns blocks this bundle cannot re-inject ($_lost_blocks) - drop force_menu on the stick to replace them anyway" ;;

@@ -163,7 +163,18 @@ if [ -d "$QML_DIR" ]; then
         log "qml: injector missing ($INJECT); the page cannot be installed"
         qml_state=no_injector
     fi
-    if [ -f "$_cur" ] && [ -f "$INJECT" ]; then
+    if [ "${SCOURGE_FACTORY_TILES:-0}" != 1 ]; then
+        log "qml: factory tile skipped (launcher-only entry point)"
+        qml_state="launcher-only"
+        if [ -f "$PAYLOAD/lib/apps.sh" ]; then
+            . "$PAYLOAD/lib/apps.sh"
+            if apps_install_bundle "$PAYLOAD/qml/AppHomeScreen/qml_eco3.0" "$QML_DIR"; then
+                log "apps: launcher catalog regenerated ($app_bundle_registered registered, $app_registry_count listed)"
+            else
+                log "WARNING: launcher catalog regeneration failed"
+            fi
+        fi
+    elif [ -f "$_cur" ] && [ -f "$INJECT" ]; then
         # Restore point before the first injection, with the shared retention
         # rule (packages/common/install_io.sh).
         io_backup_begin "$RW_DIR/backup" || fail backup_alloc

@@ -1724,6 +1724,10 @@ _swap_verdict=$(menu_swap_verdict "$cur_adv" "$_staged_adv" WIFI_PAYLOAD_260128 
     "$_force_menu" "${SCOURGE_SUBSET_RUN:-0}")
 case "$_swap_verdict" in keep:*) install_menus=0 ;; *) install_menus=1 ;; esac
 menus_reason=${_swap_verdict#*:}
+if [ "${SCOURGE_FACTORY_TILES:-0}" != 1 ]; then
+    install_menus=0
+    log "menus kept: factory tiles disabled (launcher-only entry point)"
+fi
 case "$menus_reason" in
     subset) log "menus kept: subset run over a home screen that already carries the WiFi tile (drop force_menu on the stick to replace the menus)" ;;
     foreign) log "menus kept: the live home screen owns blocks this bundle cannot re-inject ($_lost_blocks) - drop force_menu on the stick to replace them anyway" ;;
