@@ -807,7 +807,7 @@ Item {
         QText {
             anchors.centerIn: parent
             text: "\u2039"
-            font.pixelSize: 54
+            font.pixelSize: 40
             textBold: true
             color: "#D8D8D8"
         }
