@@ -26,13 +26,18 @@ class Model : public QObject {
     Q_PROPERTY(bool requestHomeByPP MEMBER home NOTIFY requestHomeByPPChanged)
     Q_PROPERTY(int currentScreen MEMBER screen NOTIFY currentScreenChanged)
     Q_PROPERTY(int currentHomeAdvancedPageIdx MEMBER page NOTIFY currentHomeAdvancedPageIdxChanged)
+    Q_PROPERTY(QString dayLightSuffix MEMBER daySuffix NOTIFY dayLightSuffixChanged)
 public:
     bool wide = true, other = false, popup = false, home = false;
     int screen = 0, page = 0;
+    // Render-harness theme switch: QMLRENDER_DAY=1 selects the day suffix
+    // the pages test for ("#GUI_DAY"); anything else is the night theme.
+    QString daySuffix = qEnvironmentVariableIsSet("QMLRENDER_DAY") ? "#GUI_DAY" : "#GUI_NIGHT";
 signals:
     void isWideScrChanged(); void isAtOtherAppChanged(); void sysPopupShowingChanged();
     void requestHomeByPPChanged(); void currentScreenChanged(); void currentHomeAdvancedPageIdxChanged();
     void buttonBackClicked();
+    void dayLightSuffixChanged();
 };
 
 class Constants : public QObject {

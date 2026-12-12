@@ -16,6 +16,10 @@ Item {
     STheme { id: theme }
 
     property bool pressActive: false
+    // The tile face is transparent, so everything on it must follow the
+    // vendor day/night theme (the host carousel background does).
+    property bool isDay: (typeof AppHomeModel !== "undefined"
+                           && AppHomeModel.dayLightSuffix === "#GUI_DAY")
     property string tileTitle: ""
     // The factory launcher icon (an OEM AppHomeScreen image-provider URL from
     // the manifest). The tile face itself is transparent, so the carousel
@@ -34,6 +38,16 @@ Item {
         width: 99
         height: 99
 
+        // Subtle plate behind the glyph, like the stock tile faces: a
+        // rounded square a touch larger than the icon, faintly filled and
+        // hairline-bordered, flipping with the theme.
+        Rectangle {
+            anchors.centerIn: parent
+            width: 99; height: 99; radius: 22
+            color: root.isDay ? Qt.rgba(1, 1, 1, 0.45) : Qt.rgba(1, 1, 1, 0.05)
+            border.width: 1.5
+            border.color: root.isDay ? Qt.rgba(0, 0, 0, 0.10) : Qt.rgba(1, 1, 1, 0.16)
+        }
         Rectangle { visible: root.signalIcon; x: 12; y: 30; width: 75; height: 2; color: theme.stateOn }
         Repeater {
             visible: root.signalIcon
@@ -63,7 +77,7 @@ Item {
         anchors.verticalCenterOffset: 38
         text: root.tileTitle
         fontSize: ConstantModel.FONT_SIZE_39
-        textColor: theme.textPrimary
+        textColor: root.isDay ? "#101418" : theme.textPrimary
         elideText: false
         horizontalAlignment: Text.AlignHCenter
     }
