@@ -104,6 +104,12 @@ PAGES = {
         "home": ["ScourgeAppsRegistry.qml"],
         "setup": ROOT / "tools/qmlrender/setup_generic.cpp",
     },
+    "store": {
+        "dir": ROOT / "packages/launcher/artifacts/qml/AppHomeScreen/qml_eco3.0",
+        "page": "AppStorePage.qml",
+        "components": [],
+        "setup": ROOT / "tools/qmlrender/setup_generic.cpp",
+    },
     "popup_usb": {
         "dir": ROOT / "tools/qmlrender/fixtures/popup",
         "page": "ProjectionUsbPopup.qml",
@@ -190,6 +196,16 @@ STATUS = {
             {"id": "fake-engine", "title": "Fake Engine", "detail": "Parked engine sound", "glyph": "SND", "page": "FakeEnginePage.qml", "icon": "file:///app/share/AppHomeScreen/fake-engine/engine_icon_n.png"},
             {"id": "tweaks", "title": "Tweaks", "detail": "Settings & tweaks", "glyph": "TWK", "page": "TweaksPage.qml", "icon": "file:///app/share/AppHomeScreen/tweaks/tweaks_icon_n.png"},
             {"id": "reboot", "title": "Restart", "detail": "Restart head unit", "glyph": "REST", "page": "RebootPage.qml", "icon": "file:///app/share/AppHomeScreen/tweaks/reboot_icon_n.png"},
+            {"id": "store", "title": "App Store", "detail": "Install SCOURGE packages", "glyph": "GET", "page": "AppStorePage.qml", "icon": "file:///app/share/AppHomeScreen/launcher/store_icon_n.png"},
+        ],
+    },
+    "store": {
+        "index_state": "cached",
+        "status": {"state": "idle", "package": "", "message": ""},
+        "packages": [
+            {"id": "wifi", "title": "Wi-Fi", "detail": "Client \u00b7 AP \u00b7 CarPlay radio", "version": "2026-12-12", "size": 1234567, "installed": True, "update": False},
+            {"id": "ambient", "title": "Ambient", "detail": "Reactive ambient light", "version": "2026-12-12", "size": 2345678, "installed": False, "update": False},
+            {"id": "battery", "title": "Battery", "detail": "EV \u00b7 preconditioning \u00b7 charge door", "version": "2026-12-12", "size": 3456789, "installed": False, "update": True},
         ],
     },
     "battery": {

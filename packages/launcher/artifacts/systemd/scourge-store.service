@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=SCOURGE app store daemon (localhost only)
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/rw_data/launcher/bin/scourge-store-daemon --config /rw_data/launcher/store.conf
+Restart=on-failure
+RestartSec=10
+User=root
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=10
+
+[Install]
+WantedBy=multi-user.target

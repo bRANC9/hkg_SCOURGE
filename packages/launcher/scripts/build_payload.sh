@@ -13,12 +13,16 @@ fi
 mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/HomeScreen" \
          "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component" \
          "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps" \
-         "$OUT/payload/qml" "$OUT/payload/lib" "$OUT/docs"
+         "$OUT/payload/qml" "$OUT/payload/lib" "$OUT/docs" \
+         "$OUT/payload/bin" "$OUT/payload/systemd" "$OUT/payload/assets/launcher"
 
 QML_OUT="$OUT/payload/qml/AppHomeScreen/qml_eco3.0"
 cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsPage.qml" "$QML_OUT/HomeScreen/"
 cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ScourgeAppsRegistry.qml" "$QML_OUT/HomeScreen/"
 cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/component/STile.qml" "$QML_OUT/component/"
+cp -f "$HERE/artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/AppStorePage.qml" "$QML_OUT/HomeScreen/"
+cp -f "$HERE/artifacts/assets/launcher/store_icon_n.png" "$OUT/payload/assets/launcher/"
+cp -f "$HERE/artifacts/assets/launcher/store_icon_d.png" "$OUT/payload/assets/launcher/"
 # Manifests this bundle carries on its own (the launcher itself registers nothing).
 for manifest in "$HERE"/apps/*.app; do
     [ -f "$manifest" ] || continue
@@ -49,6 +53,12 @@ printf '%s\n' "SCOURGE launcher — the app hub: one carousel card, one tile per
     "apps/*.app manifest the other packages installed and regenerates" \
     "the GENERATED section of HomeScreen/ScourgeAppsRegistry.qml. Restore reverses" \
     "the card patch; recover-no-ui.sh does it from the stick when the screen is dark." > "$OUT/README.txt"
+
+# App-store daemon (prebuilt; nothing is compiled on the car).
+CC=${CC:-cc}
+"$CC" -O2 -Wall -Wextra -march=x86-64 -mtune=generic -static \
+    -o "$OUT/payload/bin/scourge-store-daemon" "$HERE/src/store_daemon.c"
+cp -f "$HERE/artifacts/systemd/scourge-store.service" "$OUT/payload/systemd/"
 
 # The manifest covers what the stick keeps verbatim.  run_stuff.sh is renamed to
 # stage.sh by the combo stager, so it is not listed here; card.sh is copied as is.

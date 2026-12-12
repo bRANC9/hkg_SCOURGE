@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+"""End-to-end host test for scourge-store-daemon (packages/launcher/src).
+
+Builds the daemon with the host compiler, serves it a file:// index and a
+file:// payload zip whose run_stuff.sh drops a marker, then drives the HTTP
+API: refresh -> list -> install -> installed state, plus a SHA-256 mismatch
+refusal.  No network, no root.
+"""
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src/store_daemon.c"
+PORT = 18098
+BASE = "http://127.0.0.1:%d" % PORT
+
+
+def http(method, path, body=None):
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode())
+
+
+def wait_status(want, timeout=60):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = http("GET", "/store/status")
+        if last["state"] == want:
+            return last
+        time.sleep(0.2)
+    raise AssertionError("status never became %s (last: %s)" % (want, last))
+
+
+def main():
+    tmp = Path(tempfile.mkdtemp(prefix="scourge-store-test-"))
+    daemon = tmp / "scourge-store-daemon"
+    proc = None
+    try:
+        subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-o", str(daemon), str(SRC)],
+                       check=True, capture_output=True, text=True)
+
+        tree = tmp / "tree"
+        tree.mkdir()
+        (tree / "run_stuff.sh").write_text(
+            "#!/bin/sh\n"
+            "printf 'installed-marker\\n' > \"$USB_DIR/installed.marker\"\n"
+            "printf 'status=OK\\n' > \"$USB_DIR/run_stuff_result.txt\"\n"
+            "exit 0\n")
+        payload_zip = tmp / "demo.zip"
+        import zipfile
+        with zipfile.ZipFile(payload_zip, "w") as zf:
+            zf.write(tree / "run_stuff.sh", "run_stuff.sh")
+        digest = hashlib.sha256(payload_zip.read_bytes()).hexdigest()
+        bad_zip = tmp / "bad.zip"
+        shutil.copyfile(payload_zip, bad_zip)
+        index = {"packages": [
+            {"id": "demo", "title": "Demo", "detail": "Test package", "version": "1.0",
+             "url": "file://" + str(payload_zip), "sha256": digest,
+             "size": payload_zip.stat().st_size},
+            {"id": "bad", "title": "Bad", "detail": "Wrong digest", "version": "1.0",
+             "url": "file://" + str(bad_zip), "sha256": "0" * 64,
+             "size": bad_zip.stat().st_size},
+        ]}
+        index_path = tmp / "store-index.json"
+        index_path.write_text(json.dumps(index))
+
+        work = tmp / "work"
+        conf = tmp / "store.conf"
+        conf.write_text("PORT=%d\nWORK_DIR=%s\nINDEX_URL=file://%s\n"
+                        % (PORT, work, index_path))
+        proc = subprocess.Popen(
+            [str(daemon), "--config", str(conf)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        deadline = time.time() + 15
+        while True:
+            try:
+                health = http("GET", "/health")
+                break
+            except Exception:
+                if time.time() > deadline or proc.poll() is not None:
+                    raise AssertionError("daemon did not come up: %s" % proc.stdout.read())
+                time.sleep(0.2)
+        assert health["ok"], health
+
+        listing = http("GET", "/store/list")
+        assert listing["index_state"] == "none" and listing["packages"] == [], listing
+
+        http("POST", "/store/refresh", {})
+        wait_status("done")
+        listing = http("GET", "/store/list")
+        by_id = {p["id"]: p for p in listing["packages"]}
+        assert listing["index_state"] == "cached", listing
+        assert by_id["demo"]["installed"] is False, by_id
+        assert by_id["bad"]["installed"] is False, by_id
+
+        http("POST", "/store/install", {"id": "demo"})
+        status = wait_status("done")
+        assert status["package"] == "demo", status
+        assert (work / "app/demo/installed.marker").is_file()
+        assert (work / "installed/demo.version").read_text().strip() == "1.0"
+        listing = http("GET", "/store/list")
+        by_id = {p["id"]: p for p in listing["packages"]}
+        assert by_id["demo"]["installed"] is True, by_id
+
+        http("POST", "/store/install", {"id": "bad"})
+        status = wait_status("error")
+        assert status["package"] == "bad", status
+        assert not (work / "installed/bad.version").exists()
+        assert not (work / "app/bad/installed.marker").exists()
+
+        try:
+            http("POST", "/store/install", {"id": "nope/../x"})
+            raise AssertionError("bad id accepted")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400, exc.code
+
+        print("PASS: store daemon refresh/list/install/verify/refuse")
+        return 0
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

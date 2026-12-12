@@ -38,9 +38,13 @@ if [ -f "$QML_DIR/$ADV" ] && [ -f "$CARD_PATCHER" ] && \
         && card_state=reverted || card_state=revert_failed
 fi
 for _f in HomeScreen/ScourgeAppsPage.qml HomeScreen/ScourgeAppsRegistry.qml \
-          component/STile.qml; do
+          HomeScreen/AppStorePage.qml component/STile.qml; do
     io_remove "$QML_DIR/$_f" 2>/dev/null || true
 done
+systemctl stop scourge-store.service >/dev/null 2>&1 || true
+systemctl disable scourge-store.service >/dev/null 2>&1 || true
+io_remove /etc/systemd/system/scourge-store.service 2>/dev/null || true
+rm -f "$RW_DIR/bin/scourge-store-daemon" 2>/dev/null || true
 rm -rf /root/.cache/AppHomeScreen /root/.cache/qtshadercache /tmp/qmlcache \
        /tmp/qt-qml-cache 2>/dev/null || true
 result "status=OK" "card=$card_state" "restart=deferred" "log=$LOG"

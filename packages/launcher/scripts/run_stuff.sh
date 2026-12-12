@@ -40,7 +40,7 @@ CARD_PATCHER=${LAUNCHER_CARD_PATCHER:-$PAYLOAD/lib/card_page.sh}
 CARD_BLOCK="$PAYLOAD/qml/ScourgeLauncherCard.instance.qml"
 MARKER="SCOURGE_LAUNCHER_260128"
 CARD_MARKER="SCOURGE_LAUNCHER_CARD_260128"
-NEW_FILES="HomeScreen/ScourgeAppsPage.qml HomeScreen/ScourgeAppsRegistry.qml component/STile.qml"
+NEW_FILES="HomeScreen/ScourgeAppsPage.qml HomeScreen/ScourgeAppsRegistry.qml HomeScreen/AppStorePage.qml component/STile.qml"
 
 io_init || fail io_init
 trap 'io_restore_root || true' EXIT
@@ -148,6 +148,26 @@ else
     fi
 fi
 
+# --- app-store daemon ------------------------------------------------------
+store_state=off
+if [ -f "$PAYLOAD/bin/scourge-store-daemon" ]; then
+    mkdir -p "$RW_DIR/bin" "$RW_DIR/store" 2>/dev/null || true
+    cp -f "$PAYLOAD/bin/scourge-store-daemon" "$RW_DIR/bin/scourge-store-daemon" \
+        && chmod 755 "$RW_DIR/bin/scourge-store-daemon" 2>/dev/null || true
+    io_ensure_rw >> "$LOG" 2>&1 || true
+    io_copy "$PAYLOAD/systemd/scourge-store.service" /etc/systemd/system/scourge-store.service \
+        && store_state=on || log "store: unit copy failed"
+    if [ ! -f "$RW_DIR/store.conf" ]; then
+        printf '%s\n' "PORT=8097" "WORK_DIR=$RW_DIR/store" \
+            "INDEX_URL=https://github.com/bRANC9/hkg_SCOURGE/releases/latest/download/store-index.json" \
+            > "$RW_DIR/store.conf" 2>/dev/null || true
+    fi
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl enable scourge-store.service >/dev/null 2>&1 || true
+    systemctl restart scourge-store.service >/dev/null 2>&1 || true
+    log "store: daemon=$store_state"
+fi
+
 # A stale QML cache keeps rendering the old home screen.
 rm -rf /root/.cache/AppHomeScreen /root/.cache/qtshadercache \
        /tmp/qmlcache /tmp/qt-qml-cache 2>/dev/null || true
@@ -156,6 +176,6 @@ restart=deferred
 [ "${SCOURGE_DEFER_UI_RESTART:-1}" = 1 ] || restart=none
 result "status=OK" "qml=$qml_state" "apps=$apps" \
     "apps_skipped=${apps_skipped:-none}" "card=$card_state" \
-    "restart=$restart" "log=$LOG"
+    "restart=$restart" "store=$store_state" "log=$LOG"
 log "=== launcher done: apps=$apps card=$card_state qml=$qml_state ==="
 exit 0
