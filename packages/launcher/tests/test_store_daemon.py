@@ -104,6 +104,7 @@ def main():
         http("POST", "/store/refresh", {})
         wait_status("done")
         listing = http("GET", "/store/list")
+        assert [p["id"] for p in listing["packages"]] == ["demo", "bad"], listing
         by_id = {p["id"]: p for p in listing["packages"]}
         assert listing["index_state"] == "cached", listing
         assert by_id["demo"]["installed"] is False, by_id

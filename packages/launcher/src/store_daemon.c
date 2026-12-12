@@ -348,7 +348,13 @@ static int index_load(void)
     index_free();
     char *text = read_whole(g_index_path, NULL);
     if (!text) return -1;
-    const char *p = text;
+    /* Parse only the packages array: starting at the root object would
+     * fabricate a duplicate of its first entry (the id search runs ahead
+     * into the first package object). */
+    const char *p = strstr(text, "\"packages\"");
+    if (!p) { free(text); return -1; }
+    p = strchr(p, '[');
+    if (!p) { free(text); return -1; }
     while ((p = strchr(p, '{')) != NULL) {
         package_t pkg;
         memset(&pkg, 0, sizeof(pkg));
