@@ -37,6 +37,12 @@ if [ -f "$QML_DIR/$ADV" ] && [ -f "$CARD_PATCHER" ] && \
             --revert >> "$LOG" 2>&1 \
         && card_state=reverted || card_state=revert_failed
 fi
+# Never delete the hub files while the patched home screen still references
+# them: a failed revert plus missing ScourgeAppsPage/Registry breaks
+# AppHomeScreen on the next load.  Fail loudly and keep the files instead.
+if [ -f "$QML_DIR/$ADV" ] && grep -q "SCOURGE_LAUNCHER_CARD_260128" "$QML_DIR/$ADV" 2>/dev/null; then
+    fail "card_revert_failed: home screen still references the hub; files kept"
+fi
 for _f in HomeScreen/ScourgeAppsPage.qml HomeScreen/ScourgeAppsRegistry.qml \
           HomeScreen/AppStorePage.qml component/STile.qml; do
     io_remove "$QML_DIR/$_f" 2>/dev/null || true

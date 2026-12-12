@@ -107,8 +107,20 @@ for u in scourge-store cand wifi-daemon regd luced fake-engine; do
     systemctl disable "$u" >/dev/null 2>&1 || true
 done
 rm -rf /rw_data/launcher/store /rw_data/cand/markers.txt 2>/dev/null || true
+# Stale app manifests would resurrect tiles for removed apps on the next
+# hub install; the apps/ directory itself is SCOURGE-created.
+mount -o remount,rw / 2>/dev/null || true
+rm -f /app/share/AppHomeScreen/qml_eco3.0/apps/*.app \
+      /app/share/AppHomeScreen/qml_eco3.0/apps/apps.json 2>/dev/null || true
+mount -o remount,ro / 2>/dev/null || true
 rm -rf /root/.cache/AppHomeScreen /root/.cache/qtshadercache /root/.cache/qmlcache \
        /tmp/qmlcache /tmp/qt-qml-cache 2>/dev/null || true
+# Reload the home screen from the cleaned file state: the running
+# AppHomeScreen must not keep (or next load) QML files we just removed.
+if grep -q SCOURGE_LAUNCHER_CARD_260128 /app/share/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.qml 2>/dev/null; then
+    log "WARNING: launcher card marker still present after restore"
+fi
+systemctl restart ApplicationLauncher.service >/dev/null 2>&1 || true
 sync 2>/dev/null || true
 
 result "status=OK" "cleaned=$cleaned" "log=$LOG"
