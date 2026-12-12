@@ -69,3 +69,11 @@ was written (the patcher is all-or-nothing) and the OEM grid is untouched.
 python3 tests/test_launcher.py     # installer + restore against a fake root
 python3 ../common/test_apps.py     # manifest registry contract
 ```
+
+## Developer documentation
+
+DEVELOPING.md — installer internals, the page contract, build/test
+matrix, combo integration and adding an app.  STORE.md — the App Store
+daemon, index format and trust model.  SPEC.md — the app-package
+contract.
+```
