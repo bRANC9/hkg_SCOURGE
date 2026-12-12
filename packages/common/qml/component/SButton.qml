@@ -47,6 +47,8 @@ Item {
     // label was previously unconstrained can pass 0 instead of widening the body.
     property int labelInset: 16
     property int borderWidth: 1
+    // The vendor QText carries the OEM bold face (HKMC_FONT_B).
+    property bool textBold: false
 
     opacity: buttonEnabled ? 1.0 : disabledOpacity
 
@@ -66,6 +68,7 @@ Item {
         width: root.labelInset >= 0 ? parent.width - root.labelInset : implicitWidth
         text: root.label
         font.pixelSize: root.fontSize
+        textBold: root.textBold
         color: root.textColor
         horizontalAlignment: Text.AlignHCenter
         elide: root.elideText ? Text.ElideRight : Text.ElideNone

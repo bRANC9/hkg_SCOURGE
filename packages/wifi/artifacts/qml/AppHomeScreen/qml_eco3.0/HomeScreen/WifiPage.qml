@@ -749,7 +749,7 @@ Item {
     // ---- background ---------------------------------------------------
     Rectangle {
         anchors.fill: parent
-        color: "#0E0E0E"
+        color: theme.pageBg
     }
 
     // Full-screen input shield (APP_OVERLAY_CHECKLIST.md).  A bare
@@ -768,7 +768,7 @@ Item {
 
     // Local close control is above both content and console. It never waits
     // for a daemon request, association, scan or log operation to finish.
-    Rectangle {
+    SButton {
         id: closeButton
         objectName: "wifiExit"
         z: 10
@@ -777,22 +777,16 @@ Item {
         width: 170
         height: 52
         radius: 26
-        color: closeMouse.pressed ? "#4A4A4A" : theme.rowBg
-        border.color: theme.textMuted
-        border.width: 2
-        QText {
-            anchors.centerIn: parent
-            text: "\u2715  Exit"
-            font.pixelSize: 26
-            textBold: true
-            color: theme.textPrimary
-        }
-        MouseArea {
-            id: closeMouse
-            anchors.fill: parent
-            preventStealing: true
-            onClicked: root.close()
-        }
+        fontSize: 26
+        labelInset: -1
+        textBold: true
+        label: "\u2715  Exit"
+        bg: theme.rowBg
+        bgPressed: theme.rowBorder
+        borderColor: theme.textMuted
+        borderWidth: 2
+        textColor: theme.textPrimary
+        onClicked: root.close()
     }
 
     // Factory-style back chevron.  The stock Notifications page puts a thin "<"
@@ -808,22 +802,18 @@ Item {
         y: -40
         width: 52
         height: 56
-        Rectangle {
+        SButton {
             anchors.fill: parent
             radius: 26
-            color: backMouse.pressed ? "#3A3A3A" : "transparent"
-        }
-        QText {
-            anchors.centerIn: parent
-            text: "\u2039"
-            font.pixelSize: 40
+            fontSize: 40
+            labelInset: -1
             textBold: true
-            color: "#D8D8D8"
-        }
-        MouseArea {
-            id: backMouse
-            anchors.fill: parent
-            preventStealing: true
+            label: "\u2039"
+            bg: "transparent"
+            bgPressed: theme.rowBg
+            borderColor: "transparent"
+            borderWidth: 0
+            textColor: theme.textSecondary
             onClicked: root.close()
         }
     }
@@ -1698,7 +1688,7 @@ Item {
                     text: "iPhone already paired via Bluetooth? Just pick the car "
                           + "under Settings > General > CarPlay once the AP is running."
                     font.pixelSize: 17
-                    color: "#8FD18F"
+                    color: theme.ok
                     wrapMode: Text.WordWrap
                 }
             }
@@ -1984,7 +1974,7 @@ Item {
           width: content.width
           height: Math.min(450, content.height - y - 10)
           radius: 14
-          color: "#151a20"
+          color: theme.cardBg
           border.color: theme.panelBorder
 
           QText {
@@ -2078,7 +2068,7 @@ Item {
                       text: line
                       textFormat: Text.PlainText
                       font.pixelSize: theme.fontSizeBody
-                      color: "#D6E4DF"
+                      color: theme.textSecondary
                       wrapMode: Text.WrapAnywhere
                   }
               }
@@ -2206,7 +2196,7 @@ Item {
                     text: "Use Phone Projection to choose Android Auto. Start AA AP below "
                           + "only controls the 5 GHz access point."
                     font.pixelSize: 17
-                    color: "#8FD18F"
+                    color: theme.ok
                     wrapMode: Text.WordWrap
                 }
             }

@@ -570,7 +570,7 @@ def render(kind: str, geom, out_dir: Path) -> int:
         icons = _prepare_icons(status)
         if icons is not None:
             holders = list(status.get("apps", [])) + list(status.get("store", {}).get("packages", []))
-        for entry in holders:
+            for entry in holders:
                 url = entry.get("icon", "")
                 base = url.rsplit("/", 1)[-1] if url else ""
                 candidate = icons / base if base else None
