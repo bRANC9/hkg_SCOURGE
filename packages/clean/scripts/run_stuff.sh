@@ -2,9 +2,11 @@
 # SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 # SCOURGE_CLEAN_260128 - the cleaning package: remove every SCOURGE package
-# from the unit with each package's own restore script, then sweep what is
-# left (store state, caches), so a fresh install starts from the stock
-# home screen.  Idempotent: missing pieces are skipped.
+# from the unit with each package's own restore script, sweep what is left
+# (store state, caches), then immediately reinstall the full set from the
+# nested trees (combo order) and restart the launcher UI - one stick does
+# a clean reset plus fresh install.  A clean-only marker file at the stick
+# root skips the install phase.  Idempotent: missing pieces are skipped.
 #
 # Before deleting anything it backs up the Wi-Fi config (credentials) to
 # <stick>/wifi-config.backup.conf and logs every step to clean.log.
@@ -101,19 +103,42 @@ for pkg in wifi battery tweaks ambient fake-engine cand aa launcher; do
     rm -rf "$stage"
 done
 
-# Install phase: bring the hub + tweaks back up from the nested trees, so
+# Sweep leftovers the restores do not own.
+for u in scourge-store cand wifi-daemon regd luced fake-engine; do
+    systemctl stop "$u" >/dev/null 2>&1 || true
+    systemctl disable "$u" >/dev/null 2>&1 || true
+done
+rm -rf /rw_data/launcher/store /rw_data/cand/markers.txt 2>/dev/null || true
+# Stale app manifests would resurrect tiles for removed apps on the next
+# hub install; the apps/ directory itself is SCOURGE-created.
+mount -o remount,rw / 2>/dev/null || true
+rm -f /app/share/AppHomeScreen/qml_eco3.0/apps/*.app \
+      /app/share/AppHomeScreen/qml_eco3.0/apps/apps.json 2>/dev/null || true
+mount -o remount,ro / 2>/dev/null || true
+rm -rf /root/.cache/AppHomeScreen /root/.cache/qtshadercache /root/.cache/qmlcache \
+       /tmp/qmlcache /tmp/qt-qml-cache 2>/dev/null || true
+# Reinstalling the hub (above) re-adds its card, so a remaining marker is
+# expected again; only warn when nothing was installed.
+# Reload the home screen from the final file state: the running process
+# must not keep (or next load) QML files from the previous state.
+sync 2>/dev/null || true
+
+# Install phase: bring the full set back up from the nested trees, so
 # one stick does clean -> install in a single run (skip with a clean-only
 # marker file at the stick root).  The remaining packages install afterwards
 # from their zips on the stick through the store daemon's USB scan.
 installed=""
 if [ ! -f "$USB_DIR/clean-only" ]; then
-    for pkg in launcher tweaks; do
+    for pkg in launcher battery wifi tweaks ambient fake-engine cand aa; do
         src="$PAYLOAD/pkgs/$pkg"
         [ -f "$src/run_stuff.sh" ] || { log "install $pkg: skipped (not in package)"; continue; }
         stage="/tmp/install-$pkg"
         rm -rf "$stage"; mkdir -p "$stage" || fail "stage_mkdir:$pkg"
         cp -a "$src/." "$stage/" 2>/dev/null || { log "install $pkg: stage copy failed"; continue; }
         rm -f "$stage/force_menu"
+        # The AA installer arms its dormant bootstrap only when an aa_arm
+        # marker sits in its USB root: carry the stick-root marker over.
+        if [ "$pkg" = aa ] && [ -f "$USB_DIR/aa_arm" ]; then cp -f "$USB_DIR/aa_arm" "$stage/aa_arm" 2>/dev/null || true; fi
         if ( cd "$stage" && USB_DIR=$stage SCOURGE_SUBSET_RUN=1 SCOURGE_FACTORY_TILES=1 TWEAKS_SMACK_SELF=_ sh ./run_stuff.sh >> "$LOG" 2>&1 ); then
             log "install $pkg: OK"
             installed="$installed $pkg"
@@ -134,30 +159,12 @@ if [ -n "$installed" ] && ! grep -q SCOURGE_LAUNCHER_CARD_260128 /app/share/AppH
     fi
 fi
 
-# Sweep leftovers the restores do not own.
-for u in scourge-store cand wifi-daemon regd luced fake-engine; do
-    systemctl stop "$u" >/dev/null 2>&1 || true
-    systemctl disable "$u" >/dev/null 2>&1 || true
-done
-rm -rf /rw_data/launcher/store /rw_data/cand/markers.txt 2>/dev/null || true
-# Stale app manifests would resurrect tiles for removed apps on the next
-# hub install; the apps/ directory itself is SCOURGE-created.
-mount -o remount,rw / 2>/dev/null || true
-rm -f /app/share/AppHomeScreen/qml_eco3.0/apps/*.app \
-      /app/share/AppHomeScreen/qml_eco3.0/apps/apps.json 2>/dev/null || true
-mount -o remount,ro / 2>/dev/null || true
-rm -rf /root/.cache/AppHomeScreen /root/.cache/qtshadercache /root/.cache/qmlcache \
-       /tmp/qmlcache /tmp/qt-qml-cache 2>/dev/null || true
-# Reinstalling the hub (above) re-adds its card, so a remaining marker is
-# expected again; only warn when nothing was installed.
+# Reload the home screen from the final file state: the running process
+# must not keep (or next load) QML files from the previous state.
 if [ -z "$installed" ] && grep -q SCOURGE_LAUNCHER_CARD_260128 /app/share/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.qml 2>/dev/null; then
     log "WARNING: launcher card marker still present after restore"
 fi
-# Reload the home screen from the final file state: the running process
-# must not keep (or next load) QML files from the previous state.
 systemctl restart ApplicationLauncher.service >/dev/null 2>&1 || true
-sync 2>/dev/null || true
-
 result "status=OK" "cleaned=$cleaned" "installed=$installed" "log=$LOG"
 log "=== clean done:$cleaned ==="
 # Five beeps = finished (same pattern as the combo installer).
