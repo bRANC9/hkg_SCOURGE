@@ -19,6 +19,7 @@
  * (LAN/USB testing and development).
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
@@ -51,6 +52,7 @@ static void on_stop_signal(int sig) { (void)sig; g_stop = 1; }
 static char g_conf_path[512] = STORE_CONF_DFLT;
 static char g_index_url[1024] = STORE_INDEX_URL_DFLT;
 static char g_work[512] = STORE_WORK_DFLT;
+static char g_usb_dir[512] = "/media/usb";
 static int g_port = STORE_PORT_DFLT;
 
 static char g_log_path[640];
@@ -95,6 +97,7 @@ static void config_load(void)
         if (!strcmp(line, "INDEX_URL") && n) snprintf(g_index_url, sizeof(g_index_url), "%s", val);
         else if (!strcmp(line, "WORK_DIR") && n) snprintf(g_work, sizeof(g_work), "%s", val);
         else if (!strcmp(line, "PORT") && n) g_port = atoi(val);
+        else if (!strcmp(line, "USB_DIR") && n) snprintf(g_usb_dir, sizeof(g_usb_dir), "%s", val);
     }
     fclose(f);
 }
@@ -631,6 +634,87 @@ static int fetch_run(char *const argv[], const char *cwd, char **envp)
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
+/* ---- local USB packages: <USB_DIR>/<id>.zip installs like a download ----
+ * The same verify/extract/install path serves pendrive zips: the file is
+ * copied through download(), SHA-256-checked (for indexed packages the pin
+ * comes from the index and the local file must match it unless it overrides
+ * as the local copy, whose digest is taken from the file itself - physical
+ * media is the trust anchor there), extracted and installed.  This makes
+ * the first install work fully offline: drop zips on a stick, Refresh,
+ * Install. */
+typedef struct {
+    char id[64];
+    char path[768];
+    long size;
+    long long mtime;
+    char sha[65];
+    int sha_ok;
+} local_t;
+
+static local_t g_locals[32];
+static int g_nlocals;
+
+static void locals_scan(void)
+{
+    local_t fresh[32];
+    int n = 0;
+    DIR *d = opendir(g_usb_dir);
+    if (!d) { g_nlocals = 0; return; }
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL && n < 32) {
+        const char *name = de->d_name;
+        size_t len = strlen(name);
+        if (len < 5 || strcmp(name + len - 4, ".zip") != 0) continue;
+        char id[64];
+        if (len - 4 >= sizeof(id)) continue;
+        memcpy(id, name, len - 4);
+        id[len - 4] = 0;
+        if (!valid_id(id)) continue;
+        char path[768];
+        snprintf(path, sizeof(path), "%s/%s", g_usb_dir, name);
+        struct stat st;
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        local_t *slot = &fresh[n];
+        memset(slot, 0, sizeof(*slot));
+        snprintf(slot->id, sizeof(slot->id), "%s", id);
+        snprintf(slot->path, sizeof(slot->path), "%s", path);
+        slot->size = (long)st.st_size;
+        slot->mtime = (long long)st.st_mtime;
+        for (int i = 0; i < g_nlocals; i++)
+            if (!strcmp(g_locals[i].path, path) && g_locals[i].size == slot->size &&
+                g_locals[i].mtime == slot->mtime && g_locals[i].sha_ok) {
+                memcpy(slot->sha, g_locals[i].sha, sizeof(slot->sha));
+                slot->sha_ok = 1;
+            }
+        n++;
+    }
+    closedir(d);
+    /* Stable order regardless of readdir: sort by id. */
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++)
+            if (strcmp(fresh[j].id, fresh[i].id) < 0) {
+                local_t tmp = fresh[i]; fresh[i] = fresh[j]; fresh[j] = tmp;
+            }
+    memcpy(g_locals, fresh, sizeof(local_t) * n);
+    g_nlocals = n;
+}
+
+static local_t *local_find(const char *id)
+{
+    for (int i = 0; i < g_nlocals; i++)
+        if (!strcmp(g_locals[i].id, id)) return &g_locals[i];
+    return NULL;
+}
+
+static const char *local_sha(local_t *l)
+{
+    if (!l->sha_ok) {
+        if (sha256_file_hex(l->path, l->sha) == 0) l->sha_ok = 1;
+        else l->sha[0] = 0;
+    }
+    return l->sha;
+}
+
 /* ---- workers, run in a forked child; the parent keeps serving HTTP ---- */
 static void worker_refresh(void)
 {
@@ -659,13 +743,20 @@ static void worker_install(const char *id, const char *version_req)
         _exit(0);
     }
     package_t *pkg = index_find(id);
-    if (!pkg) {
+    locals_scan();
+    local_t *loc = local_find(id);
+    if (!pkg && !loc) {
         status_write("error", id, "Unknown package");
         _exit(0);
     }
     char url[1024], want[65], version[128];
-    const char *sel_url = pkg->url, *sel_sha = pkg->sha256, *sel_ver = pkg->version;
+    const char *sel_url = pkg ? pkg->url : "", *sel_sha = pkg ? pkg->sha256 : "",
+               *sel_ver = pkg ? pkg->version : "";
     if (version_req && *version_req) {
+        if (!pkg) {
+            status_write("error", id, "Unknown version %s", version_req);
+            _exit(0);
+        }
         release_t *rel = NULL;
         for (int i = 0; i < pkg->nrels; i++)
             if (!strcmp(pkg->rels[i].version, version_req)) rel = &pkg->rels[i];
@@ -675,9 +766,22 @@ static void worker_install(const char *id, const char *version_req)
         }
         sel_url = rel->url; sel_sha = rel->sha256; sel_ver = rel->version;
     }
-    snprintf(url, sizeof(url), "%s", sel_url);
-    snprintf(want, sizeof(want), "%s", sel_sha);
-    snprintf(version, sizeof(version), "%s", sel_ver);
+    if (loc) {
+        /* The pendrive copy wins: install exactly this file (its digest is
+         * taken from the file itself - physical media is the trust anchor),
+         * at the indexed version when the package is indexed. */
+        if (pkg && version_req && *version_req && strcmp(version_req, pkg->version) != 0) {
+            status_write("error", id, "USB zip is version %s, not %s", pkg->version, version_req);
+            _exit(0);
+        }
+        snprintf(url, sizeof(url), "file://%s", loc->path);
+        snprintf(want, sizeof(want), "%s", local_sha(loc));
+        snprintf(version, sizeof(version), "%s", sel_ver);
+    } else {
+        snprintf(url, sizeof(url), "%s", sel_url);
+        snprintf(want, sizeof(want), "%s", sel_sha);
+        snprintf(version, sizeof(version), "%s", sel_ver);
+    }
 
     char dl_dir[640], app_root[640], inst_dir[640];
     snprintf(dl_dir, sizeof(dl_dir), "%s/dl", g_work);
@@ -788,11 +892,13 @@ static void http_write(int fd, const char *status, const char *body)
     (void)!write(fd, body, strlen(body));
 }
 
+
 /* Render the merged list JSON into a malloc'd string. */
 static char *render_list(void)
 {
     status_read();
     int have_index = index_load() >= 0;
+    locals_scan();
     FILE *mem = tmpfile();
     if (!mem) return strdup("{\"index_state\":\"none\",\"packages\":[]}");
     fputs("{\"index_state\":\"", mem);
@@ -812,8 +918,9 @@ static char *render_list(void)
         fputs("\",\"page\":\"", mem); json_escape(mem, p->page);
         fputs("\",\"detail\":\"", mem); json_escape(mem, p->detail);
         fputs("\",\"version\":\"", mem); json_escape(mem, p->version);
-        fprintf(mem, "\",\"size\":%ld,\"installed\":%s,\"update\":%s,\"installed_version\":\"",
-                p->size, installed ? "true" : "false", update ? "true" : "false");
+        local_t *loc = local_find(p->id);
+        fprintf(mem, "\",\"size\":%ld,\"installed\":%s,\"update\":%s,\"local\":%s,\"installed_version\":\"",
+                loc ? loc->size : p->size, installed ? "true" : "false", update ? "true" : "false", loc ? "true" : "false");
         json_escape(mem, iv ? iv : "");
         fputs("\",\"releases\":[", mem);
         for (int j = 0; j < p->nrels; j++) {
@@ -826,6 +933,21 @@ static char *render_list(void)
                     r->size, (iv && !strcmp(iv, r->version)) ? "true" : "false");
         }
         fputs("]}", mem);
+        free(iv);
+    }
+    /* Local USB packages not in the index still list (and install). */
+    for (int i = 0; i < g_nlocals; i++) {
+        local_t *loc = &g_locals[i];
+        if (index_find(loc->id)) continue;
+        char *iv = installed_version(loc->id);
+        if (g_npkgs > 0 || i > 0) fputc(',', mem);
+        fputs("{\"id\":\"", mem); json_escape(mem, loc->id);
+        fputs("\",\"title\":\"", mem); json_escape(mem, loc->id);
+        fputs("\",\"page\":\"\",\"detail\":\"Local package (USB)\",\"version\":\"\",\"size\":", mem);
+        fprintf(mem, "%ld,\"installed\":%s,\"update\":false,\"local\":true,\"installed_version\":\"",
+                loc->size, iv ? "true" : "false");
+        json_escape(mem, iv ? iv : "");
+        fputs("\",\"releases\":[]}", mem);
         free(iv);
     }
     fputs("]}", mem);

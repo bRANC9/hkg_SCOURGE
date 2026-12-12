@@ -132,6 +132,7 @@ Item {
                 "sizeText": fmtSize(p.size),
                 "rowState": rowState,
                 "installedVersion": p.installed_version ? p.installed_version : "",
+                "local": p.local === true,
                 "releases": p.releases ? p.releases : []
             })
         }
@@ -318,6 +319,7 @@ Item {
                       + (model.version ? "v" + model.version + "  ·  " : "")
                       + model.sizeText
                       + (model.installedVersion ? "  ·  installed v" + model.installedVersion : "")
+                      + (model.local ? "  ·  USB" : "")
                 fontSize: 17
                 textColor: theme.textMuted
                 elideText: true

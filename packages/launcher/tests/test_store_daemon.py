@@ -86,6 +86,10 @@ def main():
         rel_old = entry(zip_old, "1.0", "2026-12-01", "First release")
         bad_zip = tmp / "bad.zip"
         shutil.copyfile(zip_new, bad_zip)
+        usb = tmp / "usb"
+        usb.mkdir()
+        shutil.copyfile(zip_new, usb / "demo.zip")
+        shutil.copyfile(make_zip("local.zip", "usb-marker"), usb / "local.zip")
         index = {"packages": [
             {"id": "demo", "title": "Demo", "detail": "Test package", "version": "2.0",
              "url": rel_new["url"], "sha256": rel_new["sha256"],
@@ -99,8 +103,8 @@ def main():
 
         work = tmp / "work"
         conf = tmp / "store.conf"
-        conf.write_text("PORT=%d\nWORK_DIR=%s\nINDEX_URL=file://%s\n"
-                        % (PORT, work, index_path))
+        conf.write_text("PORT=%d\nWORK_DIR=%s\nINDEX_URL=file://%s\nUSB_DIR=%s\n"
+                        % (PORT, work, index_path, usb))
         proc = subprocess.Popen(
             [str(daemon), "--config", str(conf)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -116,12 +120,18 @@ def main():
         assert health["ok"], health
 
         listing = http("GET", "/store/list")
-        assert listing["index_state"] == "none" and listing["packages"] == [], listing
+        # Before any refresh the pendrive zips already list as local
+        # packages (offline-first), with no remote index cached yet.
+        assert listing["index_state"] == "none", listing
+        assert [p["id"] for p in listing["packages"]] == ["demo", "local"], listing
+        assert all(p["local"] for p in listing["packages"]), listing
 
         http("POST", "/store/refresh", {})
         wait_status("done")
         listing = http("GET", "/store/list")
-        assert [p["id"] for p in listing["packages"]] == ["demo", "bad"], listing
+        assert [p["id"] for p in listing["packages"]] == ["demo", "bad", "local"], listing
+        assert listing["packages"][0]["local"] is True, listing
+        assert listing["packages"][2]["local"] is True, listing
         by_id = {p["id"]: p for p in listing["packages"]}
         assert listing["index_state"] == "cached", listing
         assert by_id["demo"]["installed"] is False, by_id
@@ -149,6 +159,15 @@ def main():
         by_id = {p["id"]: p for p in listing["packages"]}
         assert by_id["demo"]["installed_version"] == "1.0", by_id
         assert [r["installed"] for r in by_id["demo"]["releases"]] == [False, True], by_id
+
+        # A package that only exists as a zip on the stick installs the
+        # same way (file:// copy, no index entry needed).
+        http("POST", "/store/install", {"id": "local"})
+        wait_status("done")
+        assert (work / "app/local/installed.marker").read_text().strip() == "usb-marker"
+        listing = http("GET", "/store/list")
+        by_id = {p["id"]: p for p in listing["packages"]}
+        assert by_id["local"]["installed"] is True, by_id
 
         # Uninstall runs the payload restore script and drops the marker.
         http("POST", "/store/uninstall", {"id": "demo"})
