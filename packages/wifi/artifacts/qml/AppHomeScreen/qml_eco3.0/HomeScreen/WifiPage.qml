@@ -317,6 +317,7 @@ Item {
         carplayId = d.carplay_id
         daemonMessage = d.message
         if (d.applying !== undefined) applying = d.applying === true
+        if (d.show_keypad !== undefined) showKeypad = d.show_keypad === true
         // Show the card when work starts; keep it if the user opened it.
         btDiscoverable = d.bt_discoverable === true
         btPairable = d.bt_pairable === true
@@ -596,6 +597,9 @@ Item {
     // and the keypad covered the page on the car (2026-11-23).
     property bool shiftOn: false
     property bool showKeypad: false
+    // Keypad page: false = letters/digits (factory-style QWERTY), true =
+    // the symbol page (every printable ASCII punctuation mark).
+    property bool keySymbols: false
 
     // ---- Android Auto readiness (same radio, second consumer) ------
     property string aaVerdict: ""
@@ -1307,7 +1311,7 @@ Item {
                     y: 58
                     width: content.columnWidth - 50
                     text: "Put wifi.txt on the USB root with ssid= and psk=, then press Import USB. "
-                          + "The client uses the imported SSID/key. Passwords are not typed on screen."
+                          + "The client uses the imported SSID/key. Type the key with the on-screen keyboard (symbols on the second page)."
                     font.pixelSize: 22
                     color: "#B0B0B0"
                     wrapMode: Text.WordWrap
@@ -1507,7 +1511,9 @@ Item {
               // the inner delegate drew the inner index instead of a character
               // (the keypad showed 0 1 2 3 … on the car).
               Repeater {
-                  model: ["1234567890.", "qwertyuiop_", "asdfghjkl-", "zxcvbnm"]
+                  model: root.keySymbols
+                         ? ["!@#$%^&*()", "[]{}<>/\\^_\u0060", ":;'\",.?+=~|", "1234567890"]
+                         : ["1234567890.", "qwertyuiop_", "asdfghjkl-", "zxcvbnm"]
                   delegate: Row {
                       property string keyRow: modelData
                       x: 0
@@ -1541,6 +1547,15 @@ Item {
                 y: 300
                 spacing: 6
                 // On-screen keyboard keys built from the shared button component.
+                SButton {
+                    width: 110; height: 46; radius: 8
+                    fontSize: 22
+                    label: root.keySymbols ? "ABC" : "#+="
+                    labelInset: -1
+                    bg: "#232323"
+                    borderWidth: 0
+                    onClicked: root.keySymbols = !root.keySymbols
+                }
                 SButton {
                     width: 150; height: 46; radius: 8
                     fontSize: 22
