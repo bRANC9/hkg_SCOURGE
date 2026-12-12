@@ -211,11 +211,11 @@ STATUS = {
         ],
     },
     "store": {
-        "index_state": "cached",
+        "index_state": "cached", "expanded_id": "wifi",
         "status": {"state": "idle", "package": "", "message": ""},
         "packages": [
-            {"id": "wifi", "title": "Wi-Fi", "detail": "Client \u00b7 AP \u00b7 CarPlay radio", "version": "2026-12-12", "size": 1234567, "installed": True, "update": False},
-            {"id": "ambient", "title": "Ambient", "detail": "Reactive ambient light", "version": "2026-12-12", "size": 2345678, "installed": False, "update": False},
+            {"id": "wifi", "title": "Wi-Fi", "detail": "Client \u00b7 AP \u00b7 CarPlay radio", "version": "2026-12-12", "size": 1234567, "installed": True, "update": False, "installed_version": "2026-12-12", "releases": [{"version": "2026-12-12", "date": "2026-12-12", "size": 1234567, "notes": "Current release: client scan selection and the shared keyboard.", "installed": True}, {"version": "2026-12-01", "date": "2026-12-01", "size": 1111111, "notes": "Previous release before the component-set migration.", "installed": False}]},
+            {"id": "ambient", "title": "Ambient", "detail": "Reactive ambient light", "version": "2026-12-12", "size": 2345678, "installed": False, "update": False, "installed_version": "", "releases": [{"version": "2026-12-12", "date": "2026-12-12", "size": 2345678, "notes": "Initial store release of the luce-based ambient app.", "installed": False}]},
             {"id": "battery", "title": "Battery", "detail": "EV \u00b7 preconditioning \u00b7 charge door", "version": "2026-12-12", "size": 3456789, "installed": False, "update": True},
         ],
     },

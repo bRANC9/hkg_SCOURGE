@@ -47,8 +47,15 @@ make_store_index.py and committing the updated index in the g5w repo
                     "url": "https://github.com/.../wifi.zip",
                     "sha256": "<hex>", "size": 1234567}]}
 
-Build an entry with scripts/make_store_index.py --app <pkg>.app --zip
-<pkg>.zip --url <release-url>.
+Each package entry also carries a releases array (newest first:
+version, date, url, sha256, size, notes).  The top-level
+version/url/sha256/size mirror the newest release for older daemons.
+The App Store page expands a package into its releases with dates and
+change notes; installing sends {id, version} and the daemon installs
+exactly that release (downgrades included).  Add releases with
+scripts/make_store_index.py --add-release semantics (see the script
+docstring); registering a package end to end is a pull request to
+bRANC9/g5w-l-auncher — see REGISTERING.md in that repository.
 
 ## Trust model
 

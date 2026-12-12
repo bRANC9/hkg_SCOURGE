@@ -33,6 +33,8 @@ Item {
     property string statusText: ""
     property string indexState: "none"
     property bool refreshAsked: false
+    // Package whose release list is expanded ("" = none).
+    property string expandedId: ""
 
     ListModel { id: pkgModel }
 
@@ -97,6 +99,7 @@ Item {
     function applyDoc(doc) {
         if (!doc) return
         indexState = doc.index_state ? doc.index_state : "none"
+        if (doc.expanded_id) expandedId = doc.expanded_id
         var st = doc.status
         busy = !!(st && st.state && st.state !== "idle" && st.state !== "done" && st.state !== "error")
         statusText = st && st.message ? st.message : ""
@@ -112,7 +115,9 @@ Item {
                 "detail": p.detail ? p.detail : "",
                 "version": p.version ? p.version : "",
                 "sizeText": fmtSize(p.size),
-                "rowState": rowState
+                "rowState": rowState,
+                "installedVersion": p.installed_version ? p.installed_version : "",
+                "releases": p.releases ? p.releases : []
             })
         }
         if (indexState === "none" && !refreshAsked && requested) {
@@ -133,6 +138,16 @@ Item {
         if (busy || !id) return
         statusText = qsTr("Starting install…")
         request("POST", "/store/install", JSON.stringify({ "id": id }), function(d, status) {
+            if (!requested) return
+            if (!d || !d.ok) statusText = qsTr("Install request failed · HTTP ") + status
+            refresh()
+        })
+    }
+
+    function installVersion(id, version) {
+        if (busy || !id || !version) return
+        statusText = qsTr("Starting install…")
+        request("POST", "/store/install", JSON.stringify({ "id": id, "version": version }), function(d, status) {
             if (!requested) return
             if (!d || !d.ok) statusText = qsTr("Install request failed · HTTP ") + status
             refresh()
@@ -212,8 +227,11 @@ Item {
         spacing: 12
         model: pkgModel
         delegate: Rectangle {
+            id: row
+            property bool expanded: root.expandedId === model.pkgId
+            property var releases: model.releases ? model.releases : []
             width: list.width
-            height: 92
+            height: expanded ? 92 + releases.length * 76 : 92
             radius: 12
             color: theme.cardBg
             border.width: 1
@@ -238,6 +256,22 @@ Item {
                 fontSize: 17
                 textColor: theme.textMuted
                 elideText: true
+            }
+            SLabel {
+                visible: row.releases.length > 0
+                anchors.right: parent.right
+                anchors.rightMargin: 228
+                y: 30
+                text: row.expanded ? "-" : "+" 
+                fontSize: 26
+                textColor: theme.textMuted
+            }
+            MouseArea {
+                visible: row.releases.length > 0
+                x: 0; y: 0
+                width: parent.width - 240
+                height: 92
+                onClicked: root.expandedId = row.expanded ? "" : model.pkgId
             }
             SLabel {
                 visible: model.rowState === "installed"
@@ -274,6 +308,63 @@ Item {
                 text: qsTr("Working…")
                 fontSize: 21
                 textColor: theme.warn
+            }
+            Column {
+                visible: row.expanded
+                y: 92
+                width: parent.width
+                Repeater {
+                    model: row.releases
+                    delegate: Rectangle {
+                        width: parent.width
+                        height: 76
+                        color: "transparent"
+                        Rectangle { width: parent.width; height: 1; color: theme.cardBorder }
+                        SLabel {
+                            x: 28; y: 10
+                            text: "v" + modelData.version + (modelData.date ? "  ·  " + modelData.date : "")
+                            fontSize: 21
+                            textColor: theme.textPrimary
+                        }
+                        QText {
+                            x: 28; y: 40
+                            width: parent.width - 310
+                            height: 34
+                            text: modelData.notes ? modelData.notes : ""
+                            font.pixelSize: theme.fontSizeSmall
+                            color: theme.textMuted
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideRight
+                        }
+                        SLabel {
+                            visible: modelData.installed
+                            anchors.right: parent.right
+                            anchors.rightMargin: 32
+                            y: 20
+                            text: qsTr("Installed")
+                            fontSize: 19
+                            textColor: theme.ok
+                        }
+                        SButton {
+                            visible: !modelData.installed
+                            anchors.right: parent.right
+                            anchors.rightMargin: 24
+                            y: 11
+                            width: 190
+                            height: 54
+                            radius: 10
+                            label: model.installedVersion === "" ? qsTr("Install") : qsTr("Update")
+                            fontSize: 21
+                            bg: theme.stateOn
+                            bgPressed: theme.okDark
+                            borderColor: "transparent"
+                            textColor: theme.stateOnText
+                            beepOnClick: true
+                            enabled: !root.busy
+                            onClicked: root.installVersion(model.pkgId, modelData.version)
+                        }
+                    }
+                }
             }
         }
     }

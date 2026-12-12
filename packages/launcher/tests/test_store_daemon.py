@@ -55,24 +55,36 @@ def main():
         subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-o", str(daemon), str(SRC)],
                        check=True, capture_output=True, text=True)
 
-        tree = tmp / "tree"
-        tree.mkdir()
-        (tree / "run_stuff.sh").write_text(
-            "#!/bin/sh\n"
-            "printf 'installed-marker\\n' > \"$USB_DIR/installed.marker\"\n"
-            "printf 'status=OK\\n' > \"$USB_DIR/run_stuff_result.txt\"\n"
-            "exit 0\n")
-        payload_zip = tmp / "demo.zip"
         import zipfile
-        with zipfile.ZipFile(payload_zip, "w") as zf:
-            zf.write(tree / "run_stuff.sh", "run_stuff.sh")
-        digest = hashlib.sha256(payload_zip.read_bytes()).hexdigest()
+
+        def make_zip(name, marker):
+            tree = tmp / ("tree-" + name)
+            tree.mkdir()
+            (tree / "run_stuff.sh").write_text(
+                "#!/bin/sh\n"
+                "printf '%s\\n' > \"$USB_DIR/installed.marker\"\n"
+                "exit 0\n" % marker)
+            zpath = tmp / name
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.write(tree / "run_stuff.sh", "run_stuff.sh")
+            return zpath
+
+        def entry(zpath, version, date, notes):
+            return {"version": version, "date": date,
+                    "url": "file://" + str(zpath),
+                    "sha256": hashlib.sha256(zpath.read_bytes()).hexdigest(),
+                    "size": zpath.stat().st_size, "notes": notes}
+
+        zip_new = make_zip("demo-2.0.zip", "new-marker")
+        zip_old = make_zip("demo-1.0.zip", "old-marker")
+        rel_new = entry(zip_new, "2.0", "2026-12-12", "Second release")
+        rel_old = entry(zip_old, "1.0", "2026-12-01", "First release")
         bad_zip = tmp / "bad.zip"
-        shutil.copyfile(payload_zip, bad_zip)
+        shutil.copyfile(zip_new, bad_zip)
         index = {"packages": [
-            {"id": "demo", "title": "Demo", "detail": "Test package", "version": "1.0",
-             "url": "file://" + str(payload_zip), "sha256": digest,
-             "size": payload_zip.stat().st_size},
+            {"id": "demo", "title": "Demo", "detail": "Test package", "version": "2.0",
+             "url": rel_new["url"], "sha256": rel_new["sha256"],
+             "size": rel_new["size"], "releases": [rel_new, rel_old]},
             {"id": "bad", "title": "Bad", "detail": "Wrong digest", "version": "1.0",
              "url": "file://" + str(bad_zip), "sha256": "0" * 64,
              "size": bad_zip.stat().st_size},
@@ -110,14 +122,28 @@ def main():
         assert by_id["demo"]["installed"] is False, by_id
         assert by_id["bad"]["installed"] is False, by_id
 
+        # Default install picks the latest (top-level mirror) release.
         http("POST", "/store/install", {"id": "demo"})
         status = wait_status("done")
         assert status["package"] == "demo", status
-        assert (work / "app/demo/installed.marker").is_file()
-        assert (work / "installed/demo.version").read_text().strip() == "1.0"
+        assert (work / "app/demo/installed.marker").read_text().strip() == "new-marker"
+        assert (work / "installed/demo.version").read_text().strip() == "2.0"
         listing = http("GET", "/store/list")
         by_id = {p["id"]: p for p in listing["packages"]}
         assert by_id["demo"]["installed"] is True, by_id
+        assert by_id["demo"]["installed_version"] == "2.0", by_id
+        assert [r["version"] for r in by_id["demo"]["releases"]] == ["2.0", "1.0"], by_id
+        assert [r["installed"] for r in by_id["demo"]["releases"]] == [True, False], by_id
+
+        # An explicit older version installs that release instead.
+        http("POST", "/store/install", {"id": "demo", "version": "1.0"})
+        wait_status("done")
+        assert (work / "app/demo/installed.marker").read_text().strip() == "old-marker"
+        assert (work / "installed/demo.version").read_text().strip() == "1.0"
+        listing = http("GET", "/store/list")
+        by_id = {p["id"]: p for p in listing["packages"]}
+        assert by_id["demo"]["installed_version"] == "1.0", by_id
+        assert [r["installed"] for r in by_id["demo"]["releases"]] == [False, True], by_id
 
         http("POST", "/store/install", {"id": "bad"})
         status = wait_status("error")
