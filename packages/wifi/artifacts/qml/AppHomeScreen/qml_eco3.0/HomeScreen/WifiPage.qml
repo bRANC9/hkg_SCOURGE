@@ -954,7 +954,10 @@ Item {
 
         }
 
-        // ================= STATUS ====================================
+        // ================= HOME ======================================
+        // One answer-first screen: a hero band with the live mode, four
+        // primary action tiles, then the secondary tools and a status strip.
+        // Everything stays on one page - the tabs are for the detailed views.
         Item {
             id: statusTab
             x: 0
@@ -963,44 +966,47 @@ Item {
             height: 450
             visible: root.currentTab === 0
 
+            // ---- hero: what is the radio doing right now ----
             SCard {
                 x: 0
                 y: 0
-                width: content.columnWidth
-                height: 130
+                width: content.width
+                height: 140
                 radius: 14
                 bg: theme.cardBg
-                borderColor: theme.panelBorder
-                borderWidth: 1
+                borderColor: root.apActive ? theme.okDark : theme.panelBorder
+                borderWidth: root.apActive ? 2 : 1
 
                 QText {
                     x: 28
-                    y: 14
-                    text: "WLAN interface"
-                    font.pixelSize: theme.fontSizeButton
+                    y: 12
+                    text: "Current mode"
+                    font.pixelSize: theme.fontSizeBody
                     color: theme.textDim
                 }
                 QText {
                     x: 28
-                    y: 48
-                    text: root.wlanOn ? "On" : "Off"
-                    font.pixelSize: 40
+                    y: 34
+                    text: root.modeText()
+                    font.pixelSize: 52
                     textBold: true
-                    color: root.wlanOn ? theme.ok : theme.textPrimary
+                    color: root.wlanOn ? theme.textPrimary : theme.textMuted
                 }
-                QText {
-                    x: 28
+                SLabel {
+                    x: 30
                     y: 100
-                    text: !root.observationsFresh ? "Refreshing interface state..."
-                                      : root.driver ? "bcmdhd loaded \u00b7 wlan0 present"
-                                      : "driver / wlan0 not detected"
-                    font.pixelSize: theme.fontSizeBody
-                    color: root.driver ? theme.textMuted : theme.warn
+                    width: parent.width - 220
+                    text: "IP " + root.ipText()
+                          + "   \u00b7   SSH " + (!root.serviceOk || !root.observationsFresh ? "status unknown"
+                                                     : root.sshActive ? ":" + root.sshPort : "stopped")
+                          + (root.apActive ? "   \u00b7   AP " + root.apSsid : "")
+                    fontSize: theme.fontSizeBody
+                    textColor: theme.textMuted
+                    elideText: true
                 }
-
                 WifiSwitch {
                     anchors.right: parent.right
-                    anchors.rightMargin: 24
+                    anchors.rightMargin: 28
                     anchors.verticalCenter: parent.verticalCenter
                     checked: root.wlanOn
                     switchEnabled: root.serviceOk
@@ -1008,232 +1014,234 @@ Item {
                 }
             }
 
-            SCard {
-                x: content.columnWidth + content.columnGap
-                y: 0
-                width: content.columnWidth
-                height: 130
-                radius: 14
-                bg: theme.cardBg
-                borderColor: theme.panelBorder
-                borderWidth: 1
+            // ---- primary actions: one tile per radio mode ----
+            Row {
+                x: 0
+                y: 152
+                spacing: 10
+                property int tw: (content.width - 30) / 4
 
-                QText {
-                    x: 28
-                    y: 14
-                    text: "Current mode"
-                    font.pixelSize: theme.fontSizeButton
-                    color: theme.textDim
+                SCard {
+                    width: parent.tw
+                    height: 112
+                    radius: 14
+                    bg: (root.mode === "off" || !root.wlanOn) ? theme.rowBg : theme.cardBg
+                    borderColor: (root.mode === "off" || !root.wlanOn) ? theme.selectionBorder : theme.panelBorder
+                    borderWidth: (root.mode === "off" || !root.wlanOn) ? 2 : 1
+                    QText {
+                        x: 20
+                        y: 16
+                        text: "Off"
+                        font.pixelSize: 30
+                        textBold: true
+                        color: theme.textPrimary
+                    }
+                    SLabel {
+                        x: 20
+                        y: 60
+                        text: "radio off"
+                        fontSize: theme.fontSizeSmall
+                        textColor: theme.textMuted
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: root.serviceOk
+                        onClicked: root.post("/mode?value=off")
+                    }
                 }
-                QText {
-                    x: 28
-                    y: 48
-                    text: root.modeText()
-                    font.pixelSize: 40
-                    textBold: true
-                    color: theme.textPrimary
+                SCard {
+                    width: parent.tw
+                    height: 112
+                    radius: 14
+                    bg: (root.mode === "client" && root.wlanOn) ? theme.rowBg : theme.cardBg
+                    borderColor: (root.mode === "client" && root.wlanOn) ? theme.selectionBorder : theme.panelBorder
+                    borderWidth: (root.mode === "client" && root.wlanOn) ? 2 : 1
+                    QText {
+                        x: 20
+                        y: 16
+                        text: root.applying && root.mode === "client" ? "Client \u2026" : "Client"
+                        font.pixelSize: 30
+                        textBold: true
+                        color: theme.textPrimary
+                    }
+                    SLabel {
+                        x: 20
+                        y: 60
+                        text: root.ssid ? root.ssid : "join a network"
+                        fontSize: theme.fontSizeSmall
+                        textColor: theme.textMuted
+                        width: parent.width - 40
+                        elideText: true
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: root.serviceOk && !root.applying
+                        onClicked: root.post("/mode?value=client")
+                    }
                 }
-
-                QText {
-                    x: 28
-                    y: 100
-                    width: parent.width - 56
-                    elide: Text.ElideRight
-                    text: "IP " + root.ipText() + "   ·   SSH " +
-                          (!root.serviceOk || !root.observationsFresh ? "status unknown" :
-                           root.sshActive ? "listening :" + root.sshPort : "stopped")
-                    font.pixelSize: theme.fontSizeBody
-                    color: theme.textMuted
+                SCard {
+                    width: parent.tw
+                    height: 112
+                    radius: 14
+                    bg: root.apSelected("carplay") ? theme.rowBg : theme.cardBg
+                    borderColor: root.apSelected("carplay") ? theme.selectionBorder : theme.panelBorder
+                    borderWidth: root.apSelected("carplay") ? 2 : 1
+                    QText {
+                        x: 20
+                        y: 16
+                        text: "CarPlay AP"
+                        font.pixelSize: 30
+                        textBold: true
+                        color: theme.textPrimary
+                    }
+                    SLabel {
+                        x: 20
+                        y: 60
+                        text: "wireless CarPlay"
+                        fontSize: theme.fontSizeSmall
+                        textColor: theme.textMuted
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: root.canSelectAp()
+                        onClicked: root.startAp("carplay")
+                    }
+                }
+                SCard {
+                    width: parent.tw
+                    height: 112
+                    radius: 14
+                    bg: root.apSelected("aa") ? theme.rowBg : theme.cardBg
+                    borderColor: root.apSelected("aa") ? theme.selectionBorder : theme.panelBorder
+                    borderWidth: root.apSelected("aa") ? 2 : 1
+                    QText {
+                        x: 20
+                        y: 16
+                        text: "AA AP"
+                        font.pixelSize: 30
+                        textBold: true
+                        color: theme.textPrimary
+                    }
+                    SLabel {
+                        x: 20
+                        y: 60
+                        text: "Android Auto"
+                        fontSize: theme.fontSizeSmall
+                        textColor: theme.textMuted
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: root.canSelectAp()
+                        onClicked: root.startAp("aa")
+                    }
                 }
             }
 
+            // ---- secondary tools ----
             Row {
                 x: 0
-                y: 140
+                y: 276
                 spacing: 10
-
                 WifiButton {
-                    width: 110
-                    label: "Off"
-                    selected: root.mode === "off" || !root.wlanOn
-                    buttonEnabled: root.serviceOk
-                    onClicked: root.post("/mode?value=off")
-                }
-                WifiButton {
-                    width: 110
-                    label: root.applying ? "Apply fut\u2026" : "Client"
-                    selected: root.mode === "client" && root.wlanOn
-                    // A second station join waits, but the AP and Off controls may
-                    // supersede a client join that is stuck at startup.
-                    buttonEnabled: root.serviceOk && !root.applying
-                    onClicked: root.post("/mode?value=client")
-                }
-                // Three AP products, one radio role.  Selection comes from the
-              // daemon's ap_role, so the buttons cannot disagree with what is
-              // actually running (the old mode-only check lit CarPlay and AA at
-              // once, 2026-11-24).
-              WifiButton {
-                    width: 140
-                    label: root.applying && root.mode === "client" ? "Switch to AP" :
-                           root.applying ? "Apply fut\u2026" : "CarPlay AP"
-                    selected: root.apSelected("carplay")
-                    buttonEnabled: root.canSelectAp()
-                    onClicked: root.startAp("carplay")
-                }
-                WifiButton {
-                  width: 150
-                  label: root.applying && root.mode === "client" ? "Switch to AA AP" :
-                         root.apSelected("aa") && root.apActive ? "AA AP (on)" : "AA AP"
-                  selected: root.apSelected("aa")
-                  // Not gated on serviceOk: starting the AP is how a stuck stack
-                  // is recovered, and the verdict line reports the real outcome.
-                  buttonEnabled: root.canSelectAp()
-                  onClicked: root.startAp("aa")
-              }
-              WifiButton {
                     width: 120
                     label: "Plain AP"
                     selected: root.apSelected("plain")
                     buttonEnabled: root.canSelectAp()
                     onClicked: root.startAp("plain")
-              }
-              // Bluetooth pairing window, WLAN-neutral: the wireless-AA bootstrap
-              // needs the phone to find and pair the unit, and doing that through a
-              // mode apply tore down a running client join (2026-11-30).  The daemon
-              // only flips Discoverable/Pairable; the AP/client role is untouched.
-              WifiButton {
-                    width: 120
+                }
+                WifiButton {
+                    width: 140
                     label: root.btPairable ? "BT pair (on)" : "BT pair"
                     selected: root.btPairable
                     buttonEnabled: root.serviceOk
                     onClicked: root.post(root.btPairable ? "/bt/pair/stop" : "/bt/pair")
-              }
+                }
                 WifiButton {
-                    width: 130
+                    width: 140
                     label: "Reconnect"
-                    // One tap instead of Off -> Client: a station that comes back as
-                    // "managed but stuck in SCANNING" only recovers when the interface
-                    // is torn down and rebuilt, and doing that by hand was the only way
-                    // on the car (2026-11-25).  /restart does exactly that in one call,
-                    // and it also re-imports nothing, so the credentials stay as they are.
-                    // Deliberately NOT gated on serviceOk: that flag needs status.json
-                    // to be younger than 8 s, and a daemon stuck in an apply (or one
-                    // that just lost the link) is exactly when the button is needed -
-                    // it was grey on the car in that state (2026-11-25).  The POST
-                    // reports the real outcome on the message line.
+                    // Never gated: this is the recovery tap when the station is
+                    // stuck in SCANNING or the daemon lost the link.
                     buttonEnabled: true
                     onClicked: root.post("/restart")
                 }
-                  WifiButton {
-                      width: 190
-                      label: "Restart daemon"
-                      // Restart the service process, not only wlan0. Keep this available
-                      // when an apply worker is stuck.
-                      buttonEnabled: true
-                      onClicked: root.post("/daemon/restart")
-                  }
-                // Import USB / Save logs live in the shared action row above.
-            }
-
-            SCard {
-                x: 0
-                y: 212
-                width: content.width
-                height: 96
-                radius: 14
-                bg: theme.cardBg
-                borderColor: theme.panelBorder
-                borderWidth: 1
-
-                QText {
-                    x: 24
-                    y: 14
-                    text: "Imported credentials"
-                    font.pixelSize: theme.fontSizeButton
-                    color: theme.textDim
-                }
-                SLabel {
-                    x: 24
-                    y: 48
-                    text: root.imported
-                          ? ("Client nets (" + root.clientNetCount + ", priority order): " +
-                             (root.clientNetworks || root.clientSsid || "--") +
-                             "   \u00b7   CarPlay: " + (root.carplaySsid || "--") +
-                             "   \u00b7   " + root.importedFrom)
-                          : "No wifi.txt imported yet. Put wifi.txt on the USB root, then press Import USB."
-                    fontSize: 21
-                    textColor: root.imported ? theme.textPrimary : theme.warn
-                    width: content.width - 50
-                    elide: Text.ElideRight
+                WifiButton {
+                    width: 180
+                    label: "Restart daemon"
+                    buttonEnabled: true
+                    onClicked: root.post("/daemon/restart")
                 }
             }
 
+            // ---- status strip: AP, SSH and the imported credentials ----
             SCard {
                 x: 0
-                y: 318
+                y: 344
                 width: content.columnWidth
-                height: 120
+                height: 90
                 radius: 14
                 bg: theme.cardBg
                 borderColor: root.apActive ? theme.okDark : theme.panelBorder
                 borderWidth: root.apActive ? 2 : 1
-
                 QText {
-                    x: 24
-                    y: 14
+                    x: 20; y: 10
                     text: "Access point"
-                    font.pixelSize: theme.fontSizeButton
+                    font.pixelSize: theme.fontSizeStatus
                     color: theme.textDim
                 }
                 QText {
-                    x: 24
-                    y: 44
+                    x: 20; y: 38
                     text: root.apActive
-                          ? (root.apSsid + "  \u00b7  " + (root.apClientsKnown
-                               ? root.apClients + " client(s)" : "client count unavailable"))
+                          ? (root.apSsid + "  \u00b7  " + (root.apClientsKnown ? root.apClients + " client(s)" : "clients n/a"))
                           : "Not running"
-                    font.pixelSize: theme.fontSizeButton
+                    font.pixelSize: theme.fontSizeTitle
                     color: root.apActive ? theme.ok : theme.textPrimary
                 }
                 QText {
-                    x: 24
-                    y: 78
+                    x: 20; y: 66
                     text: "Key: " + (root.carplayPsk ? root.carplayPsk : "(not set)")
-                    font.pixelSize: theme.fontSizeButton
-                    textBold: true
-                    color: theme.textPrimary
-                    width: content.columnWidth - 50
+                    font.pixelSize: theme.fontSizeSmall
+                    color: theme.textMuted
+                    width: parent.width - 40
                     elide: Text.ElideRight
                 }
             }
-
             SCard {
                 x: content.columnWidth + content.columnGap
-                y: 318
+                y: 344
                 width: content.columnWidth
-                height: 96
+                height: 90
                 radius: 14
                 bg: theme.cardBg
                 borderColor: root.sshActive ? theme.okDark : theme.panelBorder
                 borderWidth: root.sshActive ? 2 : 1
-
                 QText {
-                    x: 24
-                    y: 14
+                    x: 20; y: 10
                     text: "SSH"
-                    font.pixelSize: theme.fontSizeButton
+                    font.pixelSize: theme.fontSizeStatus
                     color: theme.textDim
                 }
                 SLabel {
-                    x: 24
-                    y: 48
+                    x: 20; y: 38
                     text: root.sshActive
                           ? ("Listening on " + root.sshPort + "  \u00b7  " + root.sshCommand())
                           : "Stopped"
-                    fontSize: root.sshActive ? 21 : 24
+                    fontSize: theme.fontSizeTitle
                     textColor: root.sshActive ? theme.ok : theme.textPrimary
-                    width: 530
-                    elide: Text.ElideRight
+                    width: parent.width - 40
+                    elideText: true
+                }
+                SLabel {
+                    x: 20; y: 66
+                    text: root.imported
+                          ? ("Client nets (" + root.clientNetCount + "): "
+                             + (root.clientNetworks || root.clientSsid || "--")
+                             + "   \u00b7   CarPlay: " + (root.carplaySsid || "--")
+                             + "   \u00b7   " + root.importedFrom)
+                          : "No wifi.txt imported yet \u2014 put it on the USB root and press Import USB."
+                    fontSize: theme.fontSizeSmall
+                    textColor: root.imported ? theme.textMuted : theme.warn
+                    width: parent.width - 40
+                    elideText: true
                 }
             }
 
@@ -1244,7 +1252,7 @@ Item {
                 text: root.daemonMessage
                 fontSize: 20
                 textColor: theme.textMuted
-                elide: Text.ElideRight
+                elideText: true
             }
         }
 
