@@ -766,14 +766,11 @@ static void worker_install(const char *id, const char *version_req)
         }
         sel_url = rel->url; sel_sha = rel->sha256; sel_ver = rel->version;
     }
-    if (loc) {
-        /* The pendrive copy wins: install exactly this file (its digest is
-         * taken from the file itself - physical media is the trust anchor),
-         * at the indexed version when the package is indexed. */
-        if (pkg && version_req && *version_req && strcmp(version_req, pkg->version) != 0) {
-            status_write("error", id, "USB zip is version %s, not %s", pkg->version, version_req);
-            _exit(0);
-        }
+    if (loc && (!version_req || !*version_req || (pkg && !strcmp(version_req, pkg->version)))) {
+        /* The pendrive copy wins for the latest/default install: install
+         * exactly this file (its digest is taken from the file itself -
+         * physical media is the trust anchor).  An explicit older version
+         * goes through the indexed release download instead. */
         snprintf(url, sizeof(url), "file://%s", loc->path);
         snprintf(want, sizeof(want), "%s", local_sha(loc));
         snprintf(version, sizeof(version), "%s", sel_ver);
