@@ -74,16 +74,19 @@ QtObject {
                                       ? ConstantModel.GENERAL_COLOR_FOCUS_GREY : "#555555"
 
     // geometry / type
-    readonly property int radiusCard: 8
-    readonly property int radiusPanel: 12
+    readonly property int radiusCard: 20
+    readonly property int radiusPanel: 20
     readonly property int radiusPill: 21
-    readonly property int radiusButton: 10
-    readonly property int buttonHeight: 54
-    readonly property int pillHeight: 42
-    readonly property int fontSizeSmall: 15
-    readonly property int fontSizeBody: 18
-    readonly property int fontSizeStatus: 16
+    readonly property int radiusButton: 16
+    readonly property int buttonHeight: 60
+    readonly property int pillHeight: 44
+    readonly property int fontSizeCaption: 14
+    readonly property int fontSizeSmall: 16
+    readonly property int fontSizeBody: 20
+    readonly property int fontSizeStatus: 17
     readonly property int fontSizeButton: 24
-    readonly property int fontSizeTitle: 21
-    readonly property int gap: 8
+    readonly property int fontSizeTitle: 24
+    readonly property int fontSizeLarge: 28
+    readonly property int fontSizeDisplay: 40
+    readonly property int gap: 12
 }

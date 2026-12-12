@@ -88,7 +88,7 @@ Item {
         QText {
             anchors.centerIn: parent
             text: "\u2039"
-            font.pixelSize: 40
+            font.pixelSize: theme.fontSizeDisplay
             textBold: true
             color: "#D8D8D8"
         }
@@ -1316,7 +1316,7 @@ Item {
                     width: 96
                     height: 40
                     text: "Start"
-                    font.pixelSize: 20
+                    font.pixelSize: theme.fontSizeBody
                     color: "#FFFFFF"
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -1336,7 +1336,7 @@ Item {
                     width: 96
                     height: 40
                     text: "Stop"
-                    font.pixelSize: 20
+                    font.pixelSize: theme.fontSizeBody
                     color: "#FFFFFF"
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -1482,7 +1482,7 @@ Item {
                 width: 90
                 height: 42
                 radius: 21
-                fontSize: 18
+                fontSize: theme.fontSizeBody
                 label: "Daemon"
                 selected: root.consoleSource === "daemon"
                 bg: "#1E1E1E"
@@ -1500,7 +1500,7 @@ Item {
                 width: 90
                 height: 42
                 radius: 21
-                fontSize: 18
+                fontSize: theme.fontSizeBody
                 label: "Install"
                 selected: root.consoleSource === "install"
                 bg: "#1E1E1E"
@@ -1518,7 +1518,7 @@ Item {
                 width: 70
                 height: 42
                 radius: 21
-                fontSize: 18
+                fontSize: theme.fontSizeBody
                 label: "Dump"
                 bg: "#2E2E2E"
                 borderColor: "#555555"
@@ -1533,7 +1533,7 @@ Item {
                 width: 140
                 height: 42
                 radius: 21
-                fontSize: 18
+                fontSize: theme.fontSizeBody
                 label: root.canProbeBusy ? "Probing\u2026"
                        : (root.canProbe === "done" ? "Probe again" : "CAN probe")
                 bg: "#1E1E1E"
@@ -1565,7 +1565,7 @@ Item {
                 delegate: QText {
                     width: consoleView.width
                     text: line
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontSizeCaption
                     color: "#8FD18F"
                     wrapMode: Text.WrapAnywhere
                 }

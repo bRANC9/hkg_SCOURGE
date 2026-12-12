@@ -833,7 +833,7 @@ Item {
             id: footer
             x: 24
             width: parent.width - 48
-            height: 20
+            height: 26
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 6
             SStatusLine {

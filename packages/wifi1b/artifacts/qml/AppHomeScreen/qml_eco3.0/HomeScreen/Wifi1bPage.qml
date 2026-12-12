@@ -482,7 +482,7 @@ Item {
         QText {
             anchors.centerIn: parent
             text: "\u2715  Exit"
-            font.pixelSize: 26
+            font.pixelSize: theme.fontSizeLarge
             textBold: true
             color: "#FFFFFF"
         }
@@ -526,7 +526,7 @@ Item {
             x: 78
             y: 72
             text: "Wifi1b \u00b7 static supplicant \u00b7 own DHCP \u00b7 SSH"
-            font.pixelSize: 22
+            font.pixelSize: theme.fontSizeTitle
             color: "#9A9A9A"
         }
 
@@ -608,7 +608,7 @@ Item {
                     x: 28
                     y: 20
                     text: "WLAN interface"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: "#9A9A9A"
                 }
                 QText {
@@ -625,7 +625,7 @@ Item {
                     text: !root.observationsFresh ? "Refreshing interface state..."
                                       : root.driver ? "bcmdhd loaded \u00b7 wlan0 present"
                                       : "driver / wlan0 not detected"
-                    font.pixelSize: 21
+                    font.pixelSize: theme.fontSizeTitle
                     color: root.driver ? "#7A7A7A" : "#FFB300"
                 }
 
@@ -653,7 +653,7 @@ Item {
                     x: 28
                     y: 20
                     text: "Current mode"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: "#9A9A9A"
                 }
                 QText {
@@ -668,7 +668,7 @@ Item {
                     x: 28
                     y: 108
                     text: "IP " + root.ipText()
-                    font.pixelSize: 21
+                    font.pixelSize: theme.fontSizeTitle
                     color: "#7A7A7A"
                 }
             }
@@ -716,7 +716,7 @@ Item {
                     x: 24
                     y: 14
                     text: "Imported credentials"
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: "#9A9A9A"
                 }
                 QText {
@@ -728,7 +728,7 @@ Item {
                              "   \u00b7   CarPlay: " + (root.carplaySsid || "--") +
                              "   \u00b7   " + root.importedFrom)
                           : "No wifi.txt imported yet. Put wifi.txt on the USB root, then press Import USB."
-                    font.pixelSize: 21
+                    font.pixelSize: theme.fontSizeTitle
                     color: root.imported ? "#FFFFFF" : "#FFB300"
                     width: 1130
                     elide: Text.ElideRight
@@ -749,7 +749,7 @@ Item {
                     x: 24
                     y: 14
                     text: "Access point"
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: "#9A9A9A"
                 }
                 QText {
@@ -758,14 +758,14 @@ Item {
                     text: root.apActive
                           ? (root.apSsid + "  \u00b7  " + root.apClients + " client(s)")
                           : "Not running"
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: root.apActive ? "#4CAF50" : "#FFFFFF"
                 }
                 QText {
                     x: 24
                     y: 78
                     text: "Key: " + (root.carplayPsk ? root.carplayPsk : "(not set)")
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     textBold: true
                     color: "#FFFFFF"
                     width: 520
@@ -787,7 +787,7 @@ Item {
                     x: 24
                     y: 14
                     text: "SSH"
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: "#9A9A9A"
                 }
                 QText {
@@ -808,7 +808,7 @@ Item {
                 y: 428
                 width: 1172
                 text: root.daemonMessage
-                font.pixelSize: 20
+                font.pixelSize: theme.fontSizeBody
                 color: "#7A7A7A"
                 elide: Text.ElideRight
             }
@@ -837,14 +837,14 @@ Item {
                     x: 24
                     y: 16
                     text: "Client network"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: "#9A9A9A"
                 }
                 QText {
                     x: 24
                     y: 58
                     text: root.clientSsid ? root.clientSsid : "(no SSID imported)"
-                    font.pixelSize: 40
+                    font.pixelSize: theme.fontSizeDisplay
                     textBold: true
                     color: "#FFFFFF"
                     width: 520
@@ -857,7 +857,7 @@ Item {
                            ? ("Priority: " + root.clientNetworks + "   \u00b7   ")
                            : "") +
                           "Key: " + root.maskKey(root.clientSsid)
-                    font.pixelSize: 22
+                    font.pixelSize: theme.fontSizeTitle
                     color: "#7A7A7A"
                 }
                 QText {
@@ -866,7 +866,7 @@ Item {
                     text: root.ssid ? ("Connected to " + root.ssid + "  \u00b7  " +
                                      root.signalLevel + " dBm  \u00b7  " + root.ip)
                                    : "Not connected"
-                    font.pixelSize: 21
+                    font.pixelSize: theme.fontSizeTitle
                     color: root.ssid ? "#4CAF50" : "#FFB300"
                     width: 520
                     elide: Text.ElideRight
@@ -887,7 +887,7 @@ Item {
                     x: 24
                     y: 16
                     text: "How it works"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: "#9A9A9A"
                 }
                 QText {
@@ -896,7 +896,7 @@ Item {
                     width: 520
                     text: "Put wifi.txt on the USB root with ssid= and psk=, then press Import USB. "
                           + "The client uses the imported SSID/key. Passwords are not typed on screen."
-                    font.pixelSize: 22
+                    font.pixelSize: theme.fontSizeTitle
                     color: "#B0B0B0"
                     wrapMode: Text.WordWrap
                 }
@@ -942,7 +942,7 @@ Item {
                     x: 24
                     y: 10
                     text: "Scan results"
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: "#9A9A9A"
                 }
 
@@ -962,7 +962,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 760
                             text: modelData.ssid
-                            font.pixelSize: 24
+                            font.pixelSize: theme.fontSizeButton
                             color: "#FFFFFF"
                             elide: Text.ElideRight
                         }
@@ -971,7 +971,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 120
                             text: modelData.security
-                            font.pixelSize: 22
+                            font.pixelSize: theme.fontSizeTitle
                             color: "#9A9A9A"
                         }
                         QText {
@@ -979,7 +979,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 180
                             text: modelData.signal + " dBm"
-                            font.pixelSize: 22
+                            font.pixelSize: theme.fontSizeTitle
                             color: "#9A9A9A"
                         }
                     }
@@ -991,7 +991,7 @@ Item {
                     width: 1130
                     text: root.daemonMessage !== "" ? root.daemonMessage
                           : (root.networks.length === 0 ? "Press Scan to list nearby networks." : "")
-                    font.pixelSize: 20
+                    font.pixelSize: theme.fontSizeBody
                     color: root.daemonMessage !== "" ? "#FFB300" : "#7A7A7A"
                     elide: Text.ElideRight
                 }
@@ -1021,14 +1021,14 @@ Item {
                     x: 24
                     y: 16
                     text: "CarPlay access point"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: "#9A9A9A"
                 }
                 QText {
                     x: 24
                     y: 58
                     text: root.carplaySsid
-                    font.pixelSize: 40
+                    font.pixelSize: theme.fontSizeDisplay
                     textBold: true
                     color: "#FFFFFF"
                     width: 520
@@ -1038,7 +1038,7 @@ Item {
                     x: 24
                     y: 112
                     text: "Key: " + (root.carplayPsk ? root.carplayPsk : "(not set)")
-                    font.pixelSize: 22
+                    font.pixelSize: theme.fontSizeTitle
                     color: "#7A7A7A"
                 }
                 QText {
@@ -1047,14 +1047,14 @@ Item {
                     text: "Band: " + root.bandText(root.carplayBand) +
                           "   \u00b7   Channel: " + root.carplayChannel +
                           "   \u00b7   Max clients: " + (root.apActive ? root.apClients : 2)
-                    font.pixelSize: 21
+                    font.pixelSize: theme.fontSizeTitle
                     color: "#B0B0B0"
                 }
                 QText {
                     x: 24
                     y: 176
                     text: root.apActive ? "AP running" : "AP stopped"
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     textBold: true
                     color: root.apActive ? "#4CAF50" : "#FFB300"
                 }
@@ -1074,21 +1074,21 @@ Item {
                     x: 24
                     y: 16
                     text: "CarPlay transport"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: "#9A9A9A"
                 }
                 QText {
                     x: 24
                     y: 50
                     text: "iAP2: " + (root.carplayIap2 ? "running" : "stopped")
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: root.carplayIap2 ? "#4CAF50" : "#FFFFFF"
                 }
                 QText {
                     x: 24
                     y: 82
                     text: "mDNS: " + (root.carplayMdns ? "running" : "stopped")
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: root.carplayMdns ? "#4CAF50" : "#FFFFFF"
                 }
                 QText {
@@ -1097,7 +1097,7 @@ Item {
                     text: "AP: " + (!root.observationsFresh ? "checking"
                                     : (root.apActive ? "up" : "down"))
                           + "   \u00b7   IE: " + (root.carplayIe ? "set" : "off")
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: (root.apActive && root.carplayIe) ? "#4CAF50" : "#FFB300"
                 }
                 QText {
@@ -1108,7 +1108,7 @@ Item {
                     text: "CarPlay session: "
                           + (!root.observationsFresh ? "checking"
                              : (root.carplayReady ? "connected" : "not observed"))
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: root.carplayReady ? "#4CAF50" : "#FFB300"
                 }
                 QText {
@@ -1117,7 +1117,7 @@ Item {
                     width: 520
                     text: "Press Start CarPlay AP, then pick the car on the iPhone: "
                           + "Settings > General > CarPlay > Available Cars."
-                    font.pixelSize: 19
+                    font.pixelSize: theme.fontSizeBody
                     color: "#B0B0B0"
                     wrapMode: Text.WordWrap
                 }
@@ -1138,7 +1138,7 @@ Item {
                     text: root.carplayControl === "stock"
                           ? "CarPlay control: Stock USB\nWireless AP disabled; stock USB CarPlay restored"
                           : "CarPlay control: Wifi1b wireless\nSwitch to hand back stock USB CarPlay"
-                    font.pixelSize: 18
+                    font.pixelSize: theme.fontSizeBody
                     color: root.carplayControl === "stock" ? "#FFB300" : "#8FD18F"
                     wrapMode: Text.WordWrap
                 }
@@ -1183,7 +1183,7 @@ Item {
                 text: (root.pairMessage !== "" && root.daemonMessage !== "")
                       ? (root.pairMessage + "   \u00b7   " + root.daemonMessage)
                       : (root.pairMessage !== "" ? root.pairMessage : root.daemonMessage)
-                font.pixelSize: 18
+                font.pixelSize: theme.fontSizeBody
                 color: (root.pairMessage !== "" || root.daemonMessage !== "") ? "#FFB300" : "#7A7A7A"
                 elide: Text.ElideRight
             }
@@ -1202,28 +1202,28 @@ Item {
                     x: 24
                     y: 8
                     text: "Identity sent in the CarPlay information element"
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: "#9A9A9A"
                 }
                 QText {
                     x: 24
                     y: 40
                     text: "Manufacturer: Hyundai   \u00b7   Model: Ioniq 5   \u00b7   Name: Ioniq 5"
-                    font.pixelSize: 21
+                    font.pixelSize: theme.fontSizeTitle
                     color: "#FFFFFF"
                 }
                 QText {
                     x: 24
                     y: 68
                     text: "Bluetooth: " + (root.carplayBtaddr ? root.carplayBtaddr : "(not detected)")
-                    font.pixelSize: 21
+                    font.pixelSize: theme.fontSizeTitle
                     color: "#FFFFFF"
                 }
                 QText {
                     x: 24
                     y: 96
                     text: "Device ID: " + (root.carplayId ? root.carplayId : "(not detected)")
-                    font.pixelSize: 21
+                    font.pixelSize: theme.fontSizeTitle
                     color: "#FFFFFF"
                 }
             }
@@ -1252,7 +1252,7 @@ Item {
                     x: 24
                     y: 16
                     text: "SSH server"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: "#9A9A9A"
                 }
                 QText {
@@ -1267,14 +1267,14 @@ Item {
                     x: 24
                     y: 116
                     text: "Port " + root.sshPort + "  \u00b7  user wifi1b (key-only)"
-                    font.pixelSize: 22
+                    font.pixelSize: theme.fontSizeTitle
                     color: "#B0B0B0"
                 }
                 QText {
                     x: 24
                     y: 146
                     text: root.sshCommand()
-                    font.pixelSize: 21
+                    font.pixelSize: theme.fontSizeTitle
                     color: "#7A7A7A"
                 }
 
@@ -1302,21 +1302,21 @@ Item {
                     x: 24
                     y: 16
                     text: "Credentials"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: "#9A9A9A"
                 }
                 QText {
                     x: 24
                     y: 58
                     text: "User: wifi1b"
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: "#FFFFFF"
                 }
                 QText {
                     x: 24
                     y: 92
                     text: "Auth: authorized_keys (key-only)"
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: "#FFFFFF"
                 }
                 QText {
@@ -1325,7 +1325,7 @@ Item {
                     width: 520
                     text: "SSH is key-only. Import authorized_keys from the USB root. "
                           + "If no key is present, dropbear listens but refuses every login."
-                    font.pixelSize: 20
+                    font.pixelSize: theme.fontSizeBody
                     color: "#FFB300"
                     wrapMode: Text.WordWrap
                 }
@@ -1370,7 +1370,7 @@ Item {
                     x: 24
                     y: 10
                     text: "Notes"
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: "#9A9A9A"
                 }
                 QText {
@@ -1384,7 +1384,7 @@ Item {
                           + "on the Status tab. The app adds the selected port to wlan0 and, "
                           + "when present, usb0. Dropbear is static and does not depend on "
                           + "the head unit's glibc."
-                    font.pixelSize: 20
+                    font.pixelSize: theme.fontSizeBody
                     color: "#B0B0B0"
                     wrapMode: Text.WordWrap
                 }
@@ -1396,7 +1396,7 @@ Item {
                     text: root.vendorSsh22
                           ? ("Port 22 is already in use (vendor/debug SSH). The app uses port " + root.sshPort + ".")
                           : ("The configured SSH port was busy. The app uses port " + root.sshPort + ".")
-                    font.pixelSize: 18
+                    font.pixelSize: theme.fontSizeBody
                     color: "#FFB300"
                     wrapMode: Text.WordWrap
                 }
@@ -1405,7 +1405,7 @@ Item {
                     y: 146
                     text: "Secure console: " + (root.debugConsole ? "debug (serial/root)" :
                           (root.secureConsole === 1 ? "secure" : "unknown"))
-                    font.pixelSize: 18
+                    font.pixelSize: theme.fontSizeBody
                     color: root.debugConsole ? "#4CAF50" : "#7A7A7A"
                 }
                 QText {
@@ -1418,7 +1418,7 @@ Item {
                              : ((root.sshFwOpen || root.sshUsbFwOpen)
                                 ? "open on port " + root.sshPort
                                 : "rule missing"))
-                    font.pixelSize: 18
+                    font.pixelSize: theme.fontSizeBody
                     color: (!root.observationsFresh ? "#7A7A7A"
                             : ((root.sshFwOpen || root.sshUsbFwOpen)
                                ? "#4CAF50" : "#FFB300"))
@@ -1445,7 +1445,7 @@ Item {
             x: 16
             y: 18
             text: "Live log"
-            font.pixelSize: 22
+            font.pixelSize: theme.fontSizeTitle
             color: "#9A9A9A"
         }
 
@@ -1496,7 +1496,7 @@ Item {
                 delegate: QText {
                     width: consoleView.width
                     text: line
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontSizeCaption
                     color: "#8FD18F"
                     wrapMode: Text.WrapAnywhere
                 }
@@ -1508,7 +1508,7 @@ Item {
                 anchors.centerIn: parent
                 visible: consoleModel.count === 0
                 text: "(no log lines yet)"
-                font.pixelSize: 18
+                font.pixelSize: theme.fontSizeBody
                 color: "#555555"
             }
         }

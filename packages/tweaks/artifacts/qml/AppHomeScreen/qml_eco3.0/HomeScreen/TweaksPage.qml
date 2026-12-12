@@ -241,7 +241,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: "#0E0E0E"
+        color: theme.pageBg
     }
 
     // Swallow taps that land outside the controls so they cannot reach the
@@ -273,13 +273,13 @@ Item {
         y: -40
         width: 52
         height: 52
-        Rectangle { anchors.fill: parent; radius: 26; color: bm3.pressed ? "#3A3A3A" : "transparent" }
+        Rectangle { anchors.fill: parent; radius: 26; color: bm3.pressed ? theme.rowBg : "transparent" }
         QText {
             anchors.centerIn: parent
             text: "\u2039"
-            font.pixelSize: 36
+            font.pixelSize: theme.fontSizeDisplay
             textBold: true
-            color: "#D8D8D8"
+            color: theme.textSecondary
         }
         MouseArea { id: bm3; anchors.fill: parent; preventStealing: true; onClicked: root.close() }
     }
@@ -317,9 +317,9 @@ Item {
             x: 132
             y: 0
             text: "Tweaks"
-            font.pixelSize: 44
+            font.pixelSize: theme.fontSizeDisplay
             textBold: true
-            color: "#FFFFFF"
+            color: theme.textPrimary
         }
 
         QText {
@@ -327,8 +327,8 @@ Item {
             x: 74
             y: 50
             text: "Night mode, startup, time and update controls"
-            font.pixelSize: 20
-            color: "#9A9A9A"
+            font.pixelSize: theme.fontSizeBody
+            color: theme.textDim
         }
 
         TweaksButton {
@@ -346,24 +346,24 @@ Item {
         }
 
         // ---- Left column: night mode fixes -----------------------------
-        Rectangle {
+        SCard {
             id: clusterCard
             x: 0
             y: 78
             width: 570
             height: 120
             radius: 14
-            color: "#1B1B1B"
-            border.color: root.clusterFix ? "#2E7D32" : "#333333"
-            border.width: 1
+            bg: theme.cardBg
+            borderColor: root.clusterFix ? theme.okDark : theme.panelBorder
+            borderWidth: 1
 
             QText {
                 x: 20
                 y: 12
                 text: "Cluster night mode"
-                font.pixelSize: 26
+                font.pixelSize: theme.fontSizeLarge
                 textBold: true
-                color: "#FFFFFF"
+                color: theme.textPrimary
             }
 
             QText {
@@ -371,8 +371,8 @@ Item {
                 y: 44
                 width: 380
                 text: "Keeps the cluster amber while CarPlay or Android Auto is on, via the vehicle's own blue-light CAN signal."
-                font.pixelSize: 17
-                color: "#B0B0B0"
+                font.pixelSize: theme.fontSizeSmall
+                color: theme.textDim
                 wrapMode: Text.WordWrap
             }
 
@@ -385,8 +385,8 @@ Item {
                          ? (root.clusterApplied ? "Active \u00b7 " + root.warmthText() : "Waiting for cluster gamma")
                          : "Enabled \u00b7 " + root.warmthText())
                       : "Off \u00b7 stock behaviour"
-                font.pixelSize: 16
-                color: root.clusterFix ? "#4CAF50" : "#7A7A7A"
+                font.pixelSize: theme.fontSizeStatus
+                color: root.clusterFix ? theme.ok : theme.textMuted
                 elide: Text.ElideRight
             }
 
@@ -400,24 +400,24 @@ Item {
             }
         }
 
-        Rectangle {
+        SCard {
             id: infotainmentCard
             x: 0
             y: 226
             width: 570
             height: 120
             radius: 14
-            color: "#1B1B1B"
-            border.color: root.infotainmentFix ? "#2E7D32" : "#333333"
-            border.width: 1
+            bg: theme.cardBg
+            borderColor: root.infotainmentFix ? theme.okDark : theme.panelBorder
+            borderWidth: 1
 
             QText {
                 x: 20
                 y: 12
                 text: "Projection night mode"
-                font.pixelSize: 26
+                font.pixelSize: theme.fontSizeLarge
                 textBold: true
-                color: "#FFFFFF"
+                color: theme.textPrimary
             }
 
             QText {
@@ -425,8 +425,8 @@ Item {
                 y: 44
                 width: 380
                 text: "Applies the same amber warmth to the CarPlay and Android Auto screen."
-                font.pixelSize: 17
-                color: "#B0B0B0"
+                font.pixelSize: theme.fontSizeSmall
+                color: theme.textDim
                 wrapMode: Text.WordWrap
             }
 
@@ -439,8 +439,8 @@ Item {
                          ? (root.mainApplied ? "Active \u00b7 " + root.warmthText() : "Projection active \u00b7 main display not applied")
                          : "Enabled \u00b7 " + root.projectionText())
                       : "Off \u00b7 projection screen stays neutral"
-                font.pixelSize: 16
-                color: root.infotainmentFix && root.projectionActive ? "#4CAF50" : "#7A7A7A"
+                font.pixelSize: theme.fontSizeStatus
+                color: root.infotainmentFix && root.projectionActive ? theme.ok : theme.textMuted
                 elide: Text.ElideRight
             }
 
@@ -454,23 +454,23 @@ Item {
             }
         }
 
-        Rectangle {
+        SCard {
             id: settingCard
             x: 0
             y: 374
             width: 570
             height: 120
             radius: 14
-            color: "#1B1B1B"
-            border.color: "#333333"
-            border.width: 1
+            bg: theme.cardBg
+            borderColor: theme.panelBorder
+            borderWidth: 1
 
             QText {
                 x: 20
                 y: 12
                 text: "Vehicle blue-light setting"
-                font.pixelSize: 20
-                color: "#9A9A9A"
+                font.pixelSize: theme.fontSizeBody
+                color: theme.textDim
             }
 
             QText {
@@ -478,8 +478,8 @@ Item {
                 y: 44
                 width: 520
                 text: root.warmthText() + "  \u00b7  Setup > Display > Blue Light Filter"
-                font.pixelSize: 19
-                color: "#FFFFFF"
+                font.pixelSize: theme.fontSizeBody
+                color: theme.textPrimary
                 elide: Text.ElideRight
             }
 
@@ -488,31 +488,31 @@ Item {
                 y: 78
                 width: 520
                 text: root.serviceOk ? "Daemon online" : "Daemon unavailable"
-                font.pixelSize: 16
-                color: root.serviceOk ? "#4CAF50" : "#FF7043"
+                font.pixelSize: theme.fontSizeStatus
+                color: root.serviceOk ? theme.ok : theme.error
             }
         }
 
         // ---- Deep red night mode row ------------------------------------
-        Rectangle {
+        SCard {
             id: deepRedCard
             x: 0
             y: 498
             width: 570
             height: 40
             radius: 10
-            color: "#1B1B1B"
-            border.color: root.deepRed ? "#8E2424" : "#333333"
-            border.width: 1
+            bg: theme.cardBg
+            borderColor: root.deepRed ? "#8E2424" : theme.panelBorder
+            borderWidth: 1
 
             QText {
                 x: 16
                 y: 4
                 width: 360
                 text: "Deep red night mode"
-                font.pixelSize: 19
+                font.pixelSize: theme.fontSizeBody
                 textBold: true
-                color: root.deepRed ? "#FF8A80" : "#FFFFFF"
+                color: root.deepRed ? theme.errorText : theme.textPrimary
                 verticalAlignment: Text.AlignVCenter
                 height: parent.height - 8
             }
@@ -523,8 +523,8 @@ Item {
                 width: 360
                 text: root.deepRed ? "On \u00b7 front 128:32:16 \u00b7 cluster level 9"
                                   : "Off \u00b7 follows the vehicle filter"
-                font.pixelSize: 13
-                color: root.deepRed ? "#FF8A80" : "#7A7A7A"
+                font.pixelSize: theme.fontSizeCaption
+                color: root.deepRed ? theme.errorText : theme.textMuted
                 elide: Text.ElideRight
             }
 
@@ -540,24 +540,24 @@ Item {
         }
 
         // ---- Right column: startup, time, updates ---------------------
-        Rectangle {
+        SCard {
             id: disclaimerCard
             x: 590
             y: 78
             width: 590
             height: 140
             radius: 14
-            color: "#1B1B1B"
-            border.color: root.disclaimerAuto ? "#2E7D32" : "#333333"
-            border.width: 1
+            bg: theme.cardBg
+            borderColor: root.disclaimerAuto ? theme.okDark : theme.panelBorder
+            borderWidth: 1
 
             QText {
                 x: 20
                 y: 12
                 text: "Safety disclaimer"
-                font.pixelSize: 26
+                font.pixelSize: theme.fontSizeLarge
                 textBold: true
-                color: "#FFFFFF"
+                color: theme.textPrimary
             }
 
             QText {
@@ -565,8 +565,8 @@ Item {
                 y: 44
                 width: 360
                 text: "Auto-accept the boot disclaimer. Any touch cancels it for that boot."
-                font.pixelSize: 17
-                color: "#B0B0B0"
+                font.pixelSize: theme.fontSizeSmall
+                color: theme.textDim
                 wrapMode: Text.WordWrap
             }
 
@@ -575,8 +575,8 @@ Item {
                 y: 108
                 width: 335
                 text: root.disclaimerText()
-                font.pixelSize: 16
-                color: root.disclaimerAuto ? "#4CAF50" : "#7A7A7A"
+                font.pixelSize: theme.fontSizeStatus
+                color: root.disclaimerAuto ? theme.ok : theme.textMuted
                 elide: Text.ElideRight
             }
 
@@ -607,8 +607,8 @@ Item {
                     width: 54
                     height: 38
                     text: root.formatDisclaimerSeconds(root.disclaimerTimeout) + "s"
-                    font.pixelSize: 22
-                    color: root.disclaimerAuto ? "#FFFFFF" : "#666666"
+                    font.pixelSize: theme.fontSizeTitle
+                    color: root.disclaimerAuto ? theme.textPrimary : theme.textMuted
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -623,24 +623,24 @@ Item {
             }
         }
 
-        Rectangle {
+        SCard {
             id: dstCard
             x: 590
             y: 226
             width: 590
             height: 140
             radius: 14
-            color: "#1B1B1B"
-            border.color: root.autoDst ? "#2E7D32" : "#333333"
-            border.width: 1
+            bg: theme.cardBg
+            borderColor: root.autoDst ? theme.okDark : theme.panelBorder
+            borderWidth: 1
 
             QText {
                 x: 20
                 y: 12
                 text: "Automatic DST"
-                font.pixelSize: 26
+                font.pixelSize: theme.fontSizeLarge
                 textBold: true
-                color: "#FFFFFF"
+                color: theme.textPrimary
             }
 
             QText {
@@ -648,8 +648,8 @@ Item {
                 y: 44
                 width: 360
                 text: "Flips the vehicle DST switch using the selected IANA timezone."
-                font.pixelSize: 17
-                color: "#B0B0B0"
+                font.pixelSize: theme.fontSizeSmall
+                color: theme.textDim
                 wrapMode: Text.WordWrap
             }
 
@@ -658,8 +658,8 @@ Item {
                 y: 108
                 width: 335
                 text: root.dstText()
-                font.pixelSize: 16
-                color: root.autoDst ? (root.dstState === "error" ? "#FFB300" : "#4CAF50") : "#7A7A7A"
+                font.pixelSize: theme.fontSizeStatus
+                color: root.autoDst ? (root.dstState === "error" ? theme.warn : theme.ok) : theme.textMuted
                 elide: Text.ElideRight
             }
 
@@ -684,24 +684,24 @@ Item {
             }
         }
 
-        Rectangle {
+        SCard {
             id: otaCard
             x: 590
             y: 374
             width: 590
             height: 140
             radius: 14
-            color: "#1B1B1B"
-            border.color: root.otaBlock ? "#2E7D32" : "#333333"
-            border.width: 1
+            bg: theme.cardBg
+            borderColor: root.otaBlock ? theme.okDark : theme.panelBorder
+            borderWidth: 1
 
             QText {
                 x: 20
                 y: 12
                 text: "Block Hyundai OTA"
-                font.pixelSize: 26
+                font.pixelSize: theme.fontSizeLarge
                 textBold: true
-                color: "#FFFFFF"
+                color: theme.textPrimary
             }
 
             QText {
@@ -709,8 +709,8 @@ Item {
                 y: 44
                 width: 370
                 text: "Blocks remote firmware pushes. Local USB updates remain available."
-                font.pixelSize: 17
-                color: "#B0B0B0"
+                font.pixelSize: theme.fontSizeSmall
+                color: theme.textDim
                 wrapMode: Text.WordWrap
             }
 
@@ -719,8 +719,8 @@ Item {
                 y: 108
                 width: 540
                 text: root.otaText()
-                font.pixelSize: 16
-                color: root.otaBlock ? (root.otaState === "error" ? "#FFB300" : "#4CAF50") : "#7A7A7A"
+                font.pixelSize: theme.fontSizeStatus
+                color: root.otaBlock ? (root.otaState === "error" ? theme.warn : theme.ok) : theme.textMuted
                 elide: Text.ElideRight
             }
 
@@ -791,8 +791,8 @@ Item {
                   + " \u00b7 gamma " + root.gamma
                   + " \u00b7 tzdata " + (root.tzdataVersion || "unknown")
                   + (root.lastError.length ? " \u00b7 " + root.lastError : "")
-            font.pixelSize: 16
-            color: root.lastError.length ? "#FFB300" : "#7A7A7A"
+            font.pixelSize: theme.fontSizeStatus
+            color: root.lastError.length ? theme.warn : theme.textMuted
             elide: Text.ElideRight
         }
 
@@ -802,8 +802,8 @@ Item {
             y: 610
             width: 1180
             text: root.daemonMessage
-            font.pixelSize: 15
-            color: "#7A7A7A"
+            font.pixelSize: theme.fontSizeSmall
+            color: theme.textMuted
             elide: Text.ElideRight
         }
     }

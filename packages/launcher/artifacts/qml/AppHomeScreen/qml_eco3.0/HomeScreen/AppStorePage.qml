@@ -224,7 +224,7 @@ Item {
         text: root.indexState === "cached"
               ? qsTr("Packages from the SCOURGE release index")
               : qsTr("No index cached yet — tap Refresh")
-        fontSize: 18
+        fontSize: theme.fontSizeBody
         textColor: theme.textMuted
         elideText: true
     }
@@ -235,7 +235,7 @@ Item {
         height: 62
         radius: 12
         label: qsTr("Refresh")
-        fontSize: 21
+        fontSize: theme.fontSizeTitle
         bg: theme.panelBg
         bgPressed: theme.rowBg
         borderColor: theme.panelBorder
@@ -264,7 +264,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - 28
             text: root.searchText !== "" ? root.searchText : qsTr("Search packages…")
-            fontSize: 24
+            fontSize: theme.fontSizeButton
             textColor: root.searchText !== "" ? theme.textPrimary : theme.textMuted
             elideText: true
         }
@@ -277,7 +277,7 @@ Item {
         height: 56
         radius: 10
         label: qsTr("Clear")
-        fontSize: 21
+        fontSize: theme.fontSizeTitle
         labelInset: -1
         bg: theme.rowBg
         bgPressed: theme.panelBg
@@ -332,7 +332,7 @@ Item {
                 y: 12
                 width: parent.width - 716
                 text: model.title
-                fontSize: 26
+                fontSize: theme.fontSizeLarge
                 textColor: theme.oemText
                 elideText: true
             }
@@ -345,7 +345,7 @@ Item {
                       + model.sizeText
                       + (model.installedVersion ? "  ·  installed v" + model.installedVersion : "")
                       + (model.local ? "  ·  USB" : "")
-                fontSize: 17
+                fontSize: theme.fontSizeSmall
                 textColor: theme.textMuted
                 elideText: true
             }
@@ -354,7 +354,7 @@ Item {
                 y: 72
                 width: parent.width - 716
                 text: model.latestNotes !== "" ? ("\u2022 " + model.latestNotes) : ""
-                fontSize: 15
+                fontSize: theme.fontSizeSmall
                 textColor: theme.textDim
                 elideText: true
             }
@@ -367,14 +367,14 @@ Item {
                     visible: model.rowState === "installed"
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Installed")
-                    fontSize: 21
+                    fontSize: theme.fontSizeTitle
                     textColor: theme.ok
                 }
                 SLabel {
                     visible: model.rowState === "busy"
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Working…")
-                    fontSize: 21
+                    fontSize: theme.fontSizeTitle
                     textColor: theme.warn
                 }
                 SButton {
@@ -383,7 +383,7 @@ Item {
                     height: 54
                     radius: 10
                     label: root.armedId === model.pkgId ? qsTr("Sure?") : qsTr("Uninstall")
-                    fontSize: 21
+                    fontSize: theme.fontSizeTitle
                     labelInset: -1
                     bg: root.armedId === model.pkgId ? theme.error : theme.rowBg
                     bgPressed: theme.panelBg
@@ -406,7 +406,7 @@ Item {
                     height: 54
                     radius: 10
                     label: qsTr("Details")
-                    fontSize: 21
+                    fontSize: theme.fontSizeTitle
                     labelInset: -1
                     bg: theme.panelBg
                     bgPressed: theme.rowBg
@@ -421,7 +421,7 @@ Item {
                     height: 54
                     radius: 10
                     label: model.rowState === "update" ? qsTr("Update") : qsTr("Install")
-                    fontSize: 21
+                    fontSize: theme.fontSizeTitle
                     labelInset: -1
                     bg: theme.stateOn
                     bgPressed: theme.okDark
@@ -440,7 +440,7 @@ Item {
         anchors.centerIn: list
         text: root.searchText !== "" ? qsTr("No packages match the search")
                                     : qsTr("No packages in the index yet")
-        fontSize: 24
+        fontSize: theme.fontSizeButton
         textColor: theme.textMuted
     }
     SLabel {
@@ -448,7 +448,7 @@ Item {
         y: root.height - 52
         width: root.width - 264
         text: root.statusText
-        fontSize: 18
+        fontSize: theme.fontSizeBody
         textColor: theme.textSecondary
         elideText: true
     }
@@ -492,7 +492,7 @@ Item {
                             ? "  ·  installed v" + root.detailPkg.installed_version
                             : "  ·  not installed yet"))
                       : ""
-                fontSize: 18
+                fontSize: theme.fontSizeBody
                 textColor: theme.textMuted
                 elideText: true
             }
@@ -501,7 +501,7 @@ Item {
                 width: 108; height: 52
                 radius: 10
                 label: qsTr("Close")
-                fontSize: 20
+                fontSize: theme.fontSizeBody
                 labelInset: -1
                 bg: theme.panelBg
                 bgPressed: theme.rowBg
@@ -529,7 +529,7 @@ Item {
                         width: parent.width - 260
                         text: "v" + modelData.version + (modelData.date ? "  ·  " + modelData.date : "")
                               + "  ·  " + root.fmtSize(modelData.size)
-                        fontSize: 21
+                        fontSize: theme.fontSizeTitle
                         textColor: theme.textPrimary
                         elideText: true
                     }
@@ -549,7 +549,7 @@ Item {
                         anchors.rightMargin: 32
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Installed")
-                        fontSize: 20
+                        fontSize: theme.fontSizeBody
                         textColor: theme.ok
                     }
                     SButton {
@@ -561,7 +561,7 @@ Item {
                         radius: 10
                         label: (root.detailPkg && root.detailPkg.installed_version)
                                ? qsTr("Update") : qsTr("Install")
-                        fontSize: 20
+                        fontSize: theme.fontSizeBody
                         labelInset: -1
                         bg: theme.stateOn
                         bgPressed: theme.okDark
@@ -581,7 +581,7 @@ Item {
                 width: 220; height: 58
                 radius: 12
                 label: qsTr("Open app")
-                fontSize: 22
+                fontSize: theme.fontSizeTitle
                 labelInset: -1
                 bg: theme.stateOn
                 bgPressed: theme.okDark
@@ -596,7 +596,7 @@ Item {
                 anchors.bottomMargin: 36
                 width: parent.width - 308
                 text: qsTr("Older releases stay installable (downgrade).")
-                fontSize: 17
+                fontSize: theme.fontSizeSmall
                 textColor: theme.textMuted
                 elideText: true
             }

@@ -46,6 +46,7 @@ java|java|-|-
 hudnav|hudnav|-|-
 projection|projection|hudnav|-
 migrate|migrate|?wifi-core ?wifi1b|-
+clean|clean|-|SCOURGE_CLEAN_260128
 '
 
 # components_rows — normalised registry, one row per line.

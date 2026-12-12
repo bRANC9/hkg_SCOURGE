@@ -233,7 +233,7 @@ Item {
             Row {
                 width: parent.width; spacing: 12
                 SButton { width: 52; label: "‹"; beepOnClick: true; onClicked: root.close() }
-                SLabel { width: 260; height: 40; text: qsTr("Phone Projection"); fontSize: 28 }
+                SLabel { width: 260; height: 40; text: qsTr("Phone Projection"); fontSize: theme.fontSizeLarge }
                 SLabel {
                     width: parent.width - 360; height: 40
                     text: qsTr("Wi-Fi mode: ") + root.radioModeText() +
@@ -312,7 +312,7 @@ Item {
             }
             SCard {
                 width: parent.width; height: 132
-                SLabel { x: 16; y: 8; width: parent.width - 32; height: 30; text: qsTr("Navi capture (HUD)"); fontSize: 20 }
+                SLabel { x: 16; y: 8; width: parent.width - 32; height: 30; text: qsTr("Navi capture (HUD)"); fontSize: theme.fontSizeBody }
                 SLabel { x: 16; y: 40; width: parent.width - 32; height: 26; text: root.hudStatusText() }
                 Row {
                     x: 16; y: 68; spacing: 8

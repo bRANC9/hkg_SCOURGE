@@ -778,7 +778,7 @@ Item {
         width: 170
         height: 52
         radius: 26
-        fontSize: 26
+        fontSize: theme.fontSizeLarge
         labelInset: -1
         textBold: true
         label: "\u2715  Exit"
@@ -806,7 +806,7 @@ Item {
         SButton {
             anchors.fill: parent
             radius: 26
-            fontSize: 40
+            fontSize: theme.fontSizeDisplay
             labelInset: -1
             textBold: true
             label: "\u2039"
@@ -852,7 +852,7 @@ Item {
             x: 138
             y: 72
             text: "Wi-Fi \u00b7 CarPlay \u00b7 AA test \u00b7 SSH"
-            font.pixelSize: 22
+            font.pixelSize: theme.fontSizeTitle
             color: theme.textDim
         }
 
@@ -899,7 +899,7 @@ Item {
             SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                 width: 120
                 label: "Home"
                 selected: root.currentTab === 0
@@ -908,7 +908,7 @@ Item {
             SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                 width: 120
                 label: "Client"
                 selected: root.currentTab === 1
@@ -917,7 +917,7 @@ Item {
             SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                 width: 150
                 label: "Setup"
                 selected: root.currentTab === 2
@@ -926,7 +926,7 @@ Item {
             SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                 width: 150
                 label: "Diagnostics"
                 selected: root.currentTab === 4
@@ -945,7 +945,7 @@ Item {
             SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                 width: 104
                 label: "Import USB"
                 buttonEnabled: root.serviceOk
@@ -954,7 +954,7 @@ Item {
             SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                 width: 96
                 label: "Logs"
                 selected: root.showConsole
@@ -1156,7 +1156,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 120
                     label: "Plain AP"
                     selected: root.apSelected("plain")
@@ -1166,7 +1166,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 140
                     label: root.btPairable ? "BT pair (on)" : "BT pair"
                     selected: root.btPairable
@@ -1176,7 +1176,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 140
                     label: "Reconnect"
                     // Never gated: this is the recovery tap when the station is
@@ -1187,7 +1187,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 180
                     label: "Restart daemon"
                     buttonEnabled: true
@@ -1274,7 +1274,7 @@ Item {
                 y: 420
                 width: content.width - 8
                 text: root.daemonMessage
-                fontSize: 20
+                fontSize: theme.fontSizeBody
                 textColor: theme.textMuted
                 elideText: true
             }
@@ -1303,14 +1303,14 @@ Item {
                     x: 24
                     y: 16
                     text: "Client network"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: theme.textDim
                 }
                 QText {
                     x: 24
                     y: 58
                     text: root.clientSsid ? root.clientSsid : "(no SSID imported)"
-                    font.pixelSize: 40
+                    font.pixelSize: theme.fontSizeDisplay
                     textBold: true
                     color: theme.textPrimary
                     width: content.columnWidth - 50
@@ -1323,7 +1323,7 @@ Item {
                            ? ("Priority: " + root.clientNetworks + "   \u00b7   ")
                            : "") +
                           "Key: " + root.maskKey(root.clientSsid)
-                    font.pixelSize: 22
+                    font.pixelSize: theme.fontSizeTitle
                     color: theme.textMuted
                 }
                 SLabel {
@@ -1332,7 +1332,7 @@ Item {
                     text: root.ssid ? ("Connected to " + root.ssid + "  \u00b7  " +
                                      root.signalLevel + " dBm  \u00b7  " + root.ip)
                                    : "Not connected"
-                    fontSize: 21
+                    fontSize: theme.fontSizeTitle
                     textColor: root.ssid ? theme.ok : theme.warn
                     width: content.columnWidth - 50
                     elide: Text.ElideRight
@@ -1353,7 +1353,7 @@ Item {
                     x: 24
                     y: 16
                     text: "How it works"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: theme.textDim
                 }
                 QText {
@@ -1362,7 +1362,7 @@ Item {
                     width: content.columnWidth - 50
                     text: "Put wifi.txt on the USB root with ssid= and psk=, then press Import USB. "
                           + "The client uses the imported SSID/key. Type the key with the on-screen keyboard (symbols on the second page)."
-                    font.pixelSize: 22
+                    font.pixelSize: theme.fontSizeTitle
                     color: theme.textDim
                     wrapMode: Text.WordWrap
                 }
@@ -1376,7 +1376,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 220
                     label: "Scan"
                     buttonEnabled: root.serviceOk
@@ -1387,7 +1387,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 170
                     label: root.showKeypad ? "Hide keypad" : "Manual join"
                     buttonEnabled: true
@@ -1400,7 +1400,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 260
                     label: "Connect imported"
                     buttonEnabled: root.serviceOk && root.clientSsid !== ""
@@ -1409,7 +1409,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 220
                     label: "Disconnect"
                     buttonEnabled: root.serviceOk
@@ -1454,7 +1454,7 @@ Item {
                           anchors.verticalCenter: parent.verticalCenter
                           width: parent.width * 0.45 - 8
                           text: modelData.ssid
-                          fontSize: 24
+                          fontSize: theme.fontSizeButton
                           textColor: theme.textPrimary
                           elide: Text.ElideRight
                       }
@@ -1463,7 +1463,7 @@ Item {
                           anchors.verticalCenter: parent.verticalCenter
                           width: 100
                           text: modelData.security
-                          font.pixelSize: 22
+                          font.pixelSize: theme.fontSizeTitle
                           color: theme.textDim
                       }
                       // Band and channel come from the scan frequency: the whole
@@ -1474,7 +1474,7 @@ Item {
                           width: 92
                           text: (modelData.band !== undefined && modelData.band !== "?")
                                 ? modelData.band + " GHz" : "\u2014"
-                          font.pixelSize: 22
+                          font.pixelSize: theme.fontSizeTitle
                           color: modelData.band === "5" ? theme.stateOn : theme.textDim
                       }
                       QText {
@@ -1482,7 +1482,7 @@ Item {
                           anchors.verticalCenter: parent.verticalCenter
                           width: 86
                           text: modelData.channel ? "ch " + modelData.channel : ""
-                          font.pixelSize: 22
+                          font.pixelSize: theme.fontSizeTitle
                           color: theme.textDim
                       }
                       QText {
@@ -1492,7 +1492,7 @@ Item {
                           text: (modelData.signal || 0) + " dBm"
                                 + "  " + ((modelData.signal || -99) >= -60 ? "strong"
                                          : (modelData.signal || -99) >= -75 ? "ok" : "weak")
-                          font.pixelSize: 22
+                          font.pixelSize: theme.fontSizeTitle
                           color: (modelData.signal || -99) >= -70 ? theme.ok : theme.warn
                       }
                         // Selecting a scanned network fills the SSID field;
@@ -1515,7 +1515,7 @@ Item {
                     width: content.width - 50
                     text: root.daemonMessage !== "" ? root.daemonMessage
                           : (root.networks.length === 0 ? "Press Scan to list nearby networks." : "")
-                    fontSize: 20
+                    fontSize: theme.fontSizeBody
                     textColor: root.daemonMessage !== "" ? theme.warn : theme.textMuted
                     elide: Text.ElideRight
                 }
@@ -1581,14 +1581,14 @@ Item {
                     x: 24
                     y: 16
                     text: "Shared Wi-Fi access point"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: theme.textDim
                 }
                 QText {
                     x: 24
                     y: 58
                     text: root.observationsFresh && root.apActive ? root.apSsid : (root.observationsFresh ? "AP not active" : "Checking AP…")
-                    font.pixelSize: 40
+                    font.pixelSize: theme.fontSizeDisplay
                     textBold: true
                     color: theme.textPrimary
                     width: parent.width - 48
@@ -1599,7 +1599,7 @@ Item {
                     y: 112
                     visible: root.observationsFresh && root.apActive
                     text: "Key: " + (root.carplayPsk ? root.carplayPsk : "(not set)")
-                    font.pixelSize: 22
+                    font.pixelSize: theme.fontSizeTitle
                     color: theme.textMuted
                 }
                 QText {
@@ -1618,7 +1618,7 @@ Item {
                     width: parent.width - 48
                     visible: root.observationsFresh && root.apActive
                     text: root.apBssid.length ? ("BSSID: " + root.apBssid) : "BSSID: (not read)"
-                    fontSize: 18
+                    fontSize: theme.fontSizeBody
                     elide: Text.ElideRight
                     textColor: root.apBssid.length ? theme.textMuted : theme.warn
                 }
@@ -1644,7 +1644,7 @@ Item {
                     x: 24
                     y: 194
                     text: root.observationsFresh && root.apActive ? root.apMethodText() : ""
-                    font.pixelSize: 19
+                    font.pixelSize: theme.fontSizeBody
                     color: theme.textMuted
                 }
                 // The daemon states what this AP is for (identity, band policy,
@@ -1688,7 +1688,7 @@ Item {
                     x: 24
                     y: 16
                     text: "CarPlay access point"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: theme.textDim
                 }
                 QText {
@@ -1696,14 +1696,14 @@ Item {
                     y: 68
                     width: content.columnWidth - 50
                     text: root.apRunningFor("carplay") ? root.apSsid : "CarPlay AP not active"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: theme.textPrimary
                     elide: Text.ElideRight
                 }
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     x: 24
                     y: 146
                     width: 220
@@ -1725,7 +1725,7 @@ Item {
                     x: 24
                     y: 16
                     text: "CarPlay transport"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: theme.textDim
                 }
                 QText {
@@ -1757,7 +1757,7 @@ Item {
                     width: content.columnWidth - 50
                     text: "Press Start CarPlay AP, then pick the car on the iPhone: "
                           + "Settings > General > CarPlay > Available Cars."
-                    font.pixelSize: 19
+                    font.pixelSize: theme.fontSizeBody
                     color: theme.textDim
                     wrapMode: Text.WordWrap
                 }
@@ -1767,7 +1767,7 @@ Item {
                     width: content.columnWidth - 50
                     text: "iPhone already paired via Bluetooth? Just pick the car "
                           + "under Settings > General > CarPlay once the AP is running."
-                    font.pixelSize: 17
+                    font.pixelSize: theme.fontSizeSmall
                     color: theme.ok
                     wrapMode: Text.WordWrap
                 }
@@ -1780,7 +1780,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 230
                     label: "Start CarPlay AP"
                     buttonEnabled: root.serviceOk
@@ -1789,7 +1789,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 210
                     label: "Stop CarPlay pairing"
                     buttonEnabled: root.serviceOk && root.apSelected("carplay")
@@ -1798,7 +1798,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 220
                     label: "Restart CarPlay"
                     buttonEnabled: root.serviceOk && root.apSelected("carplay")
@@ -1807,7 +1807,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 170
                     label: "Stop CarPlay AP"
                     buttonEnabled: root.serviceOk && root.apSelected("carplay")
@@ -1821,7 +1821,7 @@ Item {
                 text: (root.pairMessage !== "" && root.daemonMessage !== "")
                       ? (root.pairMessage + "   \u00b7   " + root.daemonMessage)
                       : (root.pairMessage !== "" ? root.pairMessage : root.daemonMessage)
-                fontSize: 18
+                fontSize: theme.fontSizeBody
                 textColor: (root.pairMessage !== "" || root.daemonMessage !== "") ? theme.warn : theme.textMuted
                 elide: Text.ElideRight
             }
@@ -1883,7 +1883,7 @@ Item {
                     x: 24
                     y: 16
                     text: "SSH server"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: theme.textDim
                 }
                 QText {
@@ -1898,7 +1898,7 @@ Item {
                     x: 24
                     y: 116
                     text: "Port " + root.sshPort + "  \u00b7  user car"
-                    font.pixelSize: 22
+                    font.pixelSize: theme.fontSizeTitle
                     color: theme.textDim
                 }
                 QText {
@@ -1932,7 +1932,7 @@ Item {
                     x: 24
                     y: 16
                     text: "Credentials"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: theme.textDim
                 }
                 QText {
@@ -1955,7 +1955,7 @@ Item {
                     width: content.columnWidth - 50
                     text: "Password auth is enabled at your request. Change it after install. "
                           + "You can also import authorized_keys from the USB root."
-                    font.pixelSize: 20
+                    font.pixelSize: theme.fontSizeBody
                     color: theme.warn
                     wrapMode: Text.WordWrap
                 }
@@ -1968,7 +1968,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 260
                     label: "Import SSH keys"
                     buttonEnabled: root.serviceOk
@@ -1977,7 +1977,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 220
                     label: "Restart SSH"
                     buttonEnabled: root.serviceOk
@@ -1986,7 +1986,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 220
                     label: "Stop SSH"
                     buttonEnabled: root.serviceOk
@@ -2017,7 +2017,7 @@ Item {
                           + "on the Status tab. The app adds a firewall rule for wlan0 and the "
                           + "selected port. Dropbear is static and does not depend on the "
                           + "head unit's glibc."
-                    font.pixelSize: 20
+                    font.pixelSize: theme.fontSizeBody
                     color: theme.textDim
                     wrapMode: Text.WordWrap
                 }
@@ -2078,14 +2078,14 @@ Item {
                     x: 24
                     y: 16
                     text: "Android Auto test AP"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: theme.textDim
                 }
                 QText {
                     x: 24
                     y: 58
                     text: root.apRunningFor("aa") ? root.apSsid : "AA test AP not active"
-                    font.pixelSize: 40
+                    font.pixelSize: theme.fontSizeDisplay
                     textBold: true
                     color: theme.textPrimary
                     width: content.columnWidth - 50
@@ -2096,13 +2096,13 @@ Item {
                     y: 118
                     visible: root.aaBandMismatch
                     text: "AA test AP requires 5 GHz"
-                    font.pixelSize: 22
+                    font.pixelSize: theme.fontSizeTitle
                     color: theme.warn
                 }
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     x: 24
                     y: 160
                     width: 220
@@ -2125,7 +2125,7 @@ Item {
                     x: 24
                     y: 16
                     text: "Android Auto transport"
-                    font.pixelSize: 28
+                    font.pixelSize: theme.fontSizeLarge
                     color: theme.textDim
                 }
                 QText {
@@ -2160,7 +2160,7 @@ Item {
                     width: content.columnWidth - 50
                     text: "Ready means AP + vendor SPP/RFCOMM APIs only; it does not "
                           + "confirm that a phone session is connected."
-                    font.pixelSize: 19
+                    font.pixelSize: theme.fontSizeBody
                     color: theme.textDim
                     wrapMode: Text.WordWrap
                 }
@@ -2170,7 +2170,7 @@ Item {
                     width: content.columnWidth - 50
                     text: "Use Phone Projection to choose Android Auto. Start AA AP below "
                           + "only controls the 5 GHz access point."
-                    font.pixelSize: 17
+                    font.pixelSize: theme.fontSizeSmall
                     color: theme.ok
                     wrapMode: Text.WordWrap
                 }
@@ -2184,7 +2184,7 @@ Item {
                   SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                       width: 230
                       label: "Phone Projection"
                       buttonEnabled: root.serviceOk
@@ -2196,7 +2196,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 170
                     label: root.applying && root.mode === "client" ? "Switch to AA AP" : "Start AA AP"
                     selected: root.apSelected("aa")
@@ -2208,7 +2208,7 @@ Item {
                   SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 170
                     label: "Stop AA AP"
                     buttonEnabled: root.serviceOk && root.apSelected("aa")
@@ -2222,7 +2222,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 150
                     label: "Re-check"
                     buttonEnabled: true
@@ -2231,7 +2231,7 @@ Item {
                 SButton {
                 radius: 10
                 height: 54
-                fontSize: 24
+                fontSize: theme.fontSizeButton
                     width: 250
                     label: "Projection diagnostics"
                     buttonEnabled: root.serviceOk
@@ -2246,7 +2246,7 @@ Item {
                 text: root.pendingPost !== ""
                       ? "sent: " + root.pendingPost + " (waiting for the daemon)"
                       : (root.daemonMessage !== "" ? root.daemonMessage : "no daemon message")
-                fontSize: 18
+                fontSize: theme.fontSizeBody
                 textColor: root.daemonMessage !== "" ? theme.warn : theme.textMuted
                 elide: Text.ElideRight
             }
@@ -2284,7 +2284,7 @@ Item {
                     y: 70
                     width: content.width - 60
                     text: root.aaReason
-                    fontSize: 20
+                    fontSize: theme.fontSizeBody
                     textColor: root.aaVerdict === "aa-wireless-possible" ? theme.ok : theme.textDim
                     elide: Text.ElideRight
                     visible: root.aaReason !== ""
@@ -2294,7 +2294,7 @@ Item {
                     y: 100
                     width: content.width - 60
                     text: "AP is Wi-Fi only; full AA still needs an RFCOMM bootstrap (see docs/18)."
-                      font.pixelSize: 19
+                      font.pixelSize: theme.fontSizeBody
                     color: theme.textMuted
                     wrapMode: Text.WordWrap
                 }

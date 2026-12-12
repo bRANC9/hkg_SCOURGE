@@ -185,7 +185,7 @@ Item {
 
     SCard {
         x: 24; y: 86; width: parent.width - 48; height: 150
-        SLabel { x: 16; y: 12; width: parent.width - 32; height: 30; text: root.playing || engineState === "run" ? qsTr("Running") : qsTr("Off"); fontSize: 26 }
+        SLabel { x: 16; y: 12; width: parent.width - 32; height: 30; text: root.playing || engineState === "run" ? qsTr("Running") : qsTr("Off"); fontSize: theme.fontSizeLarge }
         SLabel { x: 16; y: 52; width: parent.width - 32; height: 26; text: qsTr("RPM ") + root.rpm + "  ·  " + qsTr("Gear ") + root.gear + "  ·  " + Math.round(root.speedKmh) + " km/h  ·  " + qsTr("Load ") + root.loadPct + "%" }
         Row {
             x: 16; y: 92; spacing: 8
@@ -196,7 +196,7 @@ Item {
     }
 
     SCard {
-        x: 24; y: 248; width: parent.width - 48; height: 190
+        x: 24; y: 248; width: parent.width - 48; height: 244
         SLabel { x: 16; y: 12; width: parent.width - 32; height: 26; text: qsTr("Engine") }
         Grid {
             x: 16; y: 44; columns: 4; spacing: 8
