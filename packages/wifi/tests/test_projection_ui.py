@@ -69,9 +69,9 @@ for icon in ("wifi_icon_n.png", "projection_icon_n.png"):
 # names use the theme-aware primary text colour on the transparent face.
 assert 'status === Image.Ready' in tile
 assert 'source: root.tileIcon' in tile
-# Tile labels follow the vendor day/night theme: dark text on the day
-# face, theme primary at night.
-assert 'root.isDay ? "#101418" : theme.textPrimary' in tile
+# Tile labels follow the vendor day/night theme (STheme.oemText reads
+# HomeThemeHelper.normalTextColor, which flips with the setting).
+assert "textColor: theme.oemText" in tile
 
 # SSH_BOUND contains -p addr:port specifications, so compare against the expected list.
 watchdog = daemon[daemon.index('static void watchdog'):daemon.index('/* -----', daemon.index('static void watchdog'))]
