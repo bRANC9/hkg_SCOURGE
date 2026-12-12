@@ -25,16 +25,20 @@ fail(){ echo "status=FAIL reason=$1" >> "$OUT"; echo "FAIL: $1" >> "$LOG"; exit 
 [ -f "$PAYLOAD/bin/fake_engine_daemon" ] || fail missing_daemon
 [ -f "$PAYLOAD/bin/fake_engine_synth" ] || fail missing_synth
 [ -f "$PAYLOAD/bin/AppTestAgent" ] || fail missing_audioch
-[ -f "$PAYLOAD/bin/silence.ogg" ] || fail missing_silence
+# Silence track is optional: without it the daemon simply cannot bind-
+# mount over the Sounds-of-Nature tracks (they stay audible).
+[ -f "$PAYLOAD/bin/silence.ogg" ] || log "WARNING: silence.ogg not in payload; nature tracks will not be silenced"
 ( cd "$USB_DIR" && md5sum -c manifest.md5 >/dev/null 2>&1 ) || fail manifest
 cp -f "$PAYLOAD/bin/fake_engine_daemon" "$RW_DIR/fake_engine_daemon" || fail daemon_copy
 chmod 755 "$RW_DIR/fake_engine_daemon" 2>/dev/null || true
 mkdir -p "$RW_DIR/bin" 2>/dev/null || true
 cp -f "$PAYLOAD/bin/fake_engine_synth" "$RW_DIR/bin/fake_engine_synth" || fail synth_copy
 cp -f "$PAYLOAD/bin/AppTestAgent" "$RW_DIR/bin/AppTestAgent" || fail audioch_copy
-cp -f "$PAYLOAD/bin/silence.ogg" "$RW_DIR/bin/silence.ogg" || fail silence_copy
+if [ -f "$PAYLOAD/bin/silence.ogg" ]; then
+    cp -f "$PAYLOAD/bin/silence.ogg" "$RW_DIR/bin/silence.ogg" || fail silence_copy
+    chmod 644 "$RW_DIR/bin/silence.ogg" 2>/dev/null || true
+fi
 chmod 755 "$RW_DIR/bin/fake_engine_synth" "$RW_DIR/bin/AppTestAgent" 2>/dev/null || true
-chmod 644 "$RW_DIR/bin/silence.ogg" 2>/dev/null || true
 # Everything from here writes to the read-only rootfs.  install_io.sh owns the
 # remount/verify/restore contract the other packages use; a plain cp here failed
 # with "Read-only file system" on every run after the root had been restored ro.
