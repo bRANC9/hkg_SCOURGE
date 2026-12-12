@@ -32,6 +32,7 @@ the drift was not theoretical:
 | `SCard.qml` | card/panel rectangles | `radius`, `bg`, `borderColor`, `borderWidth`, `padding`; children go into `default property alias content` |
 | `SLabel.qml` | a `QText` with the same size/colour/elide | `fontSize`, `textColor`, `elideText` |
 | `SStatusLine.qml` | dim one-line status text | `SLabel` preset: `fontSizeStatus`, `textMuted`, width bound to the parent |
+| `SKeyboard.qml` | per-page hand-rolled keypads | bottom-sheet keyboard: one/two bound fields (`label1/2`, `text1/2`, `placeholder1/2`, `password1/2`), `activeField` + `fieldActivated`, signals `keyPressed`/`backspacePressed`/`clearPressed`/`enterPressed`/`hidePressed`; the host owns the strings and the confirm action |
 
 Two semantic tokens matter and are easy to confuse:
 

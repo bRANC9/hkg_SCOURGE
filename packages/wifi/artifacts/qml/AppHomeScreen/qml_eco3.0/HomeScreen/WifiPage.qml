@@ -9,6 +9,7 @@ import AppHome_Enum 1.0
 
 Item {
     id: root
+    STheme { id: theme }
     width: AppHomeModel.isWideScr ? DEVICE_WIDTH : ConstantModel.SCREEN_WIDTH
     height: DEVICE_HEIGHT - ConstantModel.MENU_BAR_Y
 
@@ -676,9 +677,9 @@ Item {
         return aaVbtd ? "Bluetooth: vendor stack (vbtd) running" : "Bluetooth: no BT stack seen"
     }
     function aaBluetoothColor() {
-        if (aaBtCheckState === "running") return "#4CAF50"
-        if (aaBtCheckState === "not-running") return "#FFFFFF"
-        return "#FFB300"
+        if (aaBtCheckState === "running") return theme.ok
+        if (aaBtCheckState === "not-running") return theme.textPrimary
+        return theme.warn
     }
     function aaVendorApiText() {
         if (aaBtCheckState === "checking") return "SDP/RFCOMM API: checking"
@@ -688,8 +689,8 @@ Item {
     }
     function aaVendorApiColor() {
         if (aaBtCheckState === "running" || aaBtCheckState === "not-running")
-            return aaVendorApi ? "#4CAF50" : "#FFFFFF"
-        return "#FFB300"
+            return aaVendorApi ? theme.ok : theme.textPrimary
+        return theme.warn
     }
 
     function keyAppend(c) {
@@ -775,15 +776,15 @@ Item {
         width: 170
         height: 52
         radius: 26
-        color: closeMouse.pressed ? "#4A4A4A" : "#2E2E2E"
-        border.color: "#777777"
+        color: closeMouse.pressed ? "#4A4A4A" : theme.rowBg
+        border.color: theme.textMuted
         border.width: 2
         QText {
             anchors.centerIn: parent
             text: "\u2715  Exit"
             font.pixelSize: 26
             textBold: true
-            color: "#FFFFFF"
+            color: theme.textPrimary
         }
         MouseArea {
             id: closeMouse
@@ -851,7 +852,7 @@ Item {
             text: "WiFi"
             font.pixelSize: 46
             textBold: true
-            color: "#FFFFFF"
+            color: theme.textPrimary
         }
 
         QText {
@@ -860,7 +861,7 @@ Item {
             y: 72
             text: "Wi-Fi \u00b7 CarPlay \u00b7 AA test \u00b7 SSH"
             font.pixelSize: 22
-            color: "#9A9A9A"
+            color: theme.textDim
         }
 
         // ---- tabs -----------------------------------------------------
@@ -933,7 +934,11 @@ Item {
                 width: 120
                 label: root.showKeypad ? "Hide keypad" : "Manual join"
                 buttonEnabled: true
-                onClicked: root.showKeypad = !root.showKeypad
+                onClicked: {
+                    root.showKeypad = !root.showKeypad
+                    if (root.showKeypad)
+                        keypad.activeField = root.keyTarget === "psk" ? 2 : 1
+                }
             }
 
         }
@@ -947,22 +952,22 @@ Item {
             height: 450
             visible: root.currentTab === 0
 
-            Rectangle {
+            SCard {
                 x: 0
                 y: 0
                 width: content.columnWidth
                 height: 130
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 28
                     y: 14
                     text: "WLAN interface"
-                    font.pixelSize: 24
-                    color: "#9A9A9A"
+                    font.pixelSize: theme.fontSizeButton
+                    color: theme.textDim
                 }
                 QText {
                     x: 28
@@ -970,7 +975,7 @@ Item {
                     text: root.wlanOn ? "On" : "Off"
                     font.pixelSize: 40
                     textBold: true
-                    color: root.wlanOn ? "#4CAF50" : "#FFFFFF"
+                    color: root.wlanOn ? theme.ok : theme.textPrimary
                 }
                 QText {
                     x: 28
@@ -978,8 +983,8 @@ Item {
                     text: !root.observationsFresh ? "Refreshing interface state..."
                                       : root.driver ? "bcmdhd loaded \u00b7 wlan0 present"
                                       : "driver / wlan0 not detected"
-                    font.pixelSize: 18
-                    color: root.driver ? "#7A7A7A" : "#FFB300"
+                    font.pixelSize: theme.fontSizeBody
+                    color: root.driver ? theme.textMuted : theme.warn
                 }
 
                 WifiSwitch {
@@ -992,22 +997,22 @@ Item {
                 }
             }
 
-            Rectangle {
+            SCard {
                 x: content.columnWidth + content.columnGap
                 y: 0
                 width: content.columnWidth
                 height: 130
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 28
                     y: 14
                     text: "Current mode"
-                    font.pixelSize: 24
-                    color: "#9A9A9A"
+                    font.pixelSize: theme.fontSizeButton
+                    color: theme.textDim
                 }
                 QText {
                     x: 28
@@ -1015,7 +1020,7 @@ Item {
                     text: root.modeText()
                     font.pixelSize: 40
                     textBold: true
-                    color: "#FFFFFF"
+                    color: theme.textPrimary
                 }
 
                 QText {
@@ -1026,8 +1031,8 @@ Item {
                     text: "IP " + root.ipText() + "   ·   SSH " +
                           (!root.serviceOk || !root.observationsFresh ? "status unknown" :
                            root.sshActive ? "listening :" + root.sshPort : "stopped")
-                    font.pixelSize: 18
-                    color: "#7A7A7A"
+                    font.pixelSize: theme.fontSizeBody
+                    color: theme.textMuted
                 }
             }
 
@@ -1119,22 +1124,22 @@ Item {
                 // Import USB / Save logs live in the shared action row above.
             }
 
-            Rectangle {
+            SCard {
                 x: 0
                 y: 212
                 width: content.width
                 height: 96
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 14
                     text: "Imported credentials"
-                    font.pixelSize: 24
-                    color: "#9A9A9A"
+                    font.pixelSize: theme.fontSizeButton
+                    color: theme.textDim
                 }
                 SLabel {
                     x: 24
@@ -1146,28 +1151,28 @@ Item {
                              "   \u00b7   " + root.importedFrom)
                           : "No wifi.txt imported yet. Put wifi.txt on the USB root, then press Import USB."
                     fontSize: 21
-                    textColor: root.imported ? "#FFFFFF" : "#FFB300"
+                    textColor: root.imported ? theme.textPrimary : theme.warn
                     width: content.width - 50
                     elide: Text.ElideRight
                 }
             }
 
-            Rectangle {
+            SCard {
                 x: 0
                 y: 318
                 width: content.columnWidth
                 height: 120
                 radius: 14
-                color: "#1B1B1B"
-                border.color: root.apActive ? "#2E7D32" : "#333333"
-                border.width: root.apActive ? 2 : 1
+                bg: theme.cardBg
+                borderColor: root.apActive ? theme.okDark : theme.panelBorder
+                borderWidth: root.apActive ? 2 : 1
 
                 QText {
                     x: 24
                     y: 14
                     text: "Access point"
-                    font.pixelSize: 24
-                    color: "#9A9A9A"
+                    font.pixelSize: theme.fontSizeButton
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
@@ -1176,37 +1181,37 @@ Item {
                           ? (root.apSsid + "  \u00b7  " + (root.apClientsKnown
                                ? root.apClients + " client(s)" : "client count unavailable"))
                           : "Not running"
-                    font.pixelSize: 24
-                    color: root.apActive ? "#4CAF50" : "#FFFFFF"
+                    font.pixelSize: theme.fontSizeButton
+                    color: root.apActive ? theme.ok : theme.textPrimary
                 }
                 QText {
                     x: 24
                     y: 78
                     text: "Key: " + (root.carplayPsk ? root.carplayPsk : "(not set)")
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     textBold: true
-                    color: "#FFFFFF"
+                    color: theme.textPrimary
                     width: content.columnWidth - 50
                     elide: Text.ElideRight
                 }
             }
 
-            Rectangle {
+            SCard {
                 x: content.columnWidth + content.columnGap
                 y: 318
                 width: content.columnWidth
                 height: 96
                 radius: 14
-                color: "#1B1B1B"
-                border.color: root.sshActive ? "#2E7D32" : "#333333"
-                border.width: root.sshActive ? 2 : 1
+                bg: theme.cardBg
+                borderColor: root.sshActive ? theme.okDark : theme.panelBorder
+                borderWidth: root.sshActive ? 2 : 1
 
                 QText {
                     x: 24
                     y: 14
                     text: "SSH"
-                    font.pixelSize: 24
-                    color: "#9A9A9A"
+                    font.pixelSize: theme.fontSizeButton
+                    color: theme.textDim
                 }
                 SLabel {
                     x: 24
@@ -1215,7 +1220,7 @@ Item {
                           ? ("Listening on " + root.sshPort + "  \u00b7  " + root.sshCommand())
                           : "Stopped"
                     fontSize: root.sshActive ? 21 : 24
-                    textColor: root.sshActive ? "#4CAF50" : "#FFFFFF"
+                    textColor: root.sshActive ? theme.ok : theme.textPrimary
                     width: 530
                     elide: Text.ElideRight
                 }
@@ -1227,7 +1232,7 @@ Item {
                 width: content.width - 8
                 text: root.daemonMessage
                 fontSize: 20
-                textColor: "#7A7A7A"
+                textColor: theme.textMuted
                 elide: Text.ElideRight
             }
         }
@@ -1241,22 +1246,22 @@ Item {
             height: 450
             visible: root.currentTab === 1
 
-            Rectangle {
+            SCard {
                 x: 0
                 y: 0
                 width: content.columnWidth
                 height: 180
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 16
                     text: "Client network"
                     font.pixelSize: 28
-                    color: "#9A9A9A"
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
@@ -1264,7 +1269,7 @@ Item {
                     text: root.clientSsid ? root.clientSsid : "(no SSID imported)"
                     font.pixelSize: 40
                     textBold: true
-                    color: "#FFFFFF"
+                    color: theme.textPrimary
                     width: content.columnWidth - 50
                     elide: Text.ElideRight
                 }
@@ -1276,7 +1281,7 @@ Item {
                            : "") +
                           "Key: " + root.maskKey(root.clientSsid)
                     font.pixelSize: 22
-                    color: "#7A7A7A"
+                    color: theme.textMuted
                 }
                 SLabel {
                     x: 24
@@ -1285,28 +1290,28 @@ Item {
                                      root.signalLevel + " dBm  \u00b7  " + root.ip)
                                    : "Not connected"
                     fontSize: 21
-                    textColor: root.ssid ? "#4CAF50" : "#FFB300"
+                    textColor: root.ssid ? theme.ok : theme.warn
                     width: content.columnWidth - 50
                     elide: Text.ElideRight
                 }
             }
 
-            Rectangle {
+            SCard {
                 x: content.columnWidth + content.columnGap
                 y: 0
                 width: content.columnWidth
                 height: 180
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 16
                     text: "How it works"
                     font.pixelSize: 28
-                    color: "#9A9A9A"
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
@@ -1315,7 +1320,7 @@ Item {
                     text: "Put wifi.txt on the USB root with ssid= and psk=, then press Import USB. "
                           + "The client uses the imported SSID/key. Type the key with the on-screen keyboard (symbols on the second page)."
                     font.pixelSize: 22
-                    color: "#B0B0B0"
+                    color: theme.textDim
                     wrapMode: Text.WordWrap
                 }
             }
@@ -1346,22 +1351,22 @@ Item {
                 // Import USB is in the shared action row above.
             }
 
-            Rectangle {
+            SCard {
                 x: 0
                 y: 264
                 width: content.width
                 height: 186
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 10
                     text: "Nearby Wi-Fi networks"
-                    font.pixelSize: 24
-                    color: "#9A9A9A"
+                    font.pixelSize: theme.fontSizeButton
+                    color: theme.textDim
                 }
 
                 ListView {
@@ -1376,14 +1381,14 @@ Item {
                       height: 44
                       radius: 8
                       color: (root.manualSsid !== "" && root.manualSsid === modelData.ssid)
-                             ? "#263238" : "transparent"
+                             ? theme.rowBg : "transparent"
                       SLabel {
                           x: 8
                           anchors.verticalCenter: parent.verticalCenter
                           width: parent.width * 0.45 - 8
                           text: modelData.ssid
                           fontSize: 24
-                          textColor: "#FFFFFF"
+                          textColor: theme.textPrimary
                           elide: Text.ElideRight
                       }
                       QText {
@@ -1392,7 +1397,7 @@ Item {
                           width: 100
                           text: modelData.security
                           font.pixelSize: 22
-                          color: "#9A9A9A"
+                          color: theme.textDim
                       }
                       // Band and channel come from the scan frequency: the whole
                       // point of listing networks is knowing which one is 5 GHz.
@@ -1403,7 +1408,7 @@ Item {
                           text: (modelData.band !== undefined && modelData.band !== "?")
                                 ? modelData.band + " GHz" : "\u2014"
                           font.pixelSize: 22
-                          color: modelData.band === "5" ? "#4FC3F7" : "#9A9A9A"
+                          color: modelData.band === "5" ? theme.stateOn : theme.textDim
                       }
                       QText {
                           x: parent.width * 0.67
@@ -1411,7 +1416,7 @@ Item {
                           width: 86
                           text: modelData.channel ? "ch " + modelData.channel : ""
                           font.pixelSize: 22
-                          color: "#9A9A9A"
+                          color: theme.textDim
                       }
                       QText {
                           x: parent.width * 0.75
@@ -1421,7 +1426,7 @@ Item {
                                 + "  " + ((modelData.signal || -99) >= -60 ? "strong"
                                          : (modelData.signal || -99) >= -75 ? "ok" : "weak")
                           font.pixelSize: 22
-                          color: (modelData.signal || -99) >= -70 ? "#8BC34A" : "#FFB300"
+                          color: (modelData.signal || -99) >= -70 ? theme.ok : theme.warn
                       }
                         // Selecting a scanned network fills the SSID field;
                       // the keypad opens on the key field for its password.
@@ -1430,6 +1435,7 @@ Item {
                           onClicked: {
                               root.manualSsid = modelData.ssid ? modelData.ssid : ""
                               root.keyTarget = "psk"
+                              keypad.activeField = 2
                               root.showKeypad = true
                           }
                       }
@@ -1443,213 +1449,39 @@ Item {
                     text: root.daemonMessage !== "" ? root.daemonMessage
                           : (root.networks.length === 0 ? "Press Scan to list nearby networks." : "")
                     fontSize: 20
-                    textColor: root.daemonMessage !== "" ? "#FFB300" : "#7A7A7A"
+                    textColor: root.daemonMessage !== "" ? theme.warn : theme.textMuted
                     elide: Text.ElideRight
                 }
             }
         }
 
-          // Keyboard overlay: a solid bottom sheet over the page.  The
-          // field row sits at the top of the panel so the text being typed
-          // stays readable; the dimmed backdrop closes it on an outside tap.
-          Item {
-              id: keypadOverlay
+          // On-screen keyboard (shared SKeyboard component): the field row
+          // sits on top of the sheet; the host owns the strings and joining.
+          SKeyboard {
+              id: keypad
               x: 0
               y: 150
               width: content.width
               height: 470
               z: 6
               visible: root.showKeypad === true
-
-              Rectangle {
-                  anchors.fill: parent
-                  color: "#66000000"
-                  MouseArea {
-                      anchors.fill: parent
-                      onClicked: root.showKeypad = false
-                  }
-              }
-              Rectangle {
-                  id: keypadPanel
-                  anchors.horizontalCenter: parent.horizontalCenter
-                  anchors.bottom: parent.bottom
-                  anchors.bottomMargin: 10
-                  width: Math.min(parent.width - 48, 1240)
-                  height: 450
-                  radius: 16
-                  color: "#141414"
-                  border.color: "#333333"
-                  border.width: 1
-
-                  // Field row: what you type stays visible above the keys.
-                  QText {
-                      x: 24; anchors.verticalCenter: fieldRow.verticalCenter
-                      text: "Network"; font.pixelSize: 22; color: "#9A9A9A"
-                  }
-                  Item {
-                      id: fieldRow
-                      x: 120; y: 16; width: keypadPanel.width - 120; height: 56
-                  }
-                  Rectangle {
-                      x: 120; y: 16; width: keypadPanel.width * 0.42; height: 56; radius: 10
-                      color: root.keyTarget === "ssid" ? "#263238" : "#161616"
-                      border.color: root.keyTarget === "ssid" ? "#4FC3F7" : "#333333"
-                      border.width: 2
-                      MouseArea {
-                          anchors.fill: parent
-                          onClicked: root.keyTarget = "ssid"
-                      }
-                      SLabel {
-                          x: 14; anchors.verticalCenter: parent.verticalCenter
-                          width: parent.width - 28
-                          text: root.manualSsid !== "" ? root.manualSsid : "SSID"
-                          fontSize: 28
-                          textColor: root.manualSsid !== "" ? "#FFFFFF" : "#666666"
-                          elide: Text.ElideRight
-                      }
-                  }
-                  QText {
-                      x: keypadPanel.width * 0.42 + 144; y: 16; height: 56
-                      anchors.verticalCenter: ssidField.verticalCenter
-                      text: "Key"; font.pixelSize: 22; color: "#9A9A9A"
-                  }
-                  Rectangle {
-                      id: ssidField
-                      x: keypadPanel.width * 0.42 + 190; y: 16
-                      width: keypadPanel.width * 0.58 - 310; height: 56; radius: 10
-                      color: root.keyTarget === "psk" ? "#263238" : "#161616"
-                      border.color: root.keyTarget === "psk" ? "#4FC3F7" : "#333333"
-                      border.width: 2
-                      MouseArea {
-                          anchors.fill: parent
-                          onClicked: root.keyTarget = "psk"
-                      }
-                      SLabel {
-                          x: 14; anchors.verticalCenter: parent.verticalCenter
-                          width: parent.width - 28
-                          text: root.manualPsk !== ""
-                                ? new Array(root.manualPsk.length + 1).join("*")
-                                : qsTr("(open network if empty)")
-                          fontSize: 28
-                          textColor: root.manualPsk !== "" ? "#FFFFFF" : "#666666"
-                          elide: Text.ElideRight
-                      }
-                  }
-                  SButton {
-                      x: keypadPanel.width - 104; y: 20; width: 80; height: 48
-                      radius: 10
-                      label: qsTr("Hide")
-                      fontSize: 20
-                      labelInset: -1
-                      bg: "#232323"
-                      bgPressed: "#3A3A3A"
-                      borderColor: "#333333"
-                      beepOnClick: true
-                      onClicked: root.showKeypad = false
-                  }
-                  QText {
-                      x: 24; y: 80
-                      text: root.keyTarget === "psk"
-                            ? "Typing: key (8-63 characters, or the 64 hex digits)"
-                            : "Typing: network name (1-32 bytes)"
-                      font.pixelSize: 18
-                      color: "#7A7A7A"
-                      elide: Text.ElideRight
-                  }
-
-                  // QWERTY letter rows, or the symbol page.  Keys are plain
-                  // rectangles: no focus widgets, so nothing can steal the touch.
-                  // Nested Repeaters: the inner one must read the OUTER model's string
-                  // through a property on the row delegate (see the old keypad note).
-                  Repeater {
-                      model: root.keySymbols
-                             ? ["!@#$%^&*()", "[]{}<>/\\^_\u0060", ":;'\",.?+=~|", "1234567890"]
-                             : ["1234567890.", "qwertyuiop_", "asdfghjkl-", "zxcvbnm"]
-                      delegate: Row {
-                          property string keyRow: modelData
-                          anchors.horizontalCenter: parent.horizontalCenter
-                          y: 108 + index * 66
-                          spacing: 8
-                          Repeater {
-                              model: keyRow.length
-                              delegate: Rectangle {
-                                  property string keyChar: keyRow.charAt(index)
-                                  width: (keypadPanel.width - 48 - (keyRow.length - 1) * 8) / keyRow.length
-                                  height: 58
-                                  radius: 10
-                                  color: "#232323"
-                                  QText {
-                                      anchors.centerIn: parent
-                                      text: root.shiftOn ? keyChar.toUpperCase() : keyChar
-                                      font.pixelSize: 26
-                                      color: "#FFFFFF"
-                                  }
-                                  MouseArea {
-                                      anchors.fill: parent
-                                      onClicked: root.keyAppend(root.shiftOn ? keyChar.toUpperCase() : keyChar)
-                                  }
-                              }
-                          }
-                      }
-                  }
-
-                  Row {
-                      anchors.horizontalCenter: parent.horizontalCenter
-                      y: 376
-                      spacing: 8
-                      SButton {
-                          width: 150; height: 58; radius: 10
-                          fontSize: 22
-                          label: root.keySymbols ? "ABC" : "#+="
-                          labelInset: -1
-                          bg: "#232323"
-                          borderWidth: 0
-                          onClicked: root.keySymbols = !root.keySymbols
-                      }
-                      SButton {
-                          width: 150; height: 58; radius: 10
-                          fontSize: 22
-                          label: "Shift"
-                          labelInset: -1
-                          selected: root.shiftOn
-                          bg: "#232323"
-                          bgSelected: "#0E5C8A"
-                          borderWidth: 0
-                          onClicked: root.shiftOn = !root.shiftOn
-                      }
-                      SButton {
-                          width: 360; height: 58; radius: 10
-                          fontSize: 22
-                          label: "Space"
-                          labelInset: -1
-                          bg: "#232323"
-                          borderWidth: 0
-                          onClicked: root.keyAppend(" ")
-                      }
-                      Rectangle {
-                          width: 170; height: 58; radius: 10; color: "#232323"
-                          QText { anchors.centerIn: parent; text: "Delete"; font.pixelSize: 22; color: "#FFFFFF" }
-                          MouseArea {
-                              anchors.fill: parent
-                              onClicked: root.keyBackspace()
-                              onPressAndHold: { root.manualPsk = ""; root.manualSsid = "" }
-                          }
-                      }
-                      SButton {
-                          width: 190; height: 58; radius: 10
-                          fontSize: 22
-                          label: qsTr("Enter")
-                          labelInset: -1
-                          bg: "#0E5C8A"
-                          bgPressed: "#0A4A70"
-                          borderWidth: 0
-                          textColor: "#FFFFFF"
-                          beepOnClick: true
-                          enabled: root.manualSsid !== ""
-                          onClicked: root.manualJoin()
-                      }
-                  }
-              }
+              label1: "Network"
+              label2: "Key"
+              text1: root.manualSsid
+              text2: root.manualPsk
+              placeholder1: "SSID"
+              placeholder2: qsTr("(open network if empty)")
+              password2: true
+              hintText: root.keyTarget === "psk"
+                        ? "Typing: key (8-63 characters, or the 64 hex digits)"
+                        : "Typing: network name (1-32 bytes)"
+              enterEnabled: root.manualSsid !== ""
+              onFieldActivated: root.keyTarget = field === 2 ? "psk" : "ssid"
+              onKeyPressed: root.keyAppend(ch)
+              onBackspacePressed: root.keyBackspace()
+              onClearPressed: { root.manualPsk = ""; root.manualSsid = "" }
+              onEnterPressed: root.manualJoin()
+              onHidePressed: root.showKeypad = false
           }
 
           // ================= SHARED AP ================================
@@ -1661,22 +1493,22 @@ Item {
             height: 450
             visible: root.currentTab === 5
 
-            Rectangle {
+            SCard {
                 x: 0
                 y: 0
                 width: content.width
                 height: 370
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 16
                     text: "Shared Wi-Fi access point"
                     font.pixelSize: 28
-                    color: "#9A9A9A"
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
@@ -1684,7 +1516,7 @@ Item {
                     text: root.observationsFresh && root.apActive ? root.apSsid : (root.observationsFresh ? "AP not active" : "Checking AP…")
                     font.pixelSize: 40
                     textBold: true
-                    color: "#FFFFFF"
+                    color: theme.textPrimary
                     width: parent.width - 48
                     elide: Text.ElideRight
                 }
@@ -1694,7 +1526,7 @@ Item {
                     visible: root.observationsFresh && root.apActive
                     text: "Key: " + (root.carplayPsk ? root.carplayPsk : "(not set)")
                     font.pixelSize: 22
-                    color: "#7A7A7A"
+                    color: theme.textMuted
                 }
                 QText {
                     x: 24
@@ -1703,8 +1535,8 @@ Item {
                     text: "Band: " + root.bandText(root.carplayBand) +
                           "   \u00b7   Channel: " + root.carplayChannel +
                           "   \u00b7   Max clients: " + (root.apMaxClients)
-                    font.pixelSize: 21
-                    color: "#B0B0B0"
+                    font.pixelSize: theme.fontSizeTitle
+                    color: theme.textDim
                 }
                 SLabel {
                     x: 24
@@ -1714,7 +1546,7 @@ Item {
                     text: root.apBssid.length ? ("BSSID: " + root.apBssid) : "BSSID: (not read)"
                     fontSize: 18
                     elide: Text.ElideRight
-                    textColor: root.apBssid.length ? "#7A7A7A" : "#FFB300"
+                    textColor: root.apBssid.length ? theme.textMuted : theme.warn
                 }
                 Flickable {
                     x: 24
@@ -1729,9 +1561,9 @@ Item {
                         id: clientListText
                         width: parent.width
                         text: root.apClientText(root.apRole)
-                        font.pixelSize: 18
+                        font.pixelSize: theme.fontSizeBody
                         wrapMode: Text.Wrap
-                        color: root.apClientsKnown ? "#B0B0B0" : "#FFB300"
+                        color: root.apClientsKnown ? theme.textDim : theme.warn
                     }
                 }
                 QText {
@@ -1739,7 +1571,7 @@ Item {
                     y: 194
                     text: root.observationsFresh && root.apActive ? root.apMethodText() : ""
                     font.pixelSize: 19
-                    color: "#7A7A7A"
+                    color: theme.textMuted
                 }
                 // The daemon states what this AP is for (identity, band policy,
                 // services).  The page only renders it, so the label can never
@@ -1759,7 +1591,7 @@ Item {
                     visible: root.mode === "carplay" && root.apFailReason.length > 0
                              && !root.apActive
                     text: "AP error: " + root.apFailReason
-                    textColor: "#FF7043"
+                    textColor: theme.error
                 }
             }
           }
@@ -1773,22 +1605,22 @@ Item {
             height: 450
             visible: root.currentTab === 2
 
-            Rectangle {
+            SCard {
                 x: 0
                 y: 0
                 width: content.columnWidth
                 height: 240
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 16
                     text: "CarPlay access point"
                     font.pixelSize: 28
-                    color: "#9A9A9A"
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
@@ -1796,7 +1628,7 @@ Item {
                     width: content.columnWidth - 50
                     text: root.apRunningFor("carplay") ? root.apSsid : "CarPlay AP not active"
                     font.pixelSize: 28
-                    color: "#FFFFFF"
+                    color: theme.textPrimary
                     elide: Text.ElideRight
                 }
                 WifiButton {
@@ -1808,36 +1640,36 @@ Item {
                 }
             }
 
-            Rectangle {
+            SCard {
                 x: content.columnWidth + content.columnGap
                 y: 0
                 width: content.columnWidth
                 height: 240
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 16
                     text: "CarPlay transport"
                     font.pixelSize: 28
-                    color: "#9A9A9A"
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
                     y: 50
                     text: "iAP2: " + (root.carplayIap2 ? "running" : "stopped")
-                    font.pixelSize: 24
-                    color: root.carplayIap2 ? "#4CAF50" : "#FFFFFF"
+                    font.pixelSize: theme.fontSizeButton
+                    color: root.carplayIap2 ? theme.ok : theme.textPrimary
                 }
                 QText {
                     x: 24
                     y: 82
                     text: "mDNS: " + (root.carplayMdns ? "running" : "stopped")
-                    font.pixelSize: 24
-                    color: root.carplayMdns ? "#4CAF50" : "#FFFFFF"
+                    font.pixelSize: theme.fontSizeButton
+                    color: root.carplayMdns ? theme.ok : theme.textPrimary
                 }
                 QText {
                     x: 24
@@ -1845,8 +1677,8 @@ Item {
                     text: root.vbtNeedsReboot
                           ? "Reboot needed to apply the wireless CarPlay setting"
                           : "Ready: " + (!root.observationsFresh ? "checking" : ((root.apRunningFor("carplay") && root.carplayReady) ? "yes" : "no"))
-                    font.pixelSize: 24
-                    color: root.vbtNeedsReboot ? "#FFB300" : (root.carplayReady ? "#4CAF50" : "#FFB300")
+                    font.pixelSize: theme.fontSizeButton
+                    color: root.vbtNeedsReboot ? theme.warn : (root.carplayReady ? theme.ok : theme.warn)
                 }
                 QText {
                     x: 24
@@ -1855,7 +1687,7 @@ Item {
                     text: "Press Start CarPlay AP, then pick the car on the iPhone: "
                           + "Settings > General > CarPlay > Available Cars."
                     font.pixelSize: 19
-                    color: "#B0B0B0"
+                    color: theme.textDim
                     wrapMode: Text.WordWrap
                 }
                 QText {
@@ -1910,47 +1742,47 @@ Item {
                       ? (root.pairMessage + "   \u00b7   " + root.daemonMessage)
                       : (root.pairMessage !== "" ? root.pairMessage : root.daemonMessage)
                 fontSize: 18
-                textColor: (root.pairMessage !== "" || root.daemonMessage !== "") ? "#FFB300" : "#7A7A7A"
+                textColor: (root.pairMessage !== "" || root.daemonMessage !== "") ? theme.warn : theme.textMuted
                 elide: Text.ElideRight
             }
 
-            Rectangle {
+            SCard {
                 x: 0
                 y: 326
                 width: content.width
                 height: 124
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 8
                     text: "Identity sent in the CarPlay information element"
-                    font.pixelSize: 24
-                    color: "#9A9A9A"
+                    font.pixelSize: theme.fontSizeButton
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
                     y: 40
                     text: "Manufacturer: Hyundai   \u00b7   Model: Ioniq 5   \u00b7   Name: Ioniq 5"
-                    font.pixelSize: 21
-                    color: "#FFFFFF"
+                    font.pixelSize: theme.fontSizeTitle
+                    color: theme.textPrimary
                 }
                 QText {
                     x: 24
                     y: 68
                     text: "Bluetooth: " + (root.carplayBtaddr ? root.carplayBtaddr : "(not detected)")
-                    font.pixelSize: 21
-                    color: "#FFFFFF"
+                    font.pixelSize: theme.fontSizeTitle
+                    color: theme.textPrimary
                 }
                 QText {
                     x: 24
                     y: 96
                     text: "Device ID: " + (root.carplayId ? root.carplayId : "(not detected)")
-                    font.pixelSize: 21
-                    color: "#FFFFFF"
+                    font.pixelSize: theme.fontSizeTitle
+                    color: theme.textPrimary
                 }
             }
         }
@@ -1964,22 +1796,22 @@ Item {
             height: 450
             visible: root.currentTab === 3
 
-            Rectangle {
+            SCard {
                 x: 0
                 y: 0
                 width: content.columnWidth
                 height: 180
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 16
                     text: "SSH server"
                     font.pixelSize: 28
-                    color: "#9A9A9A"
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
@@ -1987,21 +1819,21 @@ Item {
                     text: root.sshActive ? "Running" : "Stopped"
                     font.pixelSize: 46
                     textBold: true
-                    color: root.sshActive ? "#4CAF50" : "#FFFFFF"
+                    color: root.sshActive ? theme.ok : theme.textPrimary
                 }
                 QText {
                     x: 24
                     y: 116
                     text: "Port " + root.sshPort + "  \u00b7  user car"
                     font.pixelSize: 22
-                    color: "#B0B0B0"
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
                     y: 146
                     text: root.sshCommand()
-                    font.pixelSize: 21
-                    color: "#7A7A7A"
+                    font.pixelSize: theme.fontSizeTitle
+                    color: theme.textMuted
                 }
 
                 WifiSwitch {
@@ -2014,36 +1846,36 @@ Item {
                 }
             }
 
-            Rectangle {
+            SCard {
                 x: content.columnWidth + content.columnGap
                 y: 0
                 width: content.columnWidth
                 height: 180
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 16
                     text: "Credentials"
                     font.pixelSize: 28
-                    color: "#9A9A9A"
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
                     y: 58
                     text: "User: car"
-                    font.pixelSize: 24
-                    color: "#FFFFFF"
+                    font.pixelSize: theme.fontSizeButton
+                    color: theme.textPrimary
                 }
                 QText {
                     x: 24
                     y: 92
                     text: "Password: electric"
-                    font.pixelSize: 24
-                    color: "#FFFFFF"
+                    font.pixelSize: theme.fontSizeButton
+                    color: theme.textPrimary
                 }
                 QText {
                     x: 24
@@ -2052,7 +1884,7 @@ Item {
                     text: "Password auth is enabled at your request. Change it after install. "
                           + "You can also import authorized_keys from the USB root."
                     font.pixelSize: 20
-                    color: "#FFB300"
+                    color: theme.warn
                     wrapMode: Text.WordWrap
                 }
             }
@@ -2082,22 +1914,22 @@ Item {
                 }
             }
 
-            Rectangle {
+            SCard {
                 x: 0
                 y: 264
                 width: content.width
                 height: 186
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 10
                     text: "Notes"
-                    font.pixelSize: 24
-                    color: "#9A9A9A"
+                    font.pixelSize: theme.fontSizeButton
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
@@ -2109,7 +1941,7 @@ Item {
                           + "selected port. Dropbear is static and does not depend on the "
                           + "head unit's glibc."
                     font.pixelSize: 20
-                    color: "#B0B0B0"
+                    color: theme.textDim
                     wrapMode: Text.WordWrap
                 }
                 QText {
@@ -2120,8 +1952,8 @@ Item {
                     text: root.vendorSsh22
                           ? ("Port 22 is already in use (vendor/debug SSH). The app uses port " + root.sshPort + ".")
                           : ("The configured SSH port was busy. The app uses port " + root.sshPort + ".")
-                    font.pixelSize: 18
-                    color: "#FFB300"
+                    font.pixelSize: theme.fontSizeBody
+                    color: theme.warn
                     wrapMode: Text.WordWrap
                 }
                 QText {
@@ -2129,15 +1961,15 @@ Item {
                     y: 146
                     text: "Secure console: " + (root.debugConsole ? "debug (serial/root)" :
                           (root.secureConsole === 1 ? "secure" : "unknown"))
-                    font.pixelSize: 18
-                    color: root.debugConsole ? "#4CAF50" : "#7A7A7A"
+                    font.pixelSize: theme.fontSizeBody
+                    color: root.debugConsole ? theme.ok : theme.textMuted
                 }
                 QText {
                     x: 24
                     y: 164
                     text: "Authorized keys: " + (root.sshActive ? "loaded from /rw_data/wifi/ssh/authorized_keys" : "not loaded")
-                    font.pixelSize: 18
-                    color: "#7A7A7A"
+                    font.pixelSize: theme.fontSizeBody
+                    color: theme.textMuted
                 }
             }
         }
@@ -2152,14 +1984,14 @@ Item {
           height: Math.min(450, content.height - y - 10)
           radius: 14
           color: "#151a20"
-          border.color: "#333333"
+          border.color: theme.panelBorder
 
           QText {
               x: 16
               y: 12
               text: "Daemon logs"
-              font.pixelSize: 24
-              color: "#FFFFFF"
+              font.pixelSize: theme.fontSizeButton
+              color: theme.textPrimary
           }
           Row {
               x: 16
@@ -2224,8 +2056,8 @@ Item {
               x: 16
               y: 105
               text: root.consoleBusy ? "Reading log…" : root.consoleNote
-              font.pixelSize: 16
-              color: "#9A9A9A"
+              font.pixelSize: theme.fontSizeStatus
+              color: theme.textDim
           }
           ListView {
               id: consoleView
@@ -2244,7 +2076,7 @@ Item {
                       width: parent.width
                       text: line
                       textFormat: Text.PlainText
-                      font.pixelSize: 18
+                      font.pixelSize: theme.fontSizeBody
                       color: "#D6E4DF"
                       wrapMode: Text.WrapAnywhere
                   }
@@ -2269,22 +2101,22 @@ Item {
             // Same visual language as the CarPlay tab: two cards, the access-point
             // facts on the left, the transport state on the right, then the action
             // row, the daemon message and a full-width verdict card.
-            Rectangle {
+            SCard {
                 x: 0
                 y: 0
                 width: content.columnWidth
                 height: 240
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 16
                     text: "Android Auto test AP"
                     font.pixelSize: 28
-                    color: "#9A9A9A"
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
@@ -2292,7 +2124,7 @@ Item {
                     text: root.apRunningFor("aa") ? root.apSsid : "AA test AP not active"
                     font.pixelSize: 40
                     textBold: true
-                    color: "#FFFFFF"
+                    color: theme.textPrimary
                     width: content.columnWidth - 50
                     elide: Text.ElideRight
                 }
@@ -2302,7 +2134,7 @@ Item {
                     visible: root.aaBandMismatch
                     text: "AA test AP requires 5 GHz"
                     font.pixelSize: 22
-                    color: "#FFB300"
+                    color: theme.warn
                 }
                 WifiButton {
                     x: 24
@@ -2313,29 +2145,29 @@ Item {
                 }
             }
 
-              Rectangle {
+              SCard {
                 x: content.columnWidth + content.columnGap
                 y: 0
                 width: content.columnWidth
                 height: 240
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 16
                     text: "Android Auto transport"
                     font.pixelSize: 28
-                    color: "#9A9A9A"
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
                     y: 50
                     text: root.aaBluetoothText()
 
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: root.aaBluetoothColor()
                 }
                 QText {
@@ -2345,7 +2177,7 @@ Item {
                     // API AA needs, so this line reports what is actually usable.
                     text: root.aaVendorApiText()
 
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     color: root.aaVendorApiColor()
                 }
                 QText {
@@ -2353,8 +2185,8 @@ Item {
                     y: 114
                     text: "Test prerequisites: " + (!root.observationsFresh ? "checking"
                                       : ((root.apRunningFor("aa") && root.aaApReady) ? "yes" : "no"))
-                    font.pixelSize: 24
-                    color: root.aaApReady ? "#4CAF50" : "#FFB300"
+                    font.pixelSize: theme.fontSizeButton
+                    color: root.aaApReady ? theme.ok : theme.warn
                 }
                 QText {
                     x: 24
@@ -2363,7 +2195,7 @@ Item {
                     text: "Ready means AP + vendor SPP/RFCOMM APIs only; it does not "
                           + "confirm that a phone session is connected."
                     font.pixelSize: 19
-                    color: "#B0B0B0"
+                    color: theme.textDim
                     wrapMode: Text.WordWrap
                 }
                 QText {
@@ -2434,36 +2266,36 @@ Item {
                       ? "sent: " + root.pendingPost + " (waiting for the daemon)"
                       : (root.daemonMessage !== "" ? root.daemonMessage : "no daemon message")
                 fontSize: 18
-                textColor: root.daemonMessage !== "" ? "#FFB300" : "#7A7A7A"
+                textColor: root.daemonMessage !== "" ? theme.warn : theme.textMuted
                 elide: Text.ElideRight
             }
 
-            Rectangle {
+            SCard {
                 x: 0
                 y: 326
                 width: content.width
                 height: 124
                 radius: 14
-                color: "#1B1B1B"
-                border.color: "#333333"
-                border.width: 1
+                bg: theme.cardBg
+                borderColor: theme.panelBorder
+                borderWidth: 1
 
                 QText {
                     x: 24
                     y: 8
                     text: "Wireless Android Auto verdict"
-                    font.pixelSize: 24
-                    color: "#9A9A9A"
+                    font.pixelSize: theme.fontSizeButton
+                    color: theme.textDim
                 }
                 QText {
                     x: 24
                     y: 40
                     width: 700
                     text: root.aaVerdict !== "" ? root.aaVerdict : "press Re-check"
-                    font.pixelSize: 24
+                    font.pixelSize: theme.fontSizeButton
                     textBold: true
-                    color: root.aaVerdict === "aa-wireless-possible" ? "#4CAF50"
-                           : root.aaVerdict === "" ? "#7A7A7A" : "#FFB300"
+                    color: root.aaVerdict === "aa-wireless-possible" ? theme.ok
+                           : root.aaVerdict === "" ? theme.textMuted : theme.warn
                     elide: Text.ElideRight
                 }
                 SLabel {
@@ -2472,7 +2304,7 @@ Item {
                     width: content.width - 60
                     text: root.aaReason
                     fontSize: 20
-                    textColor: root.aaVerdict === "aa-wireless-possible" ? "#4CAF50" : "#B0B0B0"
+                    textColor: root.aaVerdict === "aa-wireless-possible" ? theme.ok : theme.textDim
                     elide: Text.ElideRight
                     visible: root.aaReason !== ""
                   }
@@ -2482,7 +2314,7 @@ Item {
                     width: content.width - 60
                     text: "AP is Wi-Fi only; full AA still needs an RFCOMM bootstrap (see docs/18)."
                       font.pixelSize: 19
-                    color: "#7A7A7A"
+                    color: theme.textMuted
                     wrapMode: Text.WordWrap
                 }
             }
