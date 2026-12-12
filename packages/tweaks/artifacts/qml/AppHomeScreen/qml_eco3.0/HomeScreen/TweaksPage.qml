@@ -54,6 +54,7 @@ Item {
     property string dstError: ""
     property string tzdataVersion: ""
     property bool otaBlock: false
+    property bool fastboot: true
     property string otaState: ""
     property string otaError: ""
     property string daemonMessage: ""
@@ -90,6 +91,7 @@ Item {
         if (typeof d.dst_error !== "undefined") dstError = d.dst_error
         if (typeof d.tzdata_version !== "undefined") tzdataVersion = d.tzdata_version
         if (typeof d.ota_block !== "undefined") otaBlock = d.ota_block === 1
+        if (typeof d.fastboot !== "undefined") fastboot = d.fastboot === 1
         if (typeof d.ota_state !== "undefined") otaState = d.ota_state
         if (typeof d.ota_error !== "undefined") otaError = d.ota_error
         daemonMessage = d.message
@@ -153,6 +155,11 @@ Item {
     function setInfotainmentFix(on) {
         infotainmentFix = on
         post("/set?infotainment_fix=" + (on ? "1" : "0"))
+    }
+
+    function setFastboot(on) {
+        fastboot = on
+        post("/set?fastboot=" + (on ? "1" : "0"))
     }
 
     function setDeepRed(on) {
@@ -755,6 +762,14 @@ Item {
                 label: "Restore stock"
                 buttonEnabled: root.serviceOk
                 onClicked: root.post("/restore")
+            }
+            TweaksButton {
+                width: 190
+                height: 44
+                label: root.fastboot ? "Fastboot: On" : "Fastboot: Off"
+                selected: root.fastboot
+                buttonEnabled: root.serviceOk
+                onClicked: root.setFastboot(!root.fastboot)
             }
             TweaksButton {
                 width: 170

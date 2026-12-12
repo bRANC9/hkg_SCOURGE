@@ -262,6 +262,7 @@ Bound to `127.0.0.1:8091`.
 | POST | `/set?cluster_fix=0\|1` | cluster toggle |
 | POST | `/set?infotainment_fix=0\|1` | projection toggle |
 | POST | `/set?deep_red=0\|1` | deep red night mode (front 128:32:16, cluster level 9) |
+| POST | `/set?fastboot=0\|1` | Tier-1 boot patches (Qt JIT, AppLauncher groups, async home); applies/reverts via `bin/fastboot.sh` and restarts the launcher UI |
 | POST | `/set?disclaimer_auto=0\|1` | safety disclaimer auto-accept |
 | POST | `/set?disclaimer_timeout_ms=1000..10000` | auto-accept delay |
 | POST | `/set?auto_dst=0\|1` | automatic DST |

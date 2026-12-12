@@ -425,6 +425,13 @@ if [ -f "$PAYLOAD/bin/tweaks_persist" ]; then
     fi
 fi
 
+# Fastboot helper + group config (used by the installer now and by the
+# daemon's fastboot toggle later): alongside the daemon in bin/.
+mkdir -p "$RW_DIR/bin" 2>/dev/null || true
+cp -f "$PAYLOAD/bin/fastboot.sh" "$RW_DIR/bin/fastboot.sh" || fail "fastboot script copy failed"
+chmod 755 "$RW_DIR/bin/fastboot.sh" 2>/dev/null || true
+cp -f "$PAYLOAD/bin/applaunch-config.json" "$RW_DIR/bin/applaunch-config.json" 2>/dev/null || true
+
 # Expected label for the daemon's self-check; the Reboot fallback depends on
 # the daemon actually running in this context.
 printf '%s\n' "$SMACK_SELF" > "$RW_DIR/smack_expected" || \
@@ -767,82 +774,17 @@ sync
 
 
 # ---- fastboot (Tier 1: Qt JIT + AppLauncher groups + async home) -------
-# Measured Gen5W_L boot bottlenecks (bench A/Bs): stock AppLauncher.sh
-# forces the QV4 interpreter, AppLauncher spawns every app group at once
-# and starves the home screen, and the home QML instantiates all pages
-# synchronously.  All three are vendor-supported switches; every patched
-# file is backed up first (backup/fastboot/) and the restore script puts
-# the stock files back.
-FB_BACKUP="$RW_DIR/backup/fastboot"
-_fb_patch() {
-    _f=$1; shift
-    [ -f "$_f" ] || return 0
-    mkdir -p "$FB_BACKUP" 2>/dev/null || return 0
-    _bak="$FB_BACKUP/$(echo "$_f" | tr '/' '_').orig"
-    if [ ! -f "$_bak" ]; then io_copy "$_f" "$_bak" 2>/dev/null || return 0; fi
-    _label=$(getfattr -n security.SMACK64 --only-values "$_f" 2>/dev/null || true)
-    _mode=$(stat -c '%a' "$_f" 2>/dev/null || echo 644)
-    sed "$@" "$_f" > "$_f.fastboot.tmp" 2>/dev/null || return 0
-    chmod "$_mode" "$_f.fastboot.tmp" 2>/dev/null || true
-    [ -n "$_label" ] && chsmack -a "$_label" "$_f.fastboot.tmp" 2>/dev/null || true
-    mv -f "$_f.fastboot.tmp" "$_f" 2>/dev/null || return 0
-    log "fastboot: patched $_f"
-}
-fastboot_apply() {
-    fastboot_state=skipped
-    mkdir -p "$FB_BACKUP" 2>/dev/null || true
-    # 1) Qt V4 JIT on + AppLauncher remain-threshold 1 with the group gate:
-    #    hold Groups 2-7 (SIGSTOP) while Group 1 renders the home screen,
-    #    released by early-background exit (6.6s failsafe).  The file is
-    #    rebuilt from its pristine backup (idempotent, no sed patterns):
-    #    drop the QV4 exports and the stock launch line, append ours.
-    if grep -q 'QV4_FORCE_INTERPRETER' /app/bin/AppLauncher.sh 2>/dev/null || \
-       grep -q 'fastboot gate' /app/bin/AppLauncher.sh 2>/dev/null; then
-        mkdir -p "$FB_BACKUP" 2>/dev/null || true
-        _bak="$FB_BACKUP/_app_bin_AppLauncher.sh.orig"
-        if [ ! -f "$_bak" ]; then io_copy /app/bin/AppLauncher.sh "$_bak" 2>/dev/null || true; fi
-        if [ -f "$_bak" ]; then
-            _label=$(getfattr -n security.SMACK64 --only-values /app/bin/AppLauncher.sh 2>/dev/null || true)
-            _mode=$(stat -c '%a' /app/bin/AppLauncher.sh 2>/dev/null || echo 755)
-            if grep -v 'QV4_NO_SSA=\|QV4_FORCE_INTERPRETER=\|^/app/bin/AppLauncher 3&' "$_bak" > /app/bin/AppLauncher.sh.fastboot.tmp 2>/dev/null; then
-                printf '%s\n' '/usr/bin/nice -n -10 /app/bin/AppLauncher 1 &' >> /app/bin/AppLauncher.sh.fastboot.tmp
-                # No SIGSTOP gate: measured in the VM, holding AppLauncher
-                # until early-background exits serialises on the failsafe
-                # (early-background needs AppLauncher running) and delays
-                # BootComplete by ~6 s.  The group config + threshold 1 pace
-                # the spawns without stopping the launcher itself.
-                chmod "$_mode" /app/bin/AppLauncher.sh.fastboot.tmp 2>/dev/null || true
-                [ -n "$_label" ] && chsmack -a "$_label" /app/bin/AppLauncher.sh.fastboot.tmp 2>/dev/null || true
-                if mv -f /app/bin/AppLauncher.sh.fastboot.tmp /app/bin/AppLauncher.sh 2>/dev/null; then
-                    fastboot_state=on
-                    log "fastboot: AppLauncher.sh rebuilt (JIT on, threshold 1, gate appended)"
-                fi
-            fi
-        fi
-    fi
-    # 2) Native AppLauncher group config.
-    if [ -f "$PAYLOAD/applaunch-config.json" ]; then
-        # Back up a pre-existing config only when it is not already ours
-        # (cmp): a reinstall must not turn our own config into the "orig".
-        if [ -f /rw_data/applaunch-config.json ] && [ ! -f "$FB_BACKUP/applaunch-config.json.orig" ] && ! cmp -s /rw_data/applaunch-config.json "$PAYLOAD/applaunch-config.json" 2>/dev/null; then
-            io_copy /rw_data/applaunch-config.json "$FB_BACKUP/applaunch-config.json.orig" 2>/dev/null || true
-        fi
-        if io_copy "$PAYLOAD/applaunch-config.json" /rw_data/applaunch-config.json 2>/dev/null; then
-            fastboot_state=on
-            log "fastboot: applaunch-config.json installed"
-        fi
-    fi
-    # 3) Async off-screen home pages (Advanced + Wide).
-    for _q in "$QML_DIR/$ADV" "$QML_DIR/$WIDE"; do
-        [ -f "$_q" ] || continue
-        _fb_patch "$_q" \
-            -e 's#//                asynchronous: AppHomeModel.currentHomeAdvancedPageIdx == index || index == 0 ? false : true;#                asynchronous: (index !== 0 \&\& AppHomeModel.currentHomeAdvancedPageIdx !== index)#' \
-            -e 's#displayMarginBeginning: homepage.width\*(totalPagesNormalMode + 1)#displayMarginBeginning: 0#' \
-            -e 's#homepage.positionViewAtIndex(2,ListView.Beginning)#// fastboot: avoid eager page-2 instantiation at boot#'
-    done
-    log "fastboot: state=$fastboot_state"
-}
-fastboot_apply
+# The apply/revert logic lives in scripts/fastboot.sh (installed to
+# $RW_DIR/bin by the daemon section above) so the tweaks daemon's UI
+# toggle and this installer run exactly the same code.  Backups land in
+# backup/fastboot/ and the restore script puts the stock files back.
+fastboot_state=skipped
+if [ -x "$RW_DIR/bin/fastboot.sh" ]; then
+    FB_OUT=$(PAYLOAD="$PAYLOAD" RW_DIR="$RW_DIR" QML_DIR="$QML_DIR" sh "$RW_DIR/bin/fastboot.sh" apply 2>>"$LOG")
+    case "$FB_OUT" in *fastboot=on*) fastboot_state=on ;; esac
+    log "fastboot: $FB_OUT"
+fi
+
 
 # ---- start daemon ------------------------------------------------------
 daemon_status="not-started"

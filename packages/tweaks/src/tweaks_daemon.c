@@ -109,6 +109,7 @@ typedef struct {
     int warmth_override;       /* 0 = follow vehicle */
     int force_filter_on;
     int deep_red;              /* 1 = deep-red night mode (front + cluster L9) */
+    int fastboot;              /* 1 = Tier-1 boot patches applied (JIT/groups/async) */
     int projection_always;
     int projection_app_id;     /* 0 = learn */
     int poll_ms;
@@ -864,6 +865,7 @@ static void load_config(void)
     cfg.warmth_override = 0;
     cfg.force_filter_on = 0;
     cfg.deep_red = 0;
+    cfg.fastboot = 1;
     cfg.projection_always = 0;
     cfg.projection_app_id = 0;
     cfg.poll_ms = 1000;
@@ -928,6 +930,8 @@ static void load_config(void)
             cfg.force_filter_on = parse_bool(v) == 1;
         else if (!strcmp(k, "deep_red"))
             cfg.deep_red = parse_bool(v) == 1;
+        else if (!strcmp(k, "fastboot"))
+            cfg.fastboot = parse_bool(v) == 1;
         else if (!strcmp(k, "projection_always"))
             cfg.projection_always = parse_bool(v) == 1;
         else if (!strcmp(k, "projection_app_id"))
@@ -1015,6 +1019,7 @@ static void save_config(void)
              "warmth_override=%d\n"
              "force_filter_on=%d\n"
              "deep_red=%d\n"
+             "fastboot=%d\n"
              "projection_always=%d\n"
              "projection_app_id=%d\n"
              "poll_ms=%d\n"
@@ -1037,7 +1042,7 @@ static void save_config(void)
              "reboot_command=%s\n"
              "reboot_wdt_ms=%d\n",
              cfg.cluster_fix, cfg.infotainment_fix, cfg.cluster_crtc, cfg.main_crtc,
-             cfg.warmth_override, cfg.force_filter_on, cfg.deep_red,
+             cfg.warmth_override, cfg.force_filter_on, cfg.deep_red, cfg.fastboot,
              cfg.projection_always,
              cfg.projection_app_id, cfg.poll_ms, cfg.disclaimer_auto,
              cfg.disclaimer_timeout_ms, cfg.auto_dst, cfg.dst_zone, cfg.dst_check_ms,
@@ -2684,6 +2689,7 @@ static void build_status(char *out, size_t size)
              "\"cluster_fix\":%d,"
              "\"infotainment_fix\":%d,"
              "\"deep_red\":%d,"
+             "\"fastboot\":%d,"
              "\"filter_active\":%d,"
              "\"blf_mode\":%d,"
              "\"blf_start\":%d,"
@@ -2747,6 +2753,7 @@ static void build_status(char *out, size_t size)
              cfg.cluster_fix ? 1 : 0,
              cfg.infotainment_fix ? 1 : 0,
              cfg.deep_red ? 1 : 0,
+             cfg.fastboot ? 1 : 0,
              rt.filter_on ? 1 : 0,
              rt.blf_mode,
              rt.blf_start,
@@ -3252,6 +3259,8 @@ static int header_value_is(const char *request, const char *name,
     return 0;
 }
 
+static int g_fastboot_pending = -1;  /* drain after /set saves the config */
+
 static int apply_config_key(const char *k, const char *v)
 {
     if (!strcmp(k, "cluster_fix"))
@@ -3268,6 +3277,10 @@ static int apply_config_key(const char *k, const char *v)
         cfg.force_filter_on = parse_bool(v) == 1;
     else if (!strcmp(k, "deep_red"))
         cfg.deep_red = parse_bool(v) == 1;
+    else if (!strcmp(k, "fastboot")) {
+        int nv = parse_bool(v) == 1;
+        if (nv != cfg.fastboot) { cfg.fastboot = nv; g_fastboot_pending = nv; }
+    }
     else if (!strcmp(k, "disclaimer_auto"))
         cfg.disclaimer_auto = parse_bool(v) == 1;
     else if (!strcmp(k, "disclaimer_timeout_ms"))
@@ -3409,7 +3422,7 @@ static void handle_http(int fd)
     } else if (!strcmp(decoded, "/set") && !strcmp(method, "POST")) {
         static const char *keys[] = {
             "cluster_fix", "infotainment_fix", "cluster_crtc", "main_crtc",
-            "warmth_override", "force_filter_on", "deep_red", "disclaimer_auto",
+            "warmth_override", "force_filter_on", "deep_red", "fastboot", "disclaimer_auto",
             "disclaimer_timeout_ms", "auto_dst", "dst_zone", "dst_check_ms",
             "ota_block", "can_service", NULL
         };
@@ -3422,6 +3435,19 @@ static void handle_http(int fd)
         }
         if (changed) {
             save_config();
+            if (g_fastboot_pending >= 0) {
+                int nv = g_fastboot_pending;
+                g_fastboot_pending = -1;
+                pid_t pid = fork();
+                if (pid == 0) {
+                    execl("/bin/sh", "sh", "-c",
+                          nv ? "/rw_data/tweaks/bin/fastboot.sh apply; systemctl restart ApplicationLauncher.service"
+                             : "/rw_data/tweaks/bin/fastboot.sh revert; systemctl restart ApplicationLauncher.service",
+                          (char *)NULL);
+                    _exit(127);
+                }
+                log_msg("fastboot: toggle to %d queued (pid %d)", nv, (int)pid);
+            }
             write_disclaimer_runtime();
             g_last_vendor_read = 0;
             rt.last_cluster_gamma[0] = 0;
