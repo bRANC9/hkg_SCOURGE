@@ -63,6 +63,10 @@ beep_n() {
     return 0
 }
 beep_n 1
+# The start beep above doubles as the "installer is running" signal: if
+# you heard nothing, this script never started - check the stick layout
+# (run_stuff.sh + payload/ at the root) before pulling it out.
+log "clean started (usb=$USB_DIR)"
 
 [ -d "$PAYLOAD/pkgs" ] || fail clean_payload_missing
 
@@ -109,5 +113,6 @@ sync 2>/dev/null || true
 
 result "status=OK" "cleaned=$cleaned" "log=$LOG"
 log "=== clean done:$cleaned ==="
+# Five beeps = finished (same pattern as the combo installer).
 beep_n 5
 exit 0
