@@ -2432,7 +2432,13 @@ Item {
         z: 50
         active: root.showProjection
         source: "ProjectionPage.qml"
-        onLoaded: { if (item && typeof item.open === "function") item.open() }
+        onLoaded: {
+            if (!item) return
+            // Managed hosting: close() must emit goHome so this Loader
+            // unloads the page (showProjection=false) and it can reopen.
+            if (typeof item.launcherManaged !== "undefined") item.launcherManaged = true
+            if (typeof item.open === "function") item.open()
+        }
     }
     Connections {
         target: projectionLoader.item

@@ -8,8 +8,9 @@ import HMIEVENTS 1.0
 Item {
     id: root
     objectName: "projectionPage"
-    width: AppHomeModel.isWideScr ? DEVICE_WIDTH : ConstantModel.SCREEN_WIDTH
-    height: DEVICE_HEIGHT - ConstantModel.MENU_BAR_Y
+    // Fill the host slot (launcher Loader, WifiPage overlay Loader, or the
+    // stock wrapper): explicit 1920x720 bindings overflow every slot.
+    anchors.fill: parent
     visible: requested && !AppHomeModel.isAtOtherApp
     enabled: !AppHomeModel.sysPopupShowing
     focus: visible

@@ -34,9 +34,11 @@ Item {
 
     property string base: "http://127.0.0.1:8092"
     property bool requested: false
+    // Set by the SCOURGE launcher Loader when it hosts this page.
+    property bool launcherManaged: false
     property bool atOtherApp: typeof AppHomeModel !== "undefined"
                                ? AppHomeModel.isAtOtherApp : false
-    visible: requested && !atOtherApp
+    visible: requested && (launcherManaged || !atOtherApp)
     focus: visible
     enabled: !(typeof AppHomeModel !== "undefined"
                && AppHomeModel.sysPopupShowing)
@@ -124,8 +126,11 @@ Item {
     }
 
     function close() {
+        if (!requested) return
         requested = false
-        goHome()
+        // Only a managed host needs goHome to unload; stock wrappers call
+        // close() from their own onGoHome (emitting there would recurse).
+        if (launcherManaged) goHome()
     }
 
     function autoClose() {
@@ -137,10 +142,10 @@ Item {
     Connections {
         target: typeof AppHomeModel !== "undefined" ? AppHomeModel : null
         onButtonBackClicked: root.autoClose()
-        onIsAtOtherAppChanged: if (AppHomeModel.isAtOtherApp) root.autoClose()
-        onCurrentScreenChanged: root.autoClose()
-        onCurrentHomeAdvancedPageIdxChanged: root.autoClose()
-        onRequestHomeByPPChanged: if (AppHomeModel.requestHomeByPP) root.autoClose()
+        onIsAtOtherAppChanged: if (AppHomeModel.isAtOtherApp && !root.launcherManaged) root.autoClose()
+        onCurrentScreenChanged: if (!root.launcherManaged) root.autoClose()
+        onCurrentHomeAdvancedPageIdxChanged: if (!root.launcherManaged) root.autoClose()
+        onRequestHomeByPPChanged: if (AppHomeModel.requestHomeByPP && !root.launcherManaged) root.autoClose()
     }
 
     // -- Home/Star close: the steering-wheel key is a session-bus event and the

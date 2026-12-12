@@ -23,7 +23,10 @@ Item {
     signal goHome()
     property bool launcherManaged: false
     function open() {}
-    function close() { goHome() }
+    // Hide first (stock hosts have no close signal handler - the wrapper
+    // listens to goHome and calls close() itself, so emitting there would
+    // recurse). Only a managed host needs goHome to unload the page.
+    function close() { visible = false; if (launcherManaged) goHome() }
 
     Rectangle {
         id: appRoot
@@ -1165,5 +1168,5 @@ Item {
     }
 }
 
-    Connections { target: appRoot; onCloseRequested: root.goHome() }
+    Connections { target: appRoot; onCloseRequested: root.close() }
 }

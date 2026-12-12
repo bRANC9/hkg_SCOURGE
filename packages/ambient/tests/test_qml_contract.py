@@ -53,7 +53,7 @@ class OverlayContractTests(unittest.TestCase):
         # closeRequested signal is wired to goHome, which the launcher
         # Loader uses to unload the page.
         self.assertIn("signal closeRequested()", self.page)
-        self.assertIn("onCloseRequested: root.goHome()", self.page)
+        self.assertIn("onCloseRequested: root.close()", self.page)
 
 
     def test_input_areas(self):
