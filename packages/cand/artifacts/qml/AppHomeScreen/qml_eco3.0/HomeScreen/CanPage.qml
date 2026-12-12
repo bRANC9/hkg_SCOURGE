@@ -81,9 +81,12 @@ Item {
         { label: "Pedal press", group: "Drive" }, { label: "Pedal release", group: "Drive" },
         { label: "Wheel left", group: "Steering" }, { label: "Wheel right", group: "Steering" },
         { label: "Horn", group: "Steering" },
+        { label: "Wiper off", group: "Wiper" }, { label: "Wiper slow", group: "Wiper" },
+        { label: "Wiper medium", group: "Wiper" }, { label: "Wiper fast", group: "Wiper" },
         { label: "Wiper auto", group: "Wiper" },
-        { label: "Wiper slow", group: "Wiper" }, { label: "Wiper fast", group: "Wiper" },
-        { label: "Wiper off", group: "Wiper" },
+        { label: "Wiper auto sensitivity up", group: "Wiper" },
+        { label: "Wiper auto sensitivity down", group: "Wiper" },
+        { label: "Wiper speed up", group: "Wiper" }, { label: "Wiper speed down", group: "Wiper" },
         { label: "End", group: "Session" }
     ]
     property var campaignGroups: ["All", "Doors", "Lights", "Ambient", "Drive", "Steering", "Wiper", "Session"]
