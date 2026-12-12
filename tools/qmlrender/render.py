@@ -188,6 +188,7 @@ STATUS = {
             {"id": "wifi", "title": "Wi-Fi", "detail": "Client · AP · CarPlay radio", "glyph": "WiFi", "page": "WifiPage.qml", "icon": "file:///app/share/AppHomeScreen/wifi/wifi_icon_n.png"},
             {"id": "ambient", "title": "Ambient", "detail": "Reactive ambient light", "glyph": "RGB", "page": "AmbientPage.qml", "icon": "file:///app/share/AppHomeScreen/ambient/ambient_icon_n.png"},
             {"id": "fake-engine", "title": "Fake Engine", "detail": "Parked engine sound", "glyph": "SND", "page": "FakeEnginePage.qml", "icon": "file:///app/share/AppHomeScreen/fake-engine/engine_icon_n.png"},
+            {"id": "tweaks", "title": "Tweaks", "detail": "Settings & tweaks", "glyph": "TWK", "page": "TweaksPage.qml", "icon": "file:///app/share/AppHomeScreen/tweaks/tweaks_icon_n.png"},
             {"id": "reboot", "title": "Restart", "detail": "Restart head unit", "glyph": "REST", "page": "RebootPage.qml", "icon": "file:///app/share/AppHomeScreen/tweaks/reboot_icon_n.png"},
         ],
     },
