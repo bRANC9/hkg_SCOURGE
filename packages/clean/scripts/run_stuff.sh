@@ -1,0 +1,68 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 The SCOURGE Project contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# SCOURGE_CLEAN_260128 - the cleaning package: remove every SCOURGE package
+# from the unit with each package's own restore script, then sweep what is
+# left (store state, caches), so a fresh install starts from the stock
+# home screen.  Idempotent: missing pieces are skipped.
+#
+# Before deleting anything it backs up the Wi-Fi config (credentials) to
+# <stick>/wifi-config.backup.conf and logs every step to clean.log.
+set -u
+USB_DIR=${USB_DIR:-}
+[ -n "$USB_DIR" ] || USB_DIR=/media/usb
+PAYLOAD="$USB_DIR/payload"
+LOG="$USB_DIR/clean.log"
+OUT="$USB_DIR/run_stuff_result.txt"
+mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+: > "$LOG" 2>/dev/null
+log() { echo "$(date -u 2>/dev/null) $*" >> "$LOG" 2>/dev/null; }
+result() { : > "$OUT"; printf '%s ' "$@" >> "$OUT"; printf '\n' >> "$OUT"; }
+fail() { echo "status=FAIL reason=$1" >> "$OUT"; log "FAIL: $1"; exit 1; }
+
+[ -d "$PAYLOAD/pkgs" ] || fail clean_payload_missing
+
+# Preserve the Wi-Fi credentials before the wifi restore removes its state.
+if [ -f /rw_data/wifi/config.conf ]; then
+    cp -f /rw_data/wifi/config.conf "$USB_DIR/wifi-config.backup.conf" 2>/dev/null \
+        && log "wifi config backed up to stick (wifi-config.backup.conf)" || true
+fi
+
+# Per-package restores with each package's own restore script.
+cleaned=""
+for pkg in wifi battery tweaks ambient fake-engine cand aa launcher; do
+    src="$PAYLOAD/pkgs/$pkg"
+    [ -f "$src/run_stuff_restore.sh" ] || { log "restore $pkg: skipped (not in package)"; continue; }
+    stage="/tmp/clean-$pkg"
+    rm -rf "$stage"; mkdir -p "$stage" || fail "stage_mkdir:$pkg"
+    # wifi/tweaks restores refuse to run without their install-time backup
+    # (backup/latest) - that is also exactly the state of a partial or
+    # never-completed install this package exists to clear.  Seed an empty
+    # latest so they proceed with their own file removal instead.
+    case "$pkg" in
+        wifi|tweaks) mkdir -p "/rw_data/$pkg/backup/latest" 2>/dev/null || true ;;
+    esac
+    cp -a "$src/." "$stage/" 2>/dev/null || { log "restore $pkg: stage copy failed"; continue; }
+    if ( cd "$stage" && USB_DIR=$stage sh ./run_stuff_restore.sh >> "$LOG" 2>&1 ); then
+        log "restore $pkg: OK"
+        cleaned="$cleaned $pkg"
+    else
+        log "restore $pkg: finished with errors (see log above)"
+        cleaned="$cleaned $pkg?"
+    fi
+    rm -rf "$stage"
+done
+
+# Sweep leftovers the restores do not own.
+for u in scourge-store cand wifi-daemon regd luced fake-engine; do
+    systemctl stop "$u" >/dev/null 2>&1 || true
+    systemctl disable "$u" >/dev/null 2>&1 || true
+done
+rm -rf /rw_data/launcher/store /rw_data/cand/markers.txt 2>/dev/null || true
+rm -rf /root/.cache/AppHomeScreen /root/.cache/qtshadercache /root/.cache/qmlcache \
+       /tmp/qmlcache /tmp/qt-qml-cache 2>/dev/null || true
+sync 2>/dev/null || true
+
+result "status=OK" "cleaned=$cleaned" "log=$LOG"
+log "=== clean done:$cleaned ==="
+exit 0
