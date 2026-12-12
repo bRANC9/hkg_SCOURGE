@@ -152,8 +152,11 @@ fi
 store_state=off
 if [ -f "$PAYLOAD/bin/scourge-store-daemon" ]; then
     mkdir -p "$RW_DIR/bin" "$RW_DIR/store" 2>/dev/null || true
-    cp -f "$PAYLOAD/bin/scourge-store-daemon" "$RW_DIR/bin/scourge-store-daemon" \
-        && chmod 755 "$RW_DIR/bin/scourge-store-daemon" 2>/dev/null || true
+    # Via a temp file + rename: a store self-update replaces the binary of
+    # the running daemon, which a plain cp -f would refuse (text file busy).
+    cp -f "$PAYLOAD/bin/scourge-store-daemon" "$RW_DIR/bin/.scourge-store-daemon.tmp" \
+        && chmod 755 "$RW_DIR/bin/.scourge-store-daemon.tmp" 2>/dev/null \
+        && mv -f "$RW_DIR/bin/.scourge-store-daemon.tmp" "$RW_DIR/bin/scourge-store-daemon" || true
     io_ensure_rw >> "$LOG" 2>&1 || true
     io_copy "$PAYLOAD/systemd/scourge-store.service" /etc/systemd/system/scourge-store.service \
         && store_state=on || log "store: unit copy failed"

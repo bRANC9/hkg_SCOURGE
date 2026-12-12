@@ -76,3 +76,17 @@ may fail certificate verification on the car; store.conf (written by the
 launcher installer to /rw_data/launcher/store.conf, keys INDEX_URL,
 WORK_DIR, PORT) can point at any http(s) or file:// mirror meanwhile.
 A failed download surfaces as a job error state, never a half-install.
+
+## USB bootstrap and self-update
+
+The launcher itself installs from a pendrive exactly like a store
+install: unzip launcher.zip onto the stick root (run_stuff.sh and
+payload/ at the top level) and plug it in — the installer puts the hub
+pages, tile and store daemon on the unit.  From then on the store
+updates itself: a newer launcher release installed through the App
+Store replaces the hub files and the daemon binary (via temp-file +
+rename, safe while the old daemon runs) and restarts the service; the
+UI picks the new pages up at the next deferred UI restart.  The same
+zip is the store-v1 release asset for already-running units.  Wi-Fi
+(including its SSH server) ships as the wifi package; Wireless Android
+Auto adds the aa package on top of its AP.

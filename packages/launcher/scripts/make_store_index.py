@@ -45,7 +45,11 @@ def sha256_of(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--app", required=True)
+    ap.add_argument("--app", default="")
+    ap.add_argument("--id", default="")
+    ap.add_argument("--title", default="")
+    ap.add_argument("--detail", default="")
+    ap.add_argument("--page", default="")
     ap.add_argument("--zip", required=True)
     ap.add_argument("--url", required=True)
     ap.add_argument("--version", default="")
@@ -54,10 +58,10 @@ def main():
     ap.add_argument("--index", default="store-index.json")
     args = ap.parse_args()
 
-    app = parse_app(args.app)
-    pid = app.get("id", "")
+    app = parse_app(args.app) if args.app else {}
+    pid = args.id or app.get("id", "")
     if not pid:
-        sys.exit("manifest missing id: %s" % args.app)
+        sys.exit("no package id: pass --id or a manifest with id= via --app")
     version = args.version or app.get("version", "")
     if not version:
         sys.exit("no --version given and the manifest has no version field")
@@ -78,8 +82,9 @@ def main():
     packages = index.get("packages", [])
     pkg = next((p for p in packages if p.get("id") == pid), None)
     if pkg is None:
-        pkg = {"id": pid, "title": app.get("title", pid),
-               "detail": app.get("detail", ""), "releases": []}
+        pkg = {"id": pid, "title": args.title or app.get("title", pid),
+               "detail": args.detail or app.get("detail", ""),
+               "page": args.page or app.get("page", ""), "releases": []}
         packages.append(pkg)
     releases = [r for r in pkg.get("releases", []) if r.get("version") != version]
     releases.append(release)
@@ -87,9 +92,9 @@ def main():
     latest = releases[0]
     ordered = {
         "id": pid,
-        "title": pkg.get("title", app.get("title", pid)),
-        "detail": pkg.get("detail", app.get("detail", "")),
-        "page": pkg.get("page", app.get("page", "")),
+        "title": args.title or pkg.get("title", app.get("title", pid)),
+        "detail": args.detail or pkg.get("detail", app.get("detail", "")),
+        "page": args.page or pkg.get("page", app.get("page", "")),
         "version": latest["version"],
         "url": latest["url"],
         "sha256": latest["sha256"],
