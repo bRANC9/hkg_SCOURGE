@@ -13,6 +13,7 @@ import "../component"
 // The app itself is a page file named by its manifest (apps/<id>.app).
 Item {
     id: root
+    STheme { id: theme }
 
     width: AppHomeModel.isWideScr ? DEVICE_WIDTH : ConstantModel.SCREEN_WIDTH
     height: DEVICE_HEIGHT

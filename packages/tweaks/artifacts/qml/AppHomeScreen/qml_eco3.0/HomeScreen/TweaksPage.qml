@@ -7,6 +7,7 @@ import "../component/common"
 
 Item {
     id: root
+    STheme { id: theme }
     width: AppHomeModel.isWideScr ? 1920 : 1280
     y: ConstantModel.MENU_BAR_Y
     height: DEVICE_HEIGHT - ConstantModel.MENU_BAR_Y

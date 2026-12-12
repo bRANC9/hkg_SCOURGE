@@ -8,6 +8,7 @@ import AppHome_Enum 1.0
 
 Item {
     id: root
+    STheme { id: theme }
     width: 306
     height: 249
     signal clicked()

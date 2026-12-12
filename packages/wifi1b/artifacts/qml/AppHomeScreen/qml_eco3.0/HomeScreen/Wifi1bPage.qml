@@ -9,6 +9,7 @@ import AppHome_Enum 1.0
 
 Item {
     id: root
+    STheme { id: theme }
     width: AppHomeModel.isWideScr ? DEVICE_WIDTH : ConstantModel.SCREEN_WIDTH
     height: DEVICE_HEIGHT - ConstantModel.MENU_BAR_Y
 
