@@ -27,9 +27,12 @@ Item {
     signal goHome()
 
     property bool requested: false
+    // Set by the SCOURGE launcher Loader when it hosts this page: the
+    // atOtherApp/screen-change auto-close must not fight the launcher.
+    property bool launcherManaged: false
     property bool atOtherApp: typeof AppHomeModel !== "undefined"
                                ? AppHomeModel.isAtOtherApp : false
-    visible: requested && !atOtherApp
+    visible: requested && (launcherManaged || !atOtherApp)
     focus: visible
     enabled: !(typeof AppHomeModel !== "undefined"
                && AppHomeModel.sysPopupShowing)
@@ -61,16 +64,19 @@ Item {
         refresh()
     }
     function close() {
+        if (!requested) return
         requested = false
-        goHome()
+        // Only the launcher host needs goHome to unload; on stock hosts the
+        // wrapper's onGoHome calls close() itself (emit would recurse).
+        if (launcherManaged) goHome()
     }
 
     Connections {
         target: typeof AppHomeModel !== "undefined" ? AppHomeModel : null
         onButtonBackClicked: root.autoClose()
-        onIsAtOtherAppChanged: if (AppHomeModel.isAtOtherApp) root.autoClose()
-        onCurrentScreenChanged: root.autoClose()
-        onCurrentHomeAdvancedPageIdxChanged: root.autoClose()
+        onIsAtOtherAppChanged: if (AppHomeModel.isAtOtherApp && !root.launcherManaged) root.autoClose()
+        onCurrentScreenChanged: if (!root.launcherManaged) root.autoClose()
+        onCurrentHomeAdvancedPageIdxChanged: if (!root.launcherManaged) root.autoClose()
     }
 
     function refresh() {

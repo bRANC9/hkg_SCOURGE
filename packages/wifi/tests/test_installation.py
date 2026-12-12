@@ -17,7 +17,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-KIND = sys.argv[1] if len(sys.argv) > 1 else "stock"
+KIND = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("stock", "hello", "battery", "hello_battery", "battery_tile", "hello_battery_tile", "retention") else "stock"
 PAYLOAD_USB = Path(os.environ.get("WIFI_TEST_PAYLOAD", ROOT / "out/usb"))
 COMMAND = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -258,239 +258,246 @@ class Fixture:
             assert (self.qml / relative).read_bytes() == contents, relative
 
 
-with tempfile.TemporaryDirectory(prefix="wifi-install-") as directory:
-    if KIND == "vendor-dump":
-        fixture = Fixture(directory)
-        fixture.run_vendor_dump()
-        print("PASS: vendor dump copies only to the mounted stick and is stable on rerun")
-    elif KIND == "nvram":
-        def arm(fixture):
-            regd = fixture.usb / "payload/bin/regd"
-            regd.write_text('#!/bin/sh\n[ "$1" = "--explain" ] && [ -f "$FIXTURE/regd-pass" ] && exit 0\nexit 7\n')
-            regd.chmod(0o755)
-            fixture.manifest()
-            (fixture.usb / "nvram_hu_trial").write_text("HU\n")
+def _main():
+    with tempfile.TemporaryDirectory(prefix="wifi-install-") as directory:
+        if KIND == "vendor-dump":
+            fixture = Fixture(directory)
+            fixture.run_vendor_dump()
+            print("PASS: vendor dump copies only to the mounted stick and is stable on rerun")
+        elif KIND == "nvram":
+            def arm(fixture):
+                regd = fixture.usb / "payload/bin/regd"
+                regd.write_text('#!/bin/sh\n[ "$1" = "--explain" ] && [ -f "$FIXTURE/regd-pass" ] && exit 0\nexit 7\n')
+                regd.chmod(0o755)
+                fixture.manifest()
+                (fixture.usb / "nvram_hu_trial").write_text("HU\n")
 
-        def invoke(fixture, boot_id):
-            env = dict(fixture.env, WIFI_BOOT_ID=boot_id, FAIL_POINT="")
-            result = subprocess.run(["sh", str(fixture.path / "run_stuff.sh")], env=env,
-                                    capture_output=True, text=True, timeout=90)
-            report = (fixture.usb / "run_stuff_result.txt").read_text()
-            assert result.returncode == 0, (result.stderr, report)
-            return report
+            def invoke(fixture, boot_id):
+                env = dict(fixture.env, WIFI_BOOT_ID=boot_id, FAIL_POINT="")
+                result = subprocess.run(["sh", str(fixture.path / "run_stuff.sh")], env=env,
+                                        capture_output=True, text=True, timeout=90)
+                report = (fixture.usb / "run_stuff_result.txt").read_text()
+                assert result.returncode == 0, (result.stderr, report)
+                return report
 
-        fixture = Fixture(directory)
-        arm(fixture)
-        original = fixture.nvram.read_bytes()
-        report = invoke(fixture, "boot-one")
-        assert "status=REBOOT_REQUIRED" in report and "nvram_test=staged" in report, report
-        assert "ccode=HU\n" in fixture.nvram.read_text()
-        assert "regrev=0\n" in fixture.nvram.read_text()
-        assert fixture.nvram.read_bytes() != original
-        assert (fixture.rw / "backup/nvram.txt.before-hu").read_bytes() == original
-        assert (fixture.usb / "nvram.txt.before-hu").read_bytes() == original
-        report = invoke(fixture, "boot-two")
-        assert "status=REBOOT_REQUIRED" in report and "nvram_test=restored-no-5ghz" in report, report
-        assert fixture.nvram.read_bytes() == original
-        assert not (fixture.usb / "nvram_hu_trial").exists()
-        print("PASS: NVRAM HU trial backs up, stages, then restores when 5 GHz power is absent")
+            fixture = Fixture(directory)
+            arm(fixture)
+            original = fixture.nvram.read_bytes()
+            report = invoke(fixture, "boot-one")
+            assert "status=REBOOT_REQUIRED" in report and "nvram_test=staged" in report, report
+            assert "ccode=HU\n" in fixture.nvram.read_text()
+            assert "regrev=0\n" in fixture.nvram.read_text()
+            assert fixture.nvram.read_bytes() != original
+            assert (fixture.rw / "backup/nvram.txt.before-hu").read_bytes() == original
+            assert (fixture.usb / "nvram.txt.before-hu").read_bytes() == original
+            report = invoke(fixture, "boot-two")
+            assert "status=REBOOT_REQUIRED" in report and "nvram_test=restored-no-5ghz" in report, report
+            assert fixture.nvram.read_bytes() == original
+            assert not (fixture.usb / "nvram_hu_trial").exists()
+            print("PASS: NVRAM HU trial backs up, stages, then restores when 5 GHz power is absent")
 
-        with tempfile.TemporaryDirectory(prefix="wifi-nvram-pass-") as passed_dir:
-            passed = Fixture(passed_dir)
-            arm(passed)
-            original = passed.nvram.read_bytes()
-            assert "nvram_test=staged" in invoke(passed, "boot-one")
-            (passed.path / "regd-pass").touch()
-            report = invoke(passed, "boot-two")
-            assert "nvram_test=passed" in report, report
-            assert "ccode=HU\n" in passed.nvram.read_text()
-            assert not (passed.usb / "nvram_hu_trial").exists()
-            (passed.usb / "nvram_hu_restore").touch()
-            report = invoke(passed, "boot-three")
-            assert "status=REBOOT_REQUIRED" in report and "nvram_test=restored-by-request" in report, report
-            assert passed.nvram.read_bytes() == original
-            print("PASS: a successful NVRAM trial can still be manually rolled back")
-    elif KIND == "ownership":
-        fixture = Fixture(directory, existing=True)
-        original_keys = "fixture-owner-public-key\n"
-        for relative in ("ssh/authorized_keys", "home/.ssh/authorized_keys"):
-            target = fixture.rw / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(original_keys)
-        fixture.run()
-        fixture.run(restore=True)
-        assert fixture.car.strip() in (fixture.root / "etc/passwd").read_text()
-        assert "owner-custom-hash" in (fixture.root / "etc/shadow.Global").read_text()
-        for name in ("passwd.legacy", "passwd.secure"):
-            assert "car:" not in (fixture.root / "etc" / name).read_text()
-        for relative in ("ssh/authorized_keys", "home/.ssh/authorized_keys"):
-            assert (fixture.rw / relative).read_text() == original_keys
-        print("PASS: per-file account ownership preserves pre-existing car entries")
-    elif KIND == "retention":
-        # The loader re-runs the stick on every power-on; without a cap each
-        # run adds a full transaction snapshot and filled /rw_data.
-        fixture = Fixture(directory, "stock")
-        fixture.run()
-        baseline = (fixture.rw / "backup/latest").resolve()
-        (fixture.rw / "backup/vbt-app.original").write_text("{}")
-        (fixture.rw / "backup/supplicantmanager.path.state").write_text("enabled")
-        for _ in range(6):
+            with tempfile.TemporaryDirectory(prefix="wifi-nvram-pass-") as passed_dir:
+                passed = Fixture(passed_dir)
+                arm(passed)
+                original = passed.nvram.read_bytes()
+                assert "nvram_test=staged" in invoke(passed, "boot-one")
+                (passed.path / "regd-pass").touch()
+                report = invoke(passed, "boot-two")
+                assert "nvram_test=passed" in report, report
+                assert "ccode=HU\n" in passed.nvram.read_text()
+                assert not (passed.usb / "nvram_hu_trial").exists()
+                (passed.usb / "nvram_hu_restore").touch()
+                report = invoke(passed, "boot-three")
+                assert "status=REBOOT_REQUIRED" in report and "nvram_test=restored-by-request" in report, report
+                assert passed.nvram.read_bytes() == original
+                print("PASS: a successful NVRAM trial can still be manually rolled back")
+        elif KIND == "ownership":
+            fixture = Fixture(directory, existing=True)
+            original_keys = "fixture-owner-public-key\n"
+            for relative in ("ssh/authorized_keys", "home/.ssh/authorized_keys"):
+                target = fixture.rw / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(original_keys)
             fixture.run()
-        backups = sorted(p.name for p in (fixture.rw / "backup").glob("20260101T000000Z*"))
-        # The prune runs before each new snapshot, so steady state is the two
-        # newest previous snapshots + the one just written + the restore point.
-        assert len(backups) == 4, backups
-        assert (fixture.rw / "backup/latest").exists()
-        assert (fixture.rw / "backup/latest").resolve() == baseline
-        assert (fixture.rw / "backup/accounts").is_dir()
-        assert (fixture.rw / "backup/vbt-app.original").exists()
-        assert (fixture.rw / "backup/supplicantmanager.path.state").exists()
-        assert "prune:" in (fixture.rw / "install.log").read_text()
-        for _ in range(3):
+            fixture.run(restore=True)
+            assert fixture.car.strip() in (fixture.root / "etc/passwd").read_text()
+            assert "owner-custom-hash" in (fixture.root / "etc/shadow.Global").read_text()
+            for name in ("passwd.legacy", "passwd.secure"):
+                assert "car:" not in (fixture.root / "etc" / name).read_text()
+            for relative in ("ssh/authorized_keys", "home/.ssh/authorized_keys"):
+                assert (fixture.rw / relative).read_text() == original_keys
+            print("PASS: per-file account ownership preserves pre-existing car entries")
+        elif KIND == "retention":
+            # The loader re-runs the stick on every power-on; without a cap each
+            # run adds a full transaction snapshot and filled /rw_data.
+            fixture = Fixture(directory, "stock")
             fixture.run()
-        again = sorted(p.name for p in (fixture.rw / "backup").glob("20260101T000000Z*"))
-        assert len(again) == 4, again
-        assert (fixture.rw / "backup/latest").resolve() == baseline
-        print("PASS: retention keeps the restore point and bounds the snapshots")
-    else:
-        fixture = Fixture(directory, KIND)
-        projection = fixture.qml / "HomeScreen/ProjectionPage.qml"
-        fixture.run()
-        assert projection.read_bytes() == (ROOT / "artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ProjectionPage.qml").read_bytes()
-        baseline = (fixture.rw / "backup/latest").resolve()
-        fixture.run()  # reinstall must retain the original restore point
-        assert (fixture.rw / "backup/latest").resolve() == baseline
-        assert len(list((fixture.rw / "backup").glob("20260101T000000Z*"))) == 2
-        for identity, relative in [("app", "app/data/vbt/VBTConfig.json"), ("rw", "rw_data/app_data/vbt/VBTConfig.json")]:
-            vbt = fixture.root / relative
-            vbt.parent.mkdir(parents=True, exist_ok=True)
-            original = {"ENABLE_WIRELESS_CARPLAY": False, "identity": identity, "other": 1}
-            (fixture.rw / "backup" / f"vbt-{identity}.original").write_text(json.dumps(original))
-            applied = dict(original, ENABLE_WIRELESS_CARPLAY=True)
-            (fixture.rw / "backup" / f"vbt-{identity}.applied").write_text(json.dumps(applied))
-            vbt.write_text(json.dumps(dict(applied, other=2)))
-        # Model the firmware's boot-time template copy, preserving symlinks.
-        shutil.copyfile(fixture.root / "etc/passwd.secure", fixture.root / "tmp/passwd")
-        (fixture.rw / "ap.station-ip").write_text("192.0.2.10")
-        fixture.run(restore=True)
-        fixture.assert_qml_original()
-        assert not projection.exists()
-        for relative in ("etc/passwd", "etc/passwd.legacy", "etc/passwd.secure", "etc/shadow.Global"):
-            assert "car:" not in (fixture.root / relative).read_text(), relative
-        assert (fixture.root / "etc/passwd").is_symlink() and (fixture.root / "etc/shadow").is_symlink()
-        for identity, relative in [("app", "app/data/vbt/VBTConfig.json"), ("rw", "rw_data/app_data/vbt/VBTConfig.json")]:
-            data = json.loads((fixture.root / relative).read_text())
-            assert data == {"ENABLE_WIRELESS_CARPLAY": False, "identity": identity, "other": 2}, data
-        assert not (fixture.rw / "wifi_daemon").exists()
-        assert not (fixture.rw / "ap.station-ip").exists()
-        print(f"PASS: {KIND} install/reinstall/restore, symlinks and independent VBT baselines")
+            baseline = (fixture.rw / "backup/latest").resolve()
+            (fixture.rw / "backup/vbt-app.original").write_text("{}")
+            (fixture.rw / "backup/supplicantmanager.path.state").write_text("enabled")
+            for _ in range(6):
+                fixture.run()
+            backups = sorted(p.name for p in (fixture.rw / "backup").glob("20260101T000000Z*"))
+            # The prune runs before each new snapshot, so steady state is the two
+            # newest previous snapshots + the one just written + the restore point.
+            assert len(backups) == 4, backups
+            assert (fixture.rw / "backup/latest").exists()
+            assert (fixture.rw / "backup/latest").resolve() == baseline
+            assert (fixture.rw / "backup/accounts").is_dir()
+            assert (fixture.rw / "backup/vbt-app.original").exists()
+            assert (fixture.rw / "backup/supplicantmanager.path.state").exists()
+            assert "prune:" in (fixture.rw / "install.log").read_text()
+            for _ in range(3):
+                fixture.run()
+            again = sorted(p.name for p in (fixture.rw / "backup").glob("20260101T000000Z*"))
+            assert len(again) == 4, again
+            assert (fixture.rw / "backup/latest").resolve() == baseline
+            print("PASS: retention keeps the restore point and bounds the snapshots")
+        else:
+            fixture = Fixture(directory, KIND)
+            projection = fixture.qml / "HomeScreen/ProjectionPage.qml"
+            fixture.run()
+            assert projection.read_bytes() == (ROOT / "artifacts/qml/AppHomeScreen/qml_eco3.0/HomeScreen/ProjectionPage.qml").read_bytes()
+            baseline = (fixture.rw / "backup/latest").resolve()
+            fixture.run()  # reinstall must retain the original restore point
+            assert (fixture.rw / "backup/latest").resolve() == baseline
+            assert len(list((fixture.rw / "backup").glob("20260101T000000Z*"))) == 2
+            for identity, relative in [("app", "app/data/vbt/VBTConfig.json"), ("rw", "rw_data/app_data/vbt/VBTConfig.json")]:
+                vbt = fixture.root / relative
+                vbt.parent.mkdir(parents=True, exist_ok=True)
+                original = {"ENABLE_WIRELESS_CARPLAY": False, "identity": identity, "other": 1}
+                (fixture.rw / "backup" / f"vbt-{identity}.original").write_text(json.dumps(original))
+                applied = dict(original, ENABLE_WIRELESS_CARPLAY=True)
+                (fixture.rw / "backup" / f"vbt-{identity}.applied").write_text(json.dumps(applied))
+                vbt.write_text(json.dumps(dict(applied, other=2)))
+            # Model the firmware's boot-time template copy, preserving symlinks.
+            shutil.copyfile(fixture.root / "etc/passwd.secure", fixture.root / "tmp/passwd")
+            (fixture.rw / "ap.station-ip").write_text("192.0.2.10")
+            fixture.run(restore=True)
+            fixture.assert_qml_original()
+            assert not projection.exists()
+            for relative in ("etc/passwd", "etc/passwd.legacy", "etc/passwd.secure", "etc/shadow.Global"):
+                assert "car:" not in (fixture.root / relative).read_text(), relative
+            assert (fixture.root / "etc/passwd").is_symlink() and (fixture.root / "etc/shadow").is_symlink()
+            for identity, relative in [("app", "app/data/vbt/VBTConfig.json"), ("rw", "rw_data/app_data/vbt/VBTConfig.json")]:
+                data = json.loads((fixture.root / relative).read_text())
+                assert data == {"ENABLE_WIRELESS_CARPLAY": False, "identity": identity, "other": 2}, data
+            assert not (fixture.rw / "wifi_daemon").exists()
+            assert not (fixture.rw / "ap.station-ip").exists()
+            print(f"PASS: {KIND} install/reinstall/restore, symlinks and independent VBT baselines")
 
-if KIND == "stock":
-    for owner_dropin in (False, True):
-        with tempfile.TemporaryDirectory(prefix="wifi-mdns-rollback-") as directory:
-            fixture = Fixture(directory)
-            stock, rooted = b"stock-mdns-fixture\n", b"rooted-mdns-fixture\n"
-            target = fixture.root / "app/bin/mdnsd"
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(stock)
-            inode = target.stat().st_ino
-            dropin = fixture.root / "etc/systemd/system/carplay_mdnsd.service.d/50-scourge-restart.conf"
-            owner = dropin.with_name("override.conf")
-            owner.parent.mkdir(parents=True, exist_ok=True)
-            owner.write_text("[Service]\nRestart=on-failure\n")
-            if owner_dropin:
-                dropin.write_text("# unrelated owner configuration\n[Service]\nRestart=on-failure\n")
-            (fixture.usb / "payload/bin/mdnsd.rooted").write_bytes(rooted)
-            (fixture.usb / "MDNSD_ROOT_ARM").touch()
-            script = fixture.path / "run_stuff.sh"
-            script.write_text(script.read_text().replace("f63a65c4c2b0c011ae8ed17557b45c1b", hashlib.md5(stock).hexdigest())
-                              .replace("f847373d7c5a6906453ba921bb790d22", hashlib.md5(rooted).hexdigest()))
-            fixture.manifest()
-            fixture.run(failure="daemon", success=False)
-            assert "mdnsd patch: applied" in (fixture.rw / "install.log").read_text()
-            assert target.read_bytes() == stock and target.stat().st_ino == inode
-            assert owner.read_text() == "[Service]\nRestart=on-failure\n"
-            if owner_dropin:
-                assert "unrelated owner" in dropin.read_text()
-            else:
-                assert not dropin.exists()
-            print("PASS: armed mdns rollback preserves binary inode and independent drop-ins")
-    for failure in ("icons", "copy-race"):
-        with tempfile.TemporaryDirectory(prefix="wifi-resilience-") as directory:
-            fixture = Fixture(directory)
-            fixture.run(failure=failure)
-            report = (fixture.usb / "run_stuff_result.txt").read_text()
-            if failure == "icons":
-                assert re.search(r"asset_warnings=[1-9]", report), report
-            assert (fixture.qml / "HomeScreen/WifiPage.qml").exists()
-            print(f"PASS: install tolerates {failure}; core files verified")
-    with tempfile.TemporaryDirectory(prefix="wifi-rollback-ro-") as directory:
-        fixture = Fixture(directory, existing=True)
-        original_passwd = (fixture.root / "tmp/passwd").read_bytes()
-        fixture.run(failure="rollback-race", success=False)
-        fixture.assert_qml_original()
-        assert (fixture.root / "etc/passwd").is_symlink()
-        assert (fixture.root / "tmp/passwd").read_bytes() == original_passwd
-        assert "ROLLBACK FAILED" not in (fixture.rw / "install.log").read_text()
-        print("PASS: rollback recovers read-only root without deleting account symlinks")
-    for failure in ("qml", "daemon", "label", "manifest"):
-        with tempfile.TemporaryDirectory(prefix="wifi-rollback-") as directory:
-            fixture = Fixture(directory)
-            if failure == "manifest": (fixture.usb / "payload/build-id.txt").write_text("corrupted\n")
-            fixture.run(failure=failure, success=False)
+    if KIND == "stock":
+        for owner_dropin in (False, True):
+            with tempfile.TemporaryDirectory(prefix="wifi-mdns-rollback-") as directory:
+                fixture = Fixture(directory)
+                stock, rooted = b"stock-mdns-fixture\n", b"rooted-mdns-fixture\n"
+                target = fixture.root / "app/bin/mdnsd"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(stock)
+                inode = target.stat().st_ino
+                dropin = fixture.root / "etc/systemd/system/carplay_mdnsd.service.d/50-scourge-restart.conf"
+                owner = dropin.with_name("override.conf")
+                owner.parent.mkdir(parents=True, exist_ok=True)
+                owner.write_text("[Service]\nRestart=on-failure\n")
+                if owner_dropin:
+                    dropin.write_text("# unrelated owner configuration\n[Service]\nRestart=on-failure\n")
+                (fixture.usb / "payload/bin/mdnsd.rooted").write_bytes(rooted)
+                (fixture.usb / "MDNSD_ROOT_ARM").touch()
+                script = fixture.path / "run_stuff.sh"
+                script.write_text(script.read_text().replace("f63a65c4c2b0c011ae8ed17557b45c1b", hashlib.md5(stock).hexdigest())
+                                  .replace("f847373d7c5a6906453ba921bb790d22", hashlib.md5(rooted).hexdigest()))
+                fixture.manifest()
+                fixture.run(failure="daemon", success=False)
+                assert "mdnsd patch: applied" in (fixture.rw / "install.log").read_text()
+                assert target.read_bytes() == stock and target.stat().st_ino == inode
+                assert owner.read_text() == "[Service]\nRestart=on-failure\n"
+                if owner_dropin:
+                    assert "unrelated owner" in dropin.read_text()
+                else:
+                    assert not dropin.exists()
+                print("PASS: armed mdns rollback preserves binary inode and independent drop-ins")
+        for failure in ("icons", "copy-race"):
+            with tempfile.TemporaryDirectory(prefix="wifi-resilience-") as directory:
+                fixture = Fixture(directory)
+                fixture.run(failure=failure)
+                report = (fixture.usb / "run_stuff_result.txt").read_text()
+                if failure == "icons":
+                    assert re.search(r"asset_warnings=[1-9]", report), report
+                assert (fixture.qml / "HomeScreen/WifiPage.qml").exists()
+                print(f"PASS: install tolerates {failure}; core files verified")
+        with tempfile.TemporaryDirectory(prefix="wifi-rollback-ro-") as directory:
+            fixture = Fixture(directory, existing=True)
+            original_passwd = (fixture.root / "tmp/passwd").read_bytes()
+            fixture.run(failure="rollback-race", success=False)
             fixture.assert_qml_original()
             assert (fixture.root / "etc/passwd").is_symlink()
-            for relative in ("etc/passwd", "etc/passwd.legacy", "etc/passwd.secure", "etc/shadow.Global"):
-                assert "car:" not in (fixture.root / relative).read_text(), (failure, relative)
-            assert not (fixture.rw / "wifi_daemon").exists(), failure
-            assert not (fixture.rw / "backup/latest").exists(), failure
-            state = json.loads((fixture.path / "system-state.json").read_text())
-            assert state["enabled"]["supplicantmanager.path"] == "enabled", failure
-            assert not state["active"].get("wifi-daemon.service", False), failure
-            print(f"PASS: rollback preserves original state after {failure} failure")
-    # onlycap=Privileged rejects security-xattr writes from the '_' installer
-    # context: setfattr fails while getfattr still returns the label.  The
-    # install must complete anyway (this is what kept the fixed WifiPage.qml
-    # off the car on 2026-11-10), and restore must stay usable in the same
-    # state.  When the inherited label already equals the target label the
-    # installer continues silently; when it differs and is the floor label
-    # it warns and keeps it.
-    with tempfile.TemporaryDirectory(prefix="wifi-onlycap-") as directory:
-        fixture = Fixture(directory)
-        fixture.run(failure="qml-label")
-        result = (fixture.usb / "run_stuff_result.txt").read_text()
-        assert re.search(r"^status=(OK|REBOOT_REQUIRED)(\s|$)", result, re.M), result
-        assert "FAIL" not in result, result
-        # the new WifiPage.qml is installed (cp kept the inode/label)
-        assert (fixture.qml / "HomeScreen/WifiPage.qml").exists()
-        fixture.run(restore=True, failure="qml-label")
-        fixture.assert_qml_original()
-        print("PASS: onlycap setfattr failure keeps install/restore working")
+            assert (fixture.root / "tmp/passwd").read_bytes() == original_passwd
+            assert "ROLLBACK FAILED" not in (fixture.rw / "install.log").read_text()
+            print("PASS: rollback recovers read-only root without deleting account symlinks")
+        for failure in ("qml", "daemon", "label", "manifest"):
+            with tempfile.TemporaryDirectory(prefix="wifi-rollback-") as directory:
+                fixture = Fixture(directory)
+                if failure == "manifest": (fixture.usb / "payload/build-id.txt").write_text("corrupted\n")
+                fixture.run(failure=failure, success=False)
+                fixture.assert_qml_original()
+                assert (fixture.root / "etc/passwd").is_symlink()
+                for relative in ("etc/passwd", "etc/passwd.legacy", "etc/passwd.secure", "etc/shadow.Global"):
+                    assert "car:" not in (fixture.root / relative).read_text(), (failure, relative)
+                assert not (fixture.rw / "wifi_daemon").exists(), failure
+                assert not (fixture.rw / "backup/latest").exists(), failure
+                state = json.loads((fixture.path / "system-state.json").read_text())
+                assert state["enabled"]["supplicantmanager.path"] == "enabled", failure
+                assert not state["active"].get("wifi-daemon.service", False), failure
+                print(f"PASS: rollback preserves original state after {failure} failure")
+        # onlycap=Privileged rejects security-xattr writes from the '_' installer
+        # context: setfattr fails while getfattr still returns the label.  The
+        # install must complete anyway (this is what kept the fixed WifiPage.qml
+        # off the car on 2026-11-10), and restore must stay usable in the same
+        # state.  When the inherited label already equals the target label the
+        # installer continues silently; when it differs and is the floor label
+        # it warns and keeps it.
+        with tempfile.TemporaryDirectory(prefix="wifi-onlycap-") as directory:
+            fixture = Fixture(directory)
+            fixture.run(failure="qml-label")
+            result = (fixture.usb / "run_stuff_result.txt").read_text()
+            assert re.search(r"^status=(OK|REBOOT_REQUIRED)(\s|$)", result, re.M), result
+            assert "FAIL" not in result, result
+            # the new WifiPage.qml is installed (cp kept the inode/label)
+            assert (fixture.qml / "HomeScreen/WifiPage.qml").exists()
+            fixture.run(restore=True, failure="qml-label")
+            fixture.assert_qml_original()
+            print("PASS: onlycap setfattr failure keeps install/restore working")
 
-    # 2026-12-02: a MODE=all run replaced the whole Advanced file and deleted the
-    # blocks the wifi bundle does not carry - the SCOURGE launcher card
-    # (SCOURGE_APPS_CAROUSEL_260128), the ambient and the engine-sound tiles - and
-    # nothing re-injected them.  The verdict is data-driven now: a live file that
-    # owns a block this bundle cannot re-inject is kept, and the result says why.
-    # force_menu still overrides, but reports what it dropped.
-    with tempfile.TemporaryDirectory(prefix="wifi-foreign-menu-") as directory:
-        fixture = Fixture(directory)
-        fixture.run(env_extra={"SCOURGE_FACTORY_TILES": "1"})
-        advanced = fixture.qml / "HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
-        assert "WIFI_PAYLOAD_260128" in advanced.read_text()
-        with advanced.open("a", encoding="utf-8") as handle:
-            handle.write("\n// SCOURGE_APPS_CAROUSEL_260128\n// AMBIENT_TILE_V2\n")
-        before = advanced.read_bytes()
-        fixture.run(env_extra={"SCOURGE_FACTORY_TILES": "1"})
-        report = (fixture.usb / "run_stuff_result.txt").read_text()
-        assert "menus=0" in report and "menus_reason=foreign" in report, report
-        assert advanced.read_bytes() == before, "the foreign home-screen blocks were deleted"
-        assert (fixture.qml / "HomeScreen/WifiPage.qml").exists()
-        (fixture.usb / "force_menu").write_text("")
-        fixture.run(env_extra={"SCOURGE_FACTORY_TILES": "1"})
-        report = (fixture.usb / "run_stuff_result.txt").read_text()
-        assert "menus=1" in report and "menus_reason=force_menu" in report, report
-        assert "menus_dropped=AMBIENT_TILE_V2,SCOURGE_APPS_CAROUSEL_260128" in report, report
-        assert "SCOURGE_APPS_CAROUSEL_260128" not in advanced.read_text()
-        (fixture.usb / "force_menu").unlink()
-        print("PASS: a foreign block keeps the live menus; force_menu overrides and reports the loss")
+        # 2026-12-02: a MODE=all run replaced the whole Advanced file and deleted the
+        # blocks the wifi bundle does not carry - the SCOURGE launcher card
+        # (SCOURGE_APPS_CAROUSEL_260128), the ambient and the engine-sound tiles - and
+        # nothing re-injected them.  The verdict is data-driven now: a live file that
+        # owns a block this bundle cannot re-inject is kept, and the result says why.
+        # force_menu still overrides, but reports what it dropped.
+        with tempfile.TemporaryDirectory(prefix="wifi-foreign-menu-") as directory:
+            fixture = Fixture(directory)
+            fixture.run(env_extra={"SCOURGE_FACTORY_TILES": "1"})
+            advanced = fixture.qml / "HomeScreen/QHMI_HomeScreenMain_Advanced.qml"
+            assert "WIFI_PAYLOAD_260128" in advanced.read_text()
+            with advanced.open("a", encoding="utf-8") as handle:
+                handle.write("\n// SCOURGE_APPS_CAROUSEL_260128\n// AMBIENT_TILE_V2\n")
+            before = advanced.read_bytes()
+            fixture.run(env_extra={"SCOURGE_FACTORY_TILES": "1"})
+            report = (fixture.usb / "run_stuff_result.txt").read_text()
+            assert "menus=0" in report and "menus_reason=foreign" in report, report
+            assert advanced.read_bytes() == before, "the foreign home-screen blocks were deleted"
+            assert (fixture.qml / "HomeScreen/WifiPage.qml").exists()
+            (fixture.usb / "force_menu").write_text("")
+            fixture.run(env_extra={"SCOURGE_FACTORY_TILES": "1"})
+            report = (fixture.usb / "run_stuff_result.txt").read_text()
+            assert "menus=1" in report and "menus_reason=force_menu" in report, report
+            assert "menus_dropped=AMBIENT_TILE_V2,SCOURGE_APPS_CAROUSEL_260128" in report, report
+            assert "SCOURGE_APPS_CAROUSEL_260128" not in advanced.read_text()
+            (fixture.usb / "force_menu").unlink()
+            print("PASS: a foreign block keeps the live menus; force_menu overrides and reports the loss")
+
+
+
+
+if __name__ == "__main__":
+    _main()

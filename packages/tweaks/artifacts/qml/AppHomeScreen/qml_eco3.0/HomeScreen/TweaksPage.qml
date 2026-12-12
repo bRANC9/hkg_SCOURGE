@@ -15,11 +15,19 @@ Item {
 
     signal closed()
     signal goHome()
+    // Set by the SCOURGE launcher Loader when it hosts this page.
+    property bool launcherManaged: false
 
-    // The back button calls root.close(). Both hosts unload on a close
-    // signal: the stock wrapper listens to goHome, the launcher Loader to
-    // goHome or closed - emit both (double-unload is a no-op for both).
-    function close() { closed(); goHome() }
+    // The back button calls root.close(). Hide ourselves first (the stock
+    // wrapper registers no close handler - visible=false is the only thing
+    // that closes the page there), then tell the launcher host to unload.
+    // Emitting goHome unconditionally would recurse on stock hosts whose
+    // onGoHome calls close() again.
+    function close() {
+        visible = false
+        closed()
+        if (launcherManaged) goHome()
+    }
 
     property bool serviceOk: false
     property bool clusterFix: true

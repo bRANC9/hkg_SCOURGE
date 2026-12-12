@@ -9,7 +9,7 @@ Item {
     id: root
     objectName: "projectionPage"
     width: AppHomeModel.isWideScr ? DEVICE_WIDTH : ConstantModel.SCREEN_WIDTH
-    height: DEVICE_HEIGHT
+    height: DEVICE_HEIGHT - ConstantModel.MENU_BAR_Y
     visible: requested && !AppHomeModel.isAtOtherApp
     enabled: !AppHomeModel.sysPopupShowing
     focus: visible
@@ -42,6 +42,8 @@ Item {
     property double openedAt: 0
     readonly property string daemonBase: "http://127.0.0.1:8090"
     readonly property bool canConfigure: AppHomeModel.drivingRestriction === false
+    // Set by the SCOURGE launcher/WiFiPage Loader when it hosts this page.
+    property bool launcherManaged: false
 
     function open() {
         busy = false
@@ -57,7 +59,9 @@ Item {
         if (!requested) return
         requested = false
         ++generation
-        goHome()
+        // Stock-hosted, the wrapper's onGoHome calls close() itself;
+        // emitting there too would recurse. Only the launcher needs it.
+        if (launcherManaged) goHome()
     }
 
     function checkHome() {
@@ -204,12 +208,12 @@ Item {
         target: AppHomeModel
         ignoreUnknownSignals: true
         onButtonBackClicked: root.close()
-        onSwitchToOtherApp: root.close()
-        onIsAtOtherAppChanged: if (AppHomeModel.isAtOtherApp) root.close()
-        onCurrentScreenChanged: root.close()
-        onCurrentHomeAdvancedPageIdxChanged: root.close()
-        onRequestHomeByPPChanged: if (AppHomeModel.requestHomeByPP) root.close()
-        onSysPopupShowingChanged: if (AppHomeModel.sysPopupShowing) root.close()
+        onSwitchToOtherApp: if (!root.launcherManaged) root.close()
+        onIsAtOtherAppChanged: if (AppHomeModel.isAtOtherApp && !root.launcherManaged) root.close()
+        onCurrentScreenChanged: if (!root.launcherManaged) root.close()
+        onCurrentHomeAdvancedPageIdxChanged: if (!root.launcherManaged) root.close()
+        onRequestHomeByPPChanged: if (AppHomeModel.requestHomeByPP && !root.launcherManaged) root.close()
+        onSysPopupShowingChanged: if (AppHomeModel.sysPopupShowing && !root.launcherManaged) root.close()
     }
     Timer { interval: 4000; repeat: true; running: root.visible; onTriggered: root.refresh() }
     Timer { interval: 500; repeat: true; running: root.visible; onTriggered: root.checkHome() }
