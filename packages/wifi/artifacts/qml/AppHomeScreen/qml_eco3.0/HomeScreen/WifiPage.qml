@@ -251,6 +251,7 @@ Item {
     property bool btPairable: false
     property string pairMessage: ""
 
+    // 0 Home, 1 Client, 2 Setup (CarPlay/SSH/AP combined below), 6 Logs.
     property int currentTab: 0
     property var networks: []
     property bool scanning: false
@@ -892,7 +893,9 @@ Item {
 
             // Six tabs end at 780px, leaving room for the shared action row.
             // Task order: what you do first comes first - see the state,
-            // join a network, run the AP, pair, then the deeper tools.
+            // join a network, then one Setup tab for every AP/product/SSH
+            // control (sections inside), and the diagnostics at the end.
+            // Six product tabs were one tab of scrolling too many.
             WifiButton {
                 width: 120
                 label: "Home"
@@ -906,22 +909,10 @@ Item {
                 onClicked: root.currentTab = 1
             }
             WifiButton {
-                width: 100
-                label: "AP"
-                selected: root.currentTab === 5
-                onClicked: root.currentTab = 5
-            }
-            WifiButton {
-                width: 130
-                label: "CarPlay"
+                width: 150
+                label: "Setup"
                 selected: root.currentTab === 2
                 onClicked: root.currentTab = 2
-            }
-            WifiButton {
-                width: 100
-                label: "SSH"
-                selected: root.currentTab === 3
-                onClicked: root.currentTab = 3
             }
             WifiButton {
                 width: 150
@@ -1519,18 +1510,25 @@ Item {
           }
 
           // ================= SHARED AP ================================
-          Item {
-            id: apTab
-            x: 0
-            y: 170
-            width: content.width
-            height: 450
-            visible: root.currentTab === 5
-
+            // ================= AP ================================
+            Item {
+              id: apTab
+              x: 0
+              y: 170
+              width: content.width
+              height: 450
+              visible: root.currentTab === 5
+              Flickable {
+                  anchors.fill: parent
+                  clip: true
+                  contentHeight: setupColumn.height
+                  Column {
+                      id: setupColumn
+                      width: parent.width
+                      spacing: 10
+            // ================= AP (Setup) ==========================
             SCard {
-                x: 0
                 y: 0
-                width: content.width
                 height: 370
                 radius: 14
                 bg: theme.cardBg
@@ -1628,19 +1626,14 @@ Item {
                     textColor: theme.error
                 }
             }
-          }
-
-          // ================= CARPLAY ===================================
-          Item {
-            id: carplayTab
-            x: 0
-            y: 170
-            width: content.width
-            height: 450
-            visible: root.currentTab === 2
+            }
+            // ================= CARPLAY (Setup) =====================
+            Column {
+                x: 0; y: 0
+                width: content.width
+                spacing: 10
 
             SCard {
-                x: 0
                 y: 0
                 width: content.columnWidth
                 height: 240
@@ -1675,7 +1668,6 @@ Item {
             }
 
             SCard {
-                x: content.columnWidth + content.columnGap
                 y: 0
                 width: content.columnWidth
                 height: 240
@@ -1737,7 +1729,6 @@ Item {
             }
 
             Row {
-                x: 0
                 y: 252
                 spacing: 10
 
@@ -1769,9 +1760,7 @@ Item {
             }
 
             SLabel {
-                x: 0
                 y: 308
-                width: content.width
                 text: (root.pairMessage !== "" && root.daemonMessage !== "")
                       ? (root.pairMessage + "   \u00b7   " + root.daemonMessage)
                       : (root.pairMessage !== "" ? root.pairMessage : root.daemonMessage)
@@ -1781,9 +1770,7 @@ Item {
             }
 
             SCard {
-                x: 0
                 y: 326
-                width: content.width
                 height: 124
                 radius: 14
                 bg: theme.cardBg
@@ -1819,19 +1806,14 @@ Item {
                     color: theme.textPrimary
                 }
             }
-        }
-
-        // ================= SSH =======================================
-        Item {
-            id: sshTab
-            x: 0
-            y: 170
-            width: content.width
-            height: 450
-            visible: root.currentTab === 3
+            }
+            // ================= SSH (Setup) =========================
+            Column {
+                x: 0; y: 0
+                width: content.width
+                spacing: 10
 
             SCard {
-                x: 0
                 y: 0
                 width: content.columnWidth
                 height: 180
@@ -1881,7 +1863,6 @@ Item {
             }
 
             SCard {
-                x: content.columnWidth + content.columnGap
                 y: 0
                 width: content.columnWidth
                 height: 180
@@ -1924,7 +1905,6 @@ Item {
             }
 
             Row {
-                x: 0
                 y: 192
                 spacing: 12
 
@@ -1949,9 +1929,7 @@ Item {
             }
 
             SCard {
-                x: 0
                 y: 264
-                width: content.width
                 height: 186
                 radius: 14
                 bg: theme.cardBg
@@ -1968,7 +1946,6 @@ Item {
                 QText {
                     x: 24
                     y: 44
-                    width: content.width - 60
                     text: "SSH is only reachable over the head unit's WLAN. In CarPlay AP mode "
                           + "the address is normally 10.42.0.1. In client mode use the IP shown "
                           + "on the Status tab. The app adds a firewall rule for wlan0 and the "
@@ -1981,7 +1958,6 @@ Item {
                 QText {
                     x: 24
                     y: 108
-                    width: content.width - 60
                     visible: root.sshPortFallback || root.vendorSsh22
                     text: root.vendorSsh22
                           ? ("Port 22 is already in use (vendor/debug SSH). The app uses port " + root.sshPort + ".")
@@ -2006,140 +1982,11 @@ Item {
                     color: theme.textMuted
                 }
             }
-        }
-    }
-
-    // ---- live log console (wide layouts) ---------------------------
-    Rectangle {
-          id: consolePanel
-          visible: root.showConsole
-          y: 170
-          width: content.width
-          height: Math.min(450, content.height - y - 10)
-          radius: 14
-          color: theme.cardBg
-          border.color: theme.panelBorder
-
-          QText {
-              x: 16
-              y: 12
-              text: "Daemon logs"
-              font.pixelSize: theme.fontSizeButton
-              color: theme.textPrimary
-          }
-          SButton {
-              x: consolePanel.width - 130
-              y: 8
-              width: 110
-              height: 40
-              radius: 10
-              fontSize: theme.fontSizeBody
-              label: "Close"
-              labelInset: -1
-              bg: theme.rowBg
-              bgPressed: theme.panelBg
-              borderColor: theme.panelBorder
-              textColor: theme.textPrimary
-              beepOnClick: true
-              onClicked: root.currentTab = 0
-          }
-          Row {
-              x: 16
-              y: 52
-              spacing: 8
-              WifiButton {
-                  width: 120
-                  label: "Wi-Fi"
-                  selected: root.consoleSource === "daemon"
-                  onClicked: root.setConsoleSource("daemon", root.consoleErrorsOnly)
-              }
-              WifiButton {
-                  width: 150
-                  label: "Supplicant"
-                  selected: root.consoleSource === "wpa"
-                  onClicked: root.setConsoleSource("wpa", root.consoleErrorsOnly)
-              }
-              WifiButton {
-                  width: 100
-                  label: "SSH"
-                  selected: root.consoleSource === "ssh"
-                  onClicked: root.setConsoleSource("ssh", root.consoleErrorsOnly)
-              }
-              WifiButton {
-                  width: 100
-                  label: "WPP"
-                  selected: root.consoleSource === "wpp"
-                  onClicked: root.setConsoleSource("wpp", root.consoleErrorsOnly)
-              }
-              WifiButton {
-                  width: 120
-                  label: "TCP relay"
-                  selected: root.consoleSource === "relay"
-                  onClicked: root.setConsoleSource("relay", root.consoleErrorsOnly)
-              }
-              WifiButton {
-                  width: 140
-                  label: "Errors only"
-                  selected: root.consoleErrorsOnly
-                  onClicked: root.setConsoleSource(root.consoleSource, !root.consoleErrorsOnly)
-              }
-              WifiButton {
-                  width: 100
-                  label: "Older"
-                  buttonEnabled: root.consoleStart > 0 && !root.consoleBusy
-                  onClicked: root.loadOlderConsole()
-              }
-              WifiButton {
-                  width: 100
-                  label: "Latest"
-                  buttonEnabled: !root.consoleBusy
-                  onClicked: root.requestConsolePage("latest")
-              }
-              WifiButton {
-                  width: 130
-                  label: "Save logs"
-                  buttonEnabled: root.serviceOk
-                  onClicked: root.post("/logs/dump")
-              }
-          }
-          QText {
-              x: 16
-              y: 105
-              text: root.consoleBusy ? "Reading log…" : root.consoleNote
-              font.pixelSize: theme.fontSizeStatus
-              color: theme.textDim
-          }
-          ListView {
-              id: consoleView
-              anchors.fill: parent
-              anchors.topMargin: 134
-              anchors.bottomMargin: 12
-              anchors.leftMargin: 16
-              anchors.rightMargin: 16
-              clip: true
-              model: consoleModel
-              delegate: Item {
-                  width: consoleView.width
-                  height: logLine.implicitHeight + 6
-                  Text {
-                      id: logLine
-                      width: parent.width
-                      text: line
-                      textFormat: Text.PlainText
-                      font.pixelSize: theme.fontSizeBody
-                      color: theme.textSecondary
-                      wrapMode: Text.WrapAnywhere
+            }
                   }
               }
-              onMovementEnded: if (atYBeginning) root.loadOlderConsole()
-          }
-      }
+            }
 
-          // ================= ANDROID AUTO ==============================
-        // Same radio, second consumer: wireless AA needs the 5 GHz AP + DHCP we
-        // already own, plus a Bluetooth RFCOMM bootstrap this unit cannot do (no
-        // BlueZ, only the vendor vbtd).  The tab starts the neutral AP and shows
-        // the measured verdict, so both can be tested from one screen.
         Item {
             id: aaTab
             x: 0

@@ -20,12 +20,17 @@ ambient = AMBIENT.read_text(encoding="utf-8")
 daemon = DAEMON.read_text(encoding="utf-8")
 
 # AP network facts are shared, while mDNS belongs to CarPlay transport.
-ap_tab = wifi[wifi.index("id: apTab"):wifi.index("id: carplayTab")]
+# AP, CarPlay and SSH are sections of the single Setup tab now (tab 2):
+# one merged scroll column, in that order.
+ap_tab = wifi[wifi.index("id: apTab"):wifi.index("id: aaTab")]
 assert 'visible: root.currentTab === 5' in ap_tab
+assert 'id: setupColumn' in ap_tab
+assert ap_tab.index("CARPLAY (Setup)") < ap_tab.index("SSH (Setup)")
 assert 'root.apMethodText()' in ap_tab   # DHCP pool and lease count
 assert 'root.apClientText(root.apRole)' in ap_tab
 assert wifi.count('label: "AP network details"') == 2
-carplay_tab = wifi[wifi.index("id: carplayTab"):wifi.index("id: sshTab")]
+# The Setup sections keep their own headings; slice by those markers.
+carplay_tab = wifi[wifi.index("CARPLAY (Setup)"):wifi.index("SSH (Setup)")]
 assert 'root.carplayMdns' in carplay_tab
 assert 'root.apClientText(' not in carplay_tab
 assert 'root.apMethodText()' not in carplay_tab
