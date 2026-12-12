@@ -21,7 +21,6 @@ Item {
     // generic glyph face instead of the CAN signal illustration.
     property string tileTitle: "CAN monitor"
     property string tileGlyph: "CAN"
-    property bool signalIcon: true
     signal clicked()
 
     Q_ThemeImage {
@@ -46,18 +45,6 @@ Item {
             border.color: theme.stateOn
             border.width: 2
         }
-        // a bus line with three nodes, and a second quieter one
-        Rectangle { visible: root.signalIcon; x: 12; y: 30; width: 75; height: 2; color: theme.stateOn }
-        Repeater {
-            visible: root.signalIcon
-            model: 3
-            delegate: Rectangle {
-                x: 16 + index * 28; y: 25
-                width: 12; height: 12; radius: 6
-                color: theme.ok
-            }
-        }
-        Rectangle { visible: root.signalIcon; x: 12; y: 52; width: 75; height: 2; color: theme.panelBorder }
         SLabel {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom

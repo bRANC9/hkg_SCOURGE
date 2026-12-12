@@ -6,4 +6,3 @@ icon=file:///app/share/AppHomeScreen/cand/can_icon_n.png
 page=CanPage.qml
 component=cand
 order=10
-signalIcon=1

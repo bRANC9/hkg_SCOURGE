@@ -26,8 +26,6 @@ Item {
     // background follows the vendor day/night theme like every stock tile
     // (owner decision, 2026-12-11, replacing the light glyph faces).
     property string tileIcon: ""
-    // Optional bus-style illustration for signal/monitor apps.
-    property bool signalIcon: false
     signal clicked()
 
     Item {
@@ -48,17 +46,6 @@ Item {
             border.width: 1.5
             border.color: root.isDay ? Qt.rgba(0, 0, 0, 0.10) : Qt.rgba(1, 1, 1, 0.16)
         }
-        Rectangle { visible: root.signalIcon; x: 12; y: 30; width: 75; height: 2; color: theme.stateOn }
-        Repeater {
-            visible: root.signalIcon
-            model: 3
-            delegate: Rectangle {
-                x: 16 + index * 28; y: 25
-                width: 12; height: 12; radius: 6
-                color: theme.ok
-            }
-        }
-        Rectangle { visible: root.signalIcon; x: 12; y: 52; width: 75; height: 2; color: theme.panelBorder }
 
         Image {
             id: appIcon
