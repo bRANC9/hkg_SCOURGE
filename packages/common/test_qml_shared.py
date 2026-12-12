@@ -140,8 +140,13 @@ class ComponentUsageRatchet(unittest.TestCase):
 
     BASELINE = {
         "BatteryPage.qml":   {"SButton": 4, "SLabel": 8, "SStatusLine": 1, "SCard": 1, "hex": 76},
-        "WifiPage.qml":      {"SButton": 2, "SLabel": 12, "SStatusLine": 2, "SCard": 0, "hex": 180},
-        "AmbientPage.qml":   {"SButton": 4, "SLabel": 0, "SStatusLine": 0, "SCard": 0, "hex": 13},
+        # The keypad moved into the shared SKeyboard component (its buttons
+        # and field labels now count there), and the panels are SCards with
+        # STheme tokens instead of inline hex.
+        "WifiPage.qml":      {"SButton": 0, "SLabel": 10, "SStatusLine": 2, "SCard": 18, "hex": 8},
+        # AmbientPage is now the luce app (GPL upstream QML with its own
+        # palette and widgets): it no longer draws SCOURGE buttons.
+        "AmbientPage.qml":   {"SButton": 0, "SLabel": 0, "SStatusLine": 0, "SCard": 0, "hex": 53},
         "TweaksPage.qml":    {"SButton": 0, "SLabel": 0, "SStatusLine": 0, "SCard": 0, "hex": 60},
         "FakeEnginePage.qml": {"SButton": 0, "SLabel": 0, "SStatusLine": 0, "SCard": 0, "hex": 13},
     }
@@ -181,7 +186,7 @@ class ComponentUsageRatchet(unittest.TestCase):
             path = self.page_path(pkg, name)
             if path.exists():
                 all_pages += path.read_text()
-        for comp in ("SButton", "SLabel", "SStatusLine", "SCard", "STheme"):
+        for comp in ("SButton", "SLabel", "SStatusLine", "SCard", "STheme", "SKeyboard"):
             self.assertIn(comp, all_pages, "%s is shipped but unused" % comp)
 
 

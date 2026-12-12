@@ -40,6 +40,22 @@ QtObject {
     readonly property color error: "#FF7043"
     readonly property color errorText: "#FF8080"
 
+    // The vendor theme itself: HomeThemeHelper.normalTextColor already flips
+    // with the day/night setting, so reading it makes a page look like the
+    // factory UI in both themes instead of a dark app on a light screen.
+    // The typeof guards keep the component usable where the singleton is absent.
+    readonly property bool day: (typeof AppHomeModel !== "undefined"
+                                 && typeof AppHomeModel.dayLightSuffix !== "undefined"
+                                 && AppHomeModel.dayLightSuffix === "#GUI_DAY")
+    readonly property color oemText: (typeof HomeThemeHelper !== "undefined"
+                                      && HomeThemeHelper.normalTextColor)
+                                     ? HomeThemeHelper.normalTextColor
+                                     : (day ? "#101418" : "#FFFFFF")
+    // A neutral surface pair for panels that sit on the factory carousel.
+    readonly property color oemSurface: day ? "#F2F3F5" : "#0B0B0B"
+    readonly property color oemSurfaceAlt: day ? "#FFFFFF" : "#1E1E1E"
+    readonly property color oemBorder: day ? "#CBD0D8" : "#333333"
+
     // OEM-backed surfaces: the vendor ConstantModel stays authoritative for the
     // exact shade, but the decision lives here.  The typeof guards keep the
     // component usable in the render harness, where ConstantModel is a stub or

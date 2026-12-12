@@ -36,8 +36,6 @@ Item {
     }
 
     property var pageApps: appsForPage()
-    property bool isDay: (typeof AppHomeModel !== "undefined"
-                          && AppHomeModel.dayLightSuffix === "#GUI_DAY")
 
     // ---- automatic catalogue refresh -------------------------------------------
     // The installer writes apps/apps.json next to this file (same data as the
@@ -99,8 +97,8 @@ Item {
         fontSize: 48
         labelInset: -1
         bg: "transparent"
-        textColor: root.isDay ? "#101418" : theme.textPrimary
-        bgPressed: root.isDay ? "#D9D9D9" : "#3A3A3A"
+        textColor: theme.oemText
+        bgPressed: theme.day ? "#D9D9D9" : "#3A3A3A"
         borderColor: "transparent"
         beepOnClick: true
         onClicked: root.goBack()

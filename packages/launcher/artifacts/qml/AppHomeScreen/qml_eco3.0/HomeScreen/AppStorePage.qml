@@ -213,7 +213,7 @@ Item {
         y: 30
         text: qsTr("App Store")
         fontSize: 39
-        textColor: theme.textPrimary
+        textColor: theme.oemText
     }
     SLabel {
         x: 132
@@ -298,9 +298,9 @@ Item {
             width: list.width
             height: 92
             radius: 12
-            color: theme.cardBg
+            color: theme.oemSurfaceAlt
             border.width: 1
-            border.color: theme.cardBorder
+            border.color: theme.oemBorder
 
             SLabel {
                 x: 28
@@ -308,7 +308,7 @@ Item {
                 width: parent.width - 640
                 text: model.title
                 fontSize: 26
-                textColor: theme.textPrimary
+                textColor: theme.oemText
                 elideText: true
             }
             SLabel {

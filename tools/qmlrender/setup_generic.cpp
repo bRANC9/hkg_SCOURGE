@@ -69,7 +69,10 @@ class Theme : public QObject {
     Q_PROPERTY(QString normalTextColor MEMBER normal CONSTANT)
     Q_PROPERTY(QString disableTextColor MEMBER disabled CONSTANT)
 public:
-    QString normal = "#FFFFFF", disabled = "#777777";
+    // The real HomeThemeHelper flips its text colour with the day/night
+    // setting; the mock follows QMLRENDER_DAY so a day render is readable.
+    QString normal = qEnvironmentVariableIsSet("QMLRENDER_DAY") ? "#101418" : "#FFFFFF",
+            disabled = "#777777";
 };
 
 class Handler : public QObject {
