@@ -214,9 +214,9 @@ STATUS = {
         "index_state": "cached", "detail_id": "wifi",
         "status": {"state": "idle", "package": "", "message": ""},
         "packages": [
-            {"id": "wifi", "page": "WifiPage.qml", "title": "Wi-Fi", "detail": "Client \u00b7 AP \u00b7 CarPlay radio", "version": "2026-12-12", "size": 1234567, "installed": True, "update": False, "installed_version": "2026-12-12", "releases": [{"version": "2026-12-12", "date": "2026-12-12", "size": 1234567, "notes": "Current release: client scan selection and the shared keyboard.", "installed": True}, {"version": "2026-12-01", "date": "2026-12-01", "size": 1111111, "notes": "Previous release before the component-set migration.", "installed": False}]},
-            {"id": "ambient", "title": "Ambient", "detail": "Reactive ambient light", "version": "2026-12-12", "size": 2345678, "installed": False, "update": False, "installed_version": "", "releases": [{"version": "2026-12-12", "date": "2026-12-12", "size": 2345678, "notes": "Initial store release of the luce-based ambient app.", "installed": False}]},
-            {"id": "battery", "title": "Battery", "detail": "EV \u00b7 preconditioning \u00b7 charge door", "version": "2026-12-12", "size": 3456789, "installed": False, "update": True},
+            {"id": "wifi", "page": "WifiPage.qml", "icon": "wifi_icon_n.png", "title": "Wi-Fi", "detail": "Client \u00b7 AP \u00b7 CarPlay radio", "version": "2026-12-12", "size": 1234567, "installed": True, "update": False, "installed_version": "2026-12-12", "releases": [{"version": "2026-12-12", "date": "2026-12-12", "size": 1234567, "notes": "Current release: client scan selection and the shared keyboard.", "installed": True}, {"version": "2026-12-01", "date": "2026-12-01", "size": 1111111, "notes": "Previous release before the component-set migration.", "installed": False}]},
+            {"id": "ambient", "icon": "ambient_icon_n.png", "title": "Ambient", "detail": "Reactive ambient light", "version": "2026-12-12", "size": 2345678, "installed": False, "update": False, "installed_version": "", "releases": [{"version": "2026-12-12", "date": "2026-12-12", "size": 2345678, "notes": "Initial store release of the luce-based ambient app.", "installed": False}]},
+            {"id": "battery", "icon": "battery_icon_n.png", "title": "Battery", "detail": "EV \u00b7 preconditioning \u00b7 charge door", "version": "2026-12-12", "size": 3456789, "installed": False, "update": True},
         ],
     },
     "battery": {
@@ -569,7 +569,8 @@ def render(kind: str, geom, out_dir: Path) -> int:
         status = status_for(kind)
         icons = _prepare_icons(status)
         if icons is not None:
-            for entry in status.get("apps", []):
+            holders = list(status.get("apps", [])) + list(status.get("store", {}).get("packages", []))
+        for entry in holders:
                 url = entry.get("icon", "")
                 base = url.rsplit("/", 1)[-1] if url else ""
                 candidate = icons / base if base else None

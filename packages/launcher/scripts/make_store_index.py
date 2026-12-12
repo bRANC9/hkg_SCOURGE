@@ -95,6 +95,7 @@ def main():
         "title": args.title or pkg.get("title", app.get("title", pid)),
         "detail": args.detail or pkg.get("detail", app.get("detail", "")),
         "page": args.page or pkg.get("page", app.get("page", "")),
+        "icon": pkg.get("icon", app.get("icon", "")),
         "version": latest["version"],
         "url": latest["url"],
         "sha256": latest["sha256"],

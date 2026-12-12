@@ -400,7 +400,7 @@ typedef struct {
 } release_t;
 
 typedef struct {
-    char *id, *title, *detail, *version, *url, *sha256, *page;
+    char *id, *title, *detail, *version, *url, *sha256, *page, *icon;
     long size;
     /* Published releases, newest first; may be empty (top-level fields are
      * the latest-release mirror for older indexes). */
@@ -417,6 +417,7 @@ static void index_free(void)
         free(g_pkgs[i].id); free(g_pkgs[i].title); free(g_pkgs[i].detail);
         free(g_pkgs[i].version); free(g_pkgs[i].url); free(g_pkgs[i].sha256);
         free(g_pkgs[i].page);
+        free(g_pkgs[i].icon);
         for (int j = 0; j < g_pkgs[i].nrels; j++) {
             free(g_pkgs[i].rels[j].version); free(g_pkgs[i].rels[j].date);
             free(g_pkgs[i].rels[j].url); free(g_pkgs[i].rels[j].sha256);
@@ -458,6 +459,7 @@ static int index_load(void)
             pkg.url = json_get_str_span(obj, limit, "url");
             pkg.sha256 = json_get_str_span(obj, limit, "sha256");
             pkg.page = json_get_str_span(obj, limit, "page");
+            pkg.icon = json_get_str_span(obj, limit, "icon");
             pkg.size = json_get_num_span(obj, limit, "size", 0);
             if (!pkg.title) pkg.title = strdup(pkg.id);
             if (!pkg.detail) pkg.detail = strdup("");
@@ -465,6 +467,7 @@ static int index_load(void)
             if (!pkg.url) pkg.url = strdup("");
             if (!pkg.sha256) pkg.sha256 = strdup("");
             if (!pkg.page) pkg.page = strdup("");
+            if (!pkg.icon) pkg.icon = strdup("");
             if (relkey) {
                 const char *rc = strchr(relkey, '[');
                 if (rc) {
@@ -912,6 +915,7 @@ static char *render_list(void)
         fputs("{\"id\":\"", mem); json_escape(mem, p->id);
         fputs("\",\"title\":\"", mem); json_escape(mem, p->title);
         fputs("\",\"page\":\"", mem); json_escape(mem, p->page);
+        fputs("\",\"icon\":\"", mem); json_escape(mem, p->icon);
         fputs("\",\"detail\":\"", mem); json_escape(mem, p->detail);
         fputs("\",\"version\":\"", mem); json_escape(mem, p->version);
         local_t *loc = local_find(p->id);

@@ -133,6 +133,8 @@ Item {
                 "rowState": rowState,
                 "installedVersion": p.installed_version ? p.installed_version : "",
                 "local": p.local === true,
+                "icon": p.icon ? p.icon : "",
+                "latestNotes": (p.releases && p.releases.length) ? (p.releases[0].notes || "") : "",
                 "releases": p.releases ? p.releases : []
             })
         }
@@ -296,25 +298,48 @@ Item {
         model: pkgModel
         delegate: Rectangle {
             width: list.width
-            height: 92
+            height: 100
             radius: 12
             color: theme.oemSurfaceAlt
             border.width: 1
             border.color: theme.oemBorder
 
+            Image {
+                x: 24
+                anchors.verticalCenter: parent.verticalCenter
+                width: 64; height: 64
+                source: model.icon
+                visible: model.icon !== "" && status === Image.Ready
+                smooth: true
+                fillMode: Image.PreserveAspectFit
+            }
+            Rectangle {
+                x: 24
+                anchors.verticalCenter: parent.verticalCenter
+                width: 64; height: 64; radius: 14
+                visible: !(model.icon !== "")
+                color: theme.panelBg
+                border.color: theme.oemBorder
+                SLabel {
+                    anchors.centerIn: parent
+                    text: model.title ? model.title.charAt(0) : "?"
+                    fontSize: 30
+                    textColor: theme.oemText
+                }
+            }
             SLabel {
-                x: 28
+                x: 104
                 y: 12
-                width: parent.width - 640
+                width: parent.width - 716
                 text: model.title
                 fontSize: 26
                 textColor: theme.oemText
                 elideText: true
             }
             SLabel {
-                x: 28
-                y: 52
-                width: parent.width - 640
+                x: 104
+                y: 48
+                width: parent.width - 716
                 text: (model.detail ? model.detail + "  ·  " : "")
                       + (model.version ? "v" + model.version + "  ·  " : "")
                       + model.sizeText
@@ -322,6 +347,15 @@ Item {
                       + (model.local ? "  ·  USB" : "")
                 fontSize: 17
                 textColor: theme.textMuted
+                elideText: true
+            }
+            SLabel {
+                x: 104
+                y: 72
+                width: parent.width - 716
+                text: model.latestNotes !== "" ? ("\u2022 " + model.latestNotes) : ""
+                fontSize: 15
+                textColor: theme.textDim
                 elideText: true
             }
             Row {
