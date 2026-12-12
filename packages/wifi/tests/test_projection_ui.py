@@ -32,9 +32,11 @@ assert 'root.apMethodText()' not in carplay_tab
 
 # The launcher-hosted Wi-Fi page must retain direct mode controls.
 for mode, role in (("carplay", "carplay"), ("aa", "aa")):
-    marker = f'selected: root.apSelected("{role}")'
+    # The mode tile carries its state marker (SCard has no selected slot).
+    marker = f'tileSelected: root.apSelected("{role}")'
     assert marker in wifi, f"missing {role} mode state"
-    button = wifi[wifi.rfind("WifiButton {", 0, wifi.index(marker)):wifi.index(marker)]
+    button = wifi[max(wifi.rfind("WifiButton {", 0, wifi.index(marker)),
+                   wifi.rfind("MouseArea {", 0, wifi.index(marker))):wifi.index(marker)]
     assert "visible: !root.launcherManaged" not in button, f"{role} mode is hidden in launcher"
 assert 'onClicked: root.post("/mode?value=client")' in wifi
 assert 'text: root.modeText()' in wifi

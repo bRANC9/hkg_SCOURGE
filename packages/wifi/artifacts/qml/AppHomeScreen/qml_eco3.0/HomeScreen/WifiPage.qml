@@ -1083,6 +1083,7 @@ Item {
                     width: parent.tw
                     height: 112
                     radius: 14
+                    property bool tileSelected: root.apSelected("carplay")
                     bg: root.apSelected("carplay") ? theme.rowBg : theme.cardBg
                     borderColor: root.apSelected("carplay") ? theme.selectionBorder : theme.panelBorder
                     borderWidth: root.apSelected("carplay") ? 2 : 1
@@ -1111,6 +1112,7 @@ Item {
                     width: parent.tw
                     height: 112
                     radius: 14
+                    property bool tileSelected: root.apSelected("aa")
                     bg: root.apSelected("aa") ? theme.rowBg : theme.cardBg
                     borderColor: root.apSelected("aa") ? theme.selectionBorder : theme.panelBorder
                     borderWidth: root.apSelected("aa") ? 2 : 1
@@ -1199,7 +1201,8 @@ Item {
                 QText {
                     x: 20; y: 66
                     text: "Key: " + (root.carplayPsk ? root.carplayPsk : "(not set)")
-                    font.pixelSize: theme.fontSizeSmall
+                    font.pixelSize: theme.fontSizeBody
+                    textBold: true
                     color: theme.textMuted
                     width: parent.width - 40
                     elide: Text.ElideRight

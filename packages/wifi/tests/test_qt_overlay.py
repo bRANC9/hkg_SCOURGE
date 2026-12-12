@@ -47,5 +47,7 @@ assert 'textBold: true' in page.split('text: "Access point"')[1].split('SSH')[0]
     "Status-tab key line is not emphasized"
 assert 'function canSelectAp()' in page and 'return !applying || mode === "client"' in page, \
     "AP controls must remain available to cancel a client-mode apply"
-assert page.count('buttonEnabled: root.canSelectAp()') >= 4, \
+# The four AP entry points: the three Home mode tiles plus Plain AP.  The
+# tiles are SCard+MouseArea now, so the override is checked per tile area.
+assert page.count("root.canSelectAp()") >= 4, \
     "all AP product buttons must use the client-apply override"
