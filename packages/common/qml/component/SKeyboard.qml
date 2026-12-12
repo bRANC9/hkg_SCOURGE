@@ -37,6 +37,9 @@ Item {
     // internal keypad state
     property bool shiftOn: false
     property bool keySymbols: false
+    // Password reveal: the Show button in the active password field
+    // toggles this; hiding the sheet resets it to masked.
+    property bool revealed: false
 
     Rectangle {
         anchors.fill: parent
@@ -81,13 +84,29 @@ Item {
             }
             SLabel {
                 x: 14; anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - 28
+                width: parent.width - 28 - (showBtn1.visible ? 88 : 0)
                 text: root.text1 !== ""
-                      ? (root.password1 ? new Array(root.text1.length + 1).join("*") : root.text1)
+                      ? (root.password1 && !root.revealed ? new Array(root.text1.length + 1).join("*") : root.text1)
                       : root.placeholder1
                 fontSize: 28
                 textColor: root.text1 !== "" ? theme.textPrimary : theme.textMuted
                 elideText: true
+            }
+            SButton {
+                id: showBtn1
+                visible: root.password1 && root.activeField === 1
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                width: 80; height: 40; radius: 8
+                label: root.revealed ? qsTr("Hide") : qsTr("Show")
+                fontSize: 18
+                labelInset: -1
+                bg: theme.rowBg
+                bgPressed: theme.panelBg
+                borderColor: theme.panelBorder
+                beepOnClick: true
+                onClicked: root.revealed = !root.revealed
             }
         }
         QText {
@@ -113,13 +132,29 @@ Item {
             }
             SLabel {
                 x: 14; anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - 28
+                width: parent.width - 28 - (showBtn2.visible ? 88 : 0)
                 text: root.text2 !== ""
-                      ? (root.password2 ? new Array(root.text2.length + 1).join("*") : root.text2)
+                      ? (root.password2 && !root.revealed ? new Array(root.text2.length + 1).join("*") : root.text2)
                       : root.placeholder2
                 fontSize: 28
                 textColor: root.text2 !== "" ? theme.textPrimary : theme.textMuted
                 elideText: true
+            }
+            SButton {
+                id: showBtn2
+                visible: root.password2 && root.activeField === 2
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                width: 80; height: 40; radius: 8
+                label: root.revealed ? qsTr("Hide") : qsTr("Show")
+                fontSize: 18
+                labelInset: -1
+                bg: theme.rowBg
+                bgPressed: theme.panelBg
+                borderColor: theme.panelBorder
+                beepOnClick: true
+                onClicked: root.revealed = !root.revealed
             }
         }
         SButton {
@@ -132,7 +167,7 @@ Item {
             bgPressed: "#3A3A3A"
             borderColor: theme.panelBorder
             beepOnClick: true
-            onClicked: root.hidePressed()
+            onClicked: { root.revealed = false; root.hidePressed() }
         }
         QText {
             visible: root.hintText !== ""

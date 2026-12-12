@@ -321,6 +321,7 @@ Item {
         if (d.show_keypad !== undefined) showKeypad = d.show_keypad === true
         if (d.networks !== undefined) networks = d.networks
         if (d.manual_ssid !== undefined) manualSsid = "" + d.manual_ssid
+        if (d.manual_psk !== undefined) { manualPsk = "" + d.manual_psk; keypad.activeField = 2 }
         // Show the card when work starts; keep it if the user opened it.
         btDiscoverable = d.bt_discoverable === true
         btPairable = d.bt_pairable === true
