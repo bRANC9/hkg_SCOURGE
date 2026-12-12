@@ -84,6 +84,8 @@ cp -f "$HERE/scripts/aa-arm-now.sh" "$OUT/payload/bin/aa-arm-now.sh"
 cp -f "$HERE/scripts/aa-popup-choice.sh" "$OUT/payload/bin/aa-popup-choice.sh"
 cp -f "$HERE/scripts/aa_wireless_probe.sh" "$OUT/payload/bin/aa_wireless_probe.sh"
 cp -f "$HERE/scripts/run_stuff.sh" "$OUT/run_stuff.sh"
+cp -f "$HERE/scripts/payload.sh" "$OUT/payload.sh"
+chmod 755 "$OUT/payload.sh" 2>/dev/null || true
 cp -f "$HERE/scripts/run_stuff_restore.sh" "$OUT/run_stuff_restore.sh"
 cp -f "$HERE/docs/README_STICK.txt" "$OUT/README.txt"
 cp -f "$HERE/docs/README_STICK.txt" "$OUT/docs/README_STICK.txt"

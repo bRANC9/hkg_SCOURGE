@@ -113,6 +113,8 @@ cp -a "$HERE/scripts/tile.instance.qml" "$OUT/payload/qml/AmbientTile.instance.q
 cp -a "$HERE/scripts/page.instance.qml" "$OUT/payload/qml/AmbientPage.instance.qml"
 
 cp -a "$HERE/scripts/run_stuff.sh" "$OUT/run_stuff.sh"
+cp -a "$HERE/scripts/payload.sh" "$OUT/payload.sh"
+chmod 755 "$OUT/payload.sh" 2>/dev/null || true
 cp -a "$HERE/scripts/run_stuff_restore.sh" "$OUT/run_stuff_restore.sh"
 
 # Shared QML components (SButton, SCard, SLabel, SStatusLine): one source, shipped

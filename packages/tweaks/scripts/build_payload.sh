@@ -108,6 +108,8 @@ cp base/stock/component/QCustomizedMenuListAllowEmpty.qml "$OUT/backup/AppHomeSc
 cp "$ROOTFS/app/share/AppHomeScreen/qml_eco3.0/component/common/Q_ThemeImage.qml" "$OUT/backup/AppHomeScreen/qml_eco3.0/component/common/"
 
 cp scripts/run_stuff.sh "$OUT/run_stuff.sh"
+cp scripts/payload.sh "$OUT/payload.sh"
+chmod 755 "$OUT/payload.sh" 2>/dev/null || true
 cp scripts/run_stuff_restore.sh "$OUT/run_stuff_restore.sh"
 cp scripts/run_stuff_diag.sh "$OUT/run_stuff_diag.sh"
 cp scripts/run_stuff.sh "$OUT/do_stuff.sh"

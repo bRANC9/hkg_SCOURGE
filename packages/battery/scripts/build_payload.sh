@@ -96,6 +96,8 @@ if [ -f "$HELLO_QML" ]; then
 fi
 
 cp -a "$HERE/scripts/run_stuff.sh" "$OUT/run_stuff.sh"
+cp -a "$HERE/scripts/payload.sh" "$OUT/payload.sh"
+chmod 755 "$OUT/payload.sh" 2>/dev/null || true
 cp -a "$HERE/scripts/run_stuff_restore.sh" "$OUT/run_stuff_restore.sh"
 cp -a "$HERE/scripts/run_stuff_diag.sh" "$OUT/run_stuff_diag.sh"
 

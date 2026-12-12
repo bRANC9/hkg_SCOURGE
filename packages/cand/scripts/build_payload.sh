@@ -85,6 +85,8 @@ cp -f "$HERE/artifacts/assets/cand/can_icon_n.png" \
     "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/component/"
 cp -f "$HERE/artifacts/assets/cand/can_icon_n.png" "$OUT/payload/assets/cand/"
 cp -f "$HERE/scripts/run_stuff.sh" "$OUT/run_stuff.sh"
+cp -f "$HERE/scripts/payload.sh" "$OUT/payload.sh"
+chmod 755 "$OUT/payload.sh" 2>/dev/null || true
 cp -f "$HERE/scripts/run_stuff_restore.sh" "$OUT/run_stuff_restore.sh"
 
 ( cd "$OUT" && find payload -type f | LC_ALL=C sort | xargs md5sum > manifest.md5 )

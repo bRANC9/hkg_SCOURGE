@@ -45,6 +45,8 @@ cp -f "$HERE/../common/apps.sh" "$OUT/payload/lib/"
 cp -f "$HERE/../common/components.sh" "$OUT/payload/lib/"
 cp -f "$HERE/../common/install_io.sh" "$OUT/payload/lib/"
 cp -f "$HERE/scripts/run_stuff.sh" "$OUT/run_stuff.sh"
+cp -f "$HERE/scripts/payload.sh" "$OUT/payload.sh"
+chmod 755 "$OUT/payload.sh" 2>/dev/null || true
 cp -f "$HERE/scripts/run_stuff_restore.sh" "$OUT/run_stuff_restore.sh"
 # The card re-ensure step the combo master calls after the last stage.
 cp -f "$HERE/scripts/card.sh" "$OUT/card.sh"
