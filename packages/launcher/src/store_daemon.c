@@ -479,6 +479,10 @@ static int download(const char *url, const char *dst)
     char *args_wg[] = {"wget", "-q", "-O", tmp, (char *)url, NULL};
     int rc = run_quiet(args_bb);
     if (rc != 0) rc = run_quiet(args_wg);
+    if (rc != 0) {
+        char *args_curl[] = {"curl", "-fsSL", "-o", tmp, (char *)url, NULL};
+        rc = run_quiet(args_curl);
+    }
     if (rc != 0) return -1;
     return rename(tmp, dst) == 0 ? 0 : -1;
 }
