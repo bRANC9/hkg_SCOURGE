@@ -294,15 +294,82 @@ static char *json_get_str(const char *from, const char *key)
     return out;
 }
 
-static long json_get_num(const char *from, const char *key, long dflt)
+/* Bounded JSON helpers: values are searched only within [start, end), so a
+ * package's top-level fields never read ahead into its releases array (and
+ * vice versa).  The generator fixes key order, but the bounds keep this
+ * honest for any valid index. */
+static const char *span_key_value(const char *start, const char *end, const char *key)
 {
     char pat[64];
     snprintf(pat, sizeof(pat), "\"%s\"", key);
-    const char *p = strstr(from, pat);
-    if (!p) return dflt;
-    p = strchr(p + strlen(pat), ':');
-    if (!p) return dflt;
-    return atol(p + 1);
+    size_t patlen = strlen(pat);
+    for (const char *p = start; p + patlen <= end; p++) {
+        if (memcmp(p, pat, patlen) != 0) continue;
+        const char *c = p + patlen;
+        while (c < end && *c != ':') c++;
+        if (c >= end) return NULL;
+        c++;
+        while (c < end && (*c == ' ' || *c == '\t')) c++;
+        return c < end ? c : NULL;
+    }
+    return NULL;
+}
+
+static const char *span_key_pos(const char *start, const char *end, const char *key)
+{
+    char pat[64];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    size_t patlen = strlen(pat);
+    for (const char *p = start; p + patlen <= end; p++)
+        if (memcmp(p, pat, patlen) == 0) return p;
+    return NULL;
+}
+
+static char *json_get_str_span(const char *start, const char *end, const char *key)
+{
+    const char *p = span_key_value(start, end, key);
+    if (!p || *p != '"') return NULL;
+    p++;
+    size_t cap = 128, len = 0;
+    char *out = malloc(cap);
+    if (!out) return NULL;
+    while (p < end && *p != '"') {
+        char ch = *p++;
+        if (ch == '\\' && p < end) {
+            char e = *p++;
+            ch = (e == 'n') ? '\n' : (e == 't') ? '\t' : e;
+        }
+        if (len + 2 > cap) { cap *= 2; out = realloc(out, cap); if (!out) return NULL; }
+        out[len++] = ch;
+    }
+    out[len] = 0;
+    return out;
+}
+
+static long json_get_num_span(const char *start, const char *end, const char *key, long dflt)
+{
+    const char *p = span_key_value(start, end, key);
+    if (!p || p >= end) return dflt;
+    return atol(p);
+}
+
+/* Matching closing brace for the '{' at open, skipping string literals. */
+static const char *find_matching_brace(const char *open)
+{
+    int depth = 0;
+    for (const char *p = open; *p; p++) {
+        if (*p == '"') {
+            p++;
+            while (*p && *p != '"') { if (*p == '\\') p++; if (*p) p++; }
+            if (!*p) return NULL;
+        } else if (*p == '{') {
+            depth++;
+        } else if (*p == '}') {
+            depth--;
+            if (depth == 0) return p;
+        }
+    }
+    return NULL;
 }
 
 static void json_escape(FILE *f, const char *s)
@@ -325,8 +392,17 @@ static int valid_id(const char *id)
 
 /* ---- package index ---- */
 typedef struct {
+    char *version, *date, *url, *sha256, *notes;
+    long size;
+} release_t;
+
+typedef struct {
     char *id, *title, *detail, *version, *url, *sha256;
     long size;
+    /* Published releases, newest first; may be empty (top-level fields are
+     * the latest-release mirror for older indexes). */
+    release_t *rels;
+    int nrels;
 } package_t;
 
 static package_t *g_pkgs;
@@ -337,6 +413,12 @@ static void index_free(void)
     for (int i = 0; i < g_npkgs; i++) {
         free(g_pkgs[i].id); free(g_pkgs[i].title); free(g_pkgs[i].detail);
         free(g_pkgs[i].version); free(g_pkgs[i].url); free(g_pkgs[i].sha256);
+        for (int j = 0; j < g_pkgs[i].nrels; j++) {
+            free(g_pkgs[i].rels[j].version); free(g_pkgs[i].rels[j].date);
+            free(g_pkgs[i].rels[j].url); free(g_pkgs[i].rels[j].sha256);
+            free(g_pkgs[i].rels[j].notes);
+        }
+        free(g_pkgs[i].rels);
     }
     free(g_pkgs);
     g_pkgs = NULL;
@@ -355,25 +437,60 @@ static int index_load(void)
     if (!p) { free(text); return -1; }
     p = strchr(p, '[');
     if (!p) { free(text); return -1; }
-    while ((p = strchr(p, '{')) != NULL) {
+    const char *cursor = p + 1;
+    for (;;) {
+        const char *obj = strchr(cursor, '{');
+        const char *obj_end = obj ? find_matching_brace(obj) : NULL;
+        if (!obj || !obj_end) break;
         package_t pkg;
         memset(&pkg, 0, sizeof(pkg));
-        pkg.id = json_get_str(p, "id");
-        if (!pkg.id) { p++; continue; }
-        pkg.title = json_get_str(p, "title");
-        pkg.detail = json_get_str(p, "detail");
-        pkg.version = json_get_str(p, "version");
-        pkg.url = json_get_str(p, "url");
-        pkg.sha256 = json_get_str(p, "sha256");
-        pkg.size = json_get_num(p, "size", 0);
-        if (!pkg.title) pkg.title = strdup(pkg.id);
-        if (!pkg.detail) pkg.detail = strdup("");
-        if (!pkg.version) pkg.version = strdup("");
-        if (!pkg.url) pkg.url = strdup("");
-        if (!pkg.sha256) pkg.sha256 = strdup("");
-        g_pkgs = realloc(g_pkgs, sizeof(package_t) * (g_npkgs + 1));
-        g_pkgs[g_npkgs++] = pkg;
-        p++;
+        const char *relkey = span_key_pos(obj, obj_end, "releases");
+        const char *limit = relkey ? relkey : obj_end;
+        pkg.id = json_get_str_span(obj, limit, "id");
+        if (pkg.id) {
+            pkg.title = json_get_str_span(obj, limit, "title");
+            pkg.detail = json_get_str_span(obj, limit, "detail");
+            pkg.version = json_get_str_span(obj, limit, "version");
+            pkg.url = json_get_str_span(obj, limit, "url");
+            pkg.sha256 = json_get_str_span(obj, limit, "sha256");
+            pkg.size = json_get_num_span(obj, limit, "size", 0);
+            if (!pkg.title) pkg.title = strdup(pkg.id);
+            if (!pkg.detail) pkg.detail = strdup("");
+            if (!pkg.version) pkg.version = strdup("");
+            if (!pkg.url) pkg.url = strdup("");
+            if (!pkg.sha256) pkg.sha256 = strdup("");
+            if (relkey) {
+                const char *rc = strchr(relkey, '[');
+                if (rc) {
+                    rc++;
+                    for (;;) {
+                        const char *robj = strchr(rc, '{');
+                        const char *rend = robj ? find_matching_brace(robj) : NULL;
+                        if (!robj || !rend || rend > obj_end) break;
+                        release_t rel;
+                        memset(&rel, 0, sizeof(rel));
+                        rel.version = json_get_str_span(robj, rend, "version");
+                        if (rel.version) {
+                            rel.date = json_get_str_span(robj, rend, "date");
+                            rel.url = json_get_str_span(robj, rend, "url");
+                            rel.sha256 = json_get_str_span(robj, rend, "sha256");
+                            rel.notes = json_get_str_span(robj, rend, "notes");
+                            rel.size = json_get_num_span(robj, rend, "size", 0);
+                            if (!rel.date) rel.date = strdup("");
+                            if (!rel.url) rel.url = strdup("");
+                            if (!rel.sha256) rel.sha256 = strdup("");
+                            if (!rel.notes) rel.notes = strdup("");
+                            pkg.rels = realloc(pkg.rels, sizeof(release_t) * (pkg.nrels + 1));
+                            pkg.rels[pkg.nrels++] = rel;
+                        }
+                        rc = rend + 1;
+                    }
+                }
+            }
+            g_pkgs = realloc(g_pkgs, sizeof(package_t) * (g_npkgs + 1));
+            g_pkgs[g_npkgs++] = pkg;
+        }
+        cursor = obj_end + 1;
     }
     free(text);
     return g_npkgs;
@@ -532,7 +649,7 @@ static void worker_refresh(void)
     _exit(0);
 }
 
-static void worker_install(const char *id)
+static void worker_install(const char *id, const char *version_req)
 {
     if (index_load() < 0) {
         status_write("error", id, "No app index cached - refresh first");
@@ -544,9 +661,20 @@ static void worker_install(const char *id)
         _exit(0);
     }
     char url[1024], want[65], version[128];
-    snprintf(url, sizeof(url), "%s", pkg->url);
-    snprintf(want, sizeof(want), "%s", pkg->sha256);
-    snprintf(version, sizeof(version), "%s", pkg->version);
+    const char *sel_url = pkg->url, *sel_sha = pkg->sha256, *sel_ver = pkg->version;
+    if (version_req && *version_req) {
+        release_t *rel = NULL;
+        for (int i = 0; i < pkg->nrels; i++)
+            if (!strcmp(pkg->rels[i].version, version_req)) rel = &pkg->rels[i];
+        if (!rel) {
+            status_write("error", id, "Unknown version %s", version_req);
+            _exit(0);
+        }
+        sel_url = rel->url; sel_sha = rel->sha256; sel_ver = rel->version;
+    }
+    snprintf(url, sizeof(url), "%s", sel_url);
+    snprintf(want, sizeof(want), "%s", sel_sha);
+    snprintf(version, sizeof(version), "%s", sel_ver);
 
     char dl_dir[640], app_root[640], inst_dir[640];
     snprintf(dl_dir, sizeof(dl_dir), "%s/dl", g_work);
@@ -643,8 +771,20 @@ static char *render_list(void)
         fputs("\",\"title\":\"", mem); json_escape(mem, p->title);
         fputs("\",\"detail\":\"", mem); json_escape(mem, p->detail);
         fputs("\",\"version\":\"", mem); json_escape(mem, p->version);
-        fprintf(mem, "\",\"size\":%ld,\"installed\":%s,\"update\":%s}",
+        fprintf(mem, "\",\"size\":%ld,\"installed\":%s,\"update\":%s,\"installed_version\":\"",
                 p->size, installed ? "true" : "false", update ? "true" : "false");
+        json_escape(mem, iv ? iv : "");
+        fputs("\",\"releases\":[", mem);
+        for (int j = 0; j < p->nrels; j++) {
+            release_t *r = &p->rels[j];
+            if (j) fputc(',', mem);
+            fputs("{\"version\":\"", mem); json_escape(mem, r->version);
+            fputs("\",\"date\":\"", mem); json_escape(mem, r->date);
+            fputs("\",\"notes\":\"", mem); json_escape(mem, r->notes);
+            fprintf(mem, "\",\"size\":%ld,\"installed\":%s}",
+                    r->size, (iv && !strcmp(iv, r->version)) ? "true" : "false");
+        }
+        fputs("]}", mem);
         free(iv);
     }
     fputs("]}", mem);
@@ -729,6 +869,7 @@ static void handle_client(int fd)
     if (!strcmp(method, "POST") && !strcmp(route, "/store/install")) {
         const char *body = strstr(req, "\r\n\r\n");
         char *id = body ? json_get_str(body, "id") : NULL;
+        char *ver = body ? json_get_str(body, "version") : NULL;
         if (!id || !valid_id(id)) {
             free(id);
             http_write(fd, "400 Bad Request", "{\"ok\":false,\"error\":\"bad id\"}");
@@ -740,10 +881,11 @@ static void handle_client(int fd)
             return;
         }
         pid_t pid = fork();
-        if (pid == 0) worker_install(id);
+        if (pid == 0) worker_install(id, ver);
         char resp[256];
         snprintf(resp, sizeof(resp), "{\"ok\":true,\"state\":\"downloading\",\"package\":\"%s\"}", id);
         free(id);
+        free(ver);
         http_write(fd, pid > 0 ? "200 OK" : "500 Error", resp);
         return;
     }
