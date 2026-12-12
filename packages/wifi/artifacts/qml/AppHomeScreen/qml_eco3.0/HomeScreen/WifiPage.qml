@@ -855,6 +855,34 @@ Item {
             color: theme.textDim
         }
 
+        // At a glance: the live radio mode and whether the daemon answers.
+        // Exit keeps the right edge, so both sit left of it.
+        Rectangle {
+            x: content.width - 470
+            y: 32
+            width: 270
+            height: 44
+            radius: 22
+            color: "transparent"
+            border.width: 2
+            border.color: root.apActive ? theme.ok
+                         : (root.mode === "client" ? theme.stateOn : theme.panelBorder)
+            QText {
+                anchors.centerIn: parent
+                text: root.modeText()
+                font.pixelSize: theme.fontSizeTitle
+                color: theme.textPrimary
+            }
+        }
+        Rectangle {
+            x: content.width - 490
+            y: 48
+            width: 12
+            height: 12
+            radius: 6
+            color: root.serviceOk ? theme.ok : theme.error
+        }
+
         // ---- tabs -----------------------------------------------------
         Row {
             id: tabRow
@@ -863,41 +891,43 @@ Item {
             spacing: 10
 
             // Six tabs end at 780px, leaving room for the shared action row.
+            // Task order: what you do first comes first - see the state,
+            // join a network, run the AP, pair, then the deeper tools.
             WifiButton {
-                width: 110
-                label: "Status"
+                width: 120
+                label: "Home"
                 selected: root.currentTab === 0
                 onClicked: root.currentTab = 0
             }
             WifiButton {
-                width: 110
+                width: 120
                 label: "Client"
                 selected: root.currentTab === 1
                 onClicked: root.currentTab = 1
             }
             WifiButton {
-                width: 150
+                width: 100
+                label: "AP"
+                selected: root.currentTab === 5
+                onClicked: root.currentTab = 5
+            }
+            WifiButton {
+                width: 130
                 label: "CarPlay"
                 selected: root.currentTab === 2
                 onClicked: root.currentTab = 2
             }
             WifiButton {
-                width: 110
+                width: 100
                 label: "SSH"
                 selected: root.currentTab === 3
                 onClicked: root.currentTab = 3
             }
             WifiButton {
-                width: 130
-                label: "AA test"
+                width: 150
+                label: "Diagnostics"
                 selected: root.currentTab === 4
                 onClicked: { root.currentTab = 4; root.aaCheck() }
-            }
-            WifiButton {
-                width: 120
-                label: "AP"
-                selected: root.currentTab === 5
-                onClicked: root.currentTab = 5
             }
         }
 
@@ -920,16 +950,6 @@ Item {
                 label: "Logs"
                 selected: root.showConsole
                 onClicked: root.openConsole()
-            }
-            WifiButton {
-                width: 120
-                label: root.showKeypad ? "Hide keypad" : "Manual join"
-                buttonEnabled: true
-                onClicked: {
-                    root.showKeypad = !root.showKeypad
-                    if (root.showKeypad)
-                        keypad.activeField = root.keyTarget === "psk" ? 2 : 1
-                }
             }
 
         }
@@ -1326,6 +1346,18 @@ Item {
                     label: "Scan"
                     buttonEnabled: root.serviceOk
                     onClicked: root.scan()
+                }
+                // The manual SSID/key entry (shared SKeyboard) is a Client
+                // action: it belongs next to the scan list it complements.
+                WifiButton {
+                    width: 170
+                    label: root.showKeypad ? "Hide keypad" : "Manual join"
+                    buttonEnabled: true
+                    onClicked: {
+                        root.showKeypad = !root.showKeypad
+                        if (root.showKeypad)
+                            keypad.activeField = root.keyTarget === "psk" ? 2 : 1
+                    }
                 }
                 WifiButton {
                     width: 260
@@ -1983,6 +2015,22 @@ Item {
               text: "Daemon logs"
               font.pixelSize: theme.fontSizeButton
               color: theme.textPrimary
+          }
+          SButton {
+              x: consolePanel.width - 130
+              y: 8
+              width: 110
+              height: 40
+              radius: 10
+              fontSize: theme.fontSizeBody
+              label: "Close"
+              labelInset: -1
+              bg: theme.rowBg
+              bgPressed: theme.panelBg
+              borderColor: theme.panelBorder
+              textColor: theme.textPrimary
+              beepOnClick: true
+              onClicked: root.currentTab = 0
           }
           Row {
               x: 16
