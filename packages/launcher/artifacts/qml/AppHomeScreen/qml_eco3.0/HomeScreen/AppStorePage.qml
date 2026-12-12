@@ -7,9 +7,11 @@ import "../component/common"
 import HMIEVENTS 1.0
 
 // App Store page: the release index the store daemon caches lists prebuilt
-// SCOURGE packages (zip + SHA-256); installing downloads, verifies and hands
-// the zip to its own run_stuff.sh on the car.  Nothing is built here - the
-// backend contract is documented in packages/launcher/STORE.md.
+// SCOURGE packages (zip + SHA-256 per release).  Rows carry Install /
+// Details / Uninstall actions; Details opens a panel with every release,
+// its date and change notes, and per-version install buttons.  Searching
+// uses the shared SKeyboard component in single-field mode.  The backend
+// contract is documented in packages/launcher/STORE.md.
 Item {
     id: root
     STheme { id: theme }
@@ -33,8 +35,12 @@ Item {
     property string statusText: ""
     property string indexState: "none"
     property bool refreshAsked: false
-    // Package whose release list is expanded ("" = none).
-    property string expandedId: ""
+    property string searchText: ""
+    property bool searchKb: false
+    property string detailId: ""
+    property var detailPkg: null
+    property string armedId: ""
+    property string openPage: ""
 
     ListModel { id: pkgModel }
 
@@ -99,20 +105,29 @@ Item {
     function applyDoc(doc) {
         if (!doc) return
         indexState = doc.index_state ? doc.index_state : "none"
-        if (doc.expanded_id) expandedId = doc.expanded_id
+        if (doc.detail_id) detailId = doc.detail_id
         var st = doc.status
         busy = !!(st && st.state && st.state !== "idle" && st.state !== "done" && st.state !== "error")
         statusText = st && st.message ? st.message : ""
-        pkgModel.clear()
         var list = doc.packages ? doc.packages : []
+        detailPkg = null
+        for (var k = 0; k < list.length; k++)
+            if (list[k].id === detailId) detailPkg = list[k]
+        var q = searchText.toLowerCase()
+        pkgModel.clear()
         for (var i = 0; i < list.length; i++) {
             var p = list[i]
+            if (q !== "") {
+                var hay = ((p.title || "") + " " + (p.detail || "") + " " + (p.id || "")).toLowerCase()
+                if (hay.indexOf(q) < 0) continue
+            }
             var rowState = p.installed ? "installed" : (p.update ? "update" : "available")
             if (busy && st && st.package === p.id) rowState = "busy"
             pkgModel.append({
                 "pkgId": p.id ? p.id : "",
                 "title": p.title ? p.title : (p.id ? p.id : ""),
                 "detail": p.detail ? p.detail : "",
+                "page": p.page ? p.page : "",
                 "version": p.version ? p.version : "",
                 "sizeText": fmtSize(p.size),
                 "rowState": rowState,
@@ -134,22 +149,24 @@ Item {
         })
     }
 
-    function install(id) {
+    function install(id, version) {
         if (busy || !id) return
         statusText = qsTr("Starting install…")
-        request("POST", "/store/install", JSON.stringify({ "id": id }), function(d, status) {
+        var body = { "id": id }
+        if (version) body.version = version
+        request("POST", "/store/install", JSON.stringify(body), function(d, status) {
             if (!requested) return
             if (!d || !d.ok) statusText = qsTr("Install request failed · HTTP ") + status
             refresh()
         })
     }
 
-    function installVersion(id, version) {
-        if (busy || !id || !version) return
-        statusText = qsTr("Starting install…")
-        request("POST", "/store/install", JSON.stringify({ "id": id, "version": version }), function(d, status) {
+    function uninstall(id) {
+        if (busy || !id) return
+        statusText = qsTr("Starting uninstall…")
+        request("POST", "/store/uninstall", JSON.stringify({ "id": id }), function(d, status) {
             if (!requested) return
-            if (!d || !d.ok) statusText = qsTr("Install request failed · HTTP ") + status
+            if (!d || !d.ok) statusText = qsTr("Uninstall request failed · HTTP ") + status
             refresh()
         })
     }
@@ -164,7 +181,15 @@ Item {
         })
     }
 
+    function openApp(page) {
+        if (!page) return
+        detailId = ""
+        openPage = page
+    }
+
+    onSearchTextChanged: refresh()
     Timer { interval: 2500; repeat: true; running: root.visible; onTriggered: root.refresh() }
+    Timer { id: armTimer; interval: 4000; repeat: false; onTriggered: root.armedId = "" }
 
     SButton {
         x: 24
@@ -217,21 +242,60 @@ Item {
         onClicked: root.refreshIndex()
     }
 
+    // Search field: tap opens the shared keyboard (single-field mode).
+    Rectangle {
+        x: 132
+        y: 118
+        width: root.width - 264 - (root.searchText !== "" ? 190 : 0)
+        height: 56
+        radius: 10
+        color: root.searchKb ? theme.rowBg : theme.panelBg
+        border.color: root.searchKb ? theme.stateOn : theme.panelBorder
+        border.width: 2
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.searchKb = true
+        }
+        SLabel {
+            x: 14
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - 28
+            text: root.searchText !== "" ? root.searchText : qsTr("Search packages…")
+            fontSize: 24
+            textColor: root.searchText !== "" ? theme.textPrimary : theme.textMuted
+            elideText: true
+        }
+    }
+    SButton {
+        visible: root.searchText !== ""
+        x: root.width - 264 - 170
+        y: 118
+        width: 170
+        height: 56
+        radius: 10
+        label: qsTr("Clear")
+        fontSize: 21
+        labelInset: -1
+        bg: theme.rowBg
+        bgPressed: theme.panelBg
+        borderColor: theme.panelBorder
+        textColor: theme.textPrimary
+        beepOnClick: true
+        onClicked: root.searchText = ""
+    }
+
     ListView {
         id: list
         x: 132
-        y: 130
+        y: 190
         width: root.width - 264
-        height: root.height - 210
+        height: root.height - 270
         clip: true
         spacing: 12
         model: pkgModel
         delegate: Rectangle {
-            id: row
-            property bool expanded: root.expandedId === model.pkgId
-            property var releases: model.releases ? model.releases : []
             width: list.width
-            height: expanded ? 92 + releases.length * 76 : 92
+            height: 92
             radius: 12
             color: theme.cardBg
             border.width: 1
@@ -240,7 +304,7 @@ Item {
             SLabel {
                 x: 28
                 y: 12
-                width: parent.width - 320
+                width: parent.width - 640
                 text: model.title
                 fontSize: 26
                 textColor: theme.textPrimary
@@ -249,121 +313,87 @@ Item {
             SLabel {
                 x: 28
                 y: 52
-                width: parent.width - 320
+                width: parent.width - 640
                 text: (model.detail ? model.detail + "  ·  " : "")
                       + (model.version ? "v" + model.version + "  ·  " : "")
                       + model.sizeText
+                      + (model.installedVersion ? "  ·  installed v" + model.installedVersion : "")
                 fontSize: 17
                 textColor: theme.textMuted
                 elideText: true
             }
-            SLabel {
-                visible: row.releases.length > 0
-                anchors.right: parent.right
-                anchors.rightMargin: 228
-                y: 30
-                text: row.expanded ? "-" : "+" 
-                fontSize: 26
-                textColor: theme.textMuted
-            }
-            MouseArea {
-                visible: row.releases.length > 0
-                x: 0; y: 0
-                width: parent.width - 240
-                height: 92
-                onClicked: root.expandedId = row.expanded ? "" : model.pkgId
-            }
-            SLabel {
-                visible: model.rowState === "installed"
-                anchors.right: parent.right
-                anchors.rightMargin: 32
-                y: 32
-                text: qsTr("Installed")
-                fontSize: 21
-                textColor: theme.ok
-            }
-            SButton {
-                visible: model.rowState === "available" || model.rowState === "update"
+            Row {
                 anchors.right: parent.right
                 anchors.rightMargin: 24
-                y: 19
-                width: 190
-                height: 54
-                radius: 10
-                label: model.rowState === "update" ? qsTr("Update") : qsTr("Install")
-                fontSize: 21
-                bg: theme.stateOn
-                bgPressed: theme.okDark
-                borderColor: "transparent"
-                textColor: theme.stateOnText
-                beepOnClick: true
-                enabled: !root.busy
-                onClicked: root.install(model.pkgId)
-            }
-            SLabel {
-                visible: model.rowState === "busy"
-                anchors.right: parent.right
-                anchors.rightMargin: 32
-                y: 32
-                text: qsTr("Working…")
-                fontSize: 21
-                textColor: theme.warn
-            }
-            Column {
-                visible: row.expanded
-                y: 92
-                width: parent.width
-                Repeater {
-                    model: row.releases
-                    delegate: Rectangle {
-                        width: parent.width
-                        height: 76
-                        color: "transparent"
-                        Rectangle { width: parent.width; height: 1; color: theme.cardBorder }
-                        SLabel {
-                            x: 28; y: 10
-                            text: "v" + modelData.version + (modelData.date ? "  ·  " + modelData.date : "")
-                            fontSize: 21
-                            textColor: theme.textPrimary
-                        }
-                        QText {
-                            x: 28; y: 40
-                            width: parent.width - 310
-                            height: 34
-                            text: modelData.notes ? modelData.notes : ""
-                            font.pixelSize: theme.fontSizeSmall
-                            color: theme.textMuted
-                            wrapMode: Text.WordWrap
-                            elide: Text.ElideRight
-                        }
-                        SLabel {
-                            visible: modelData.installed
-                            anchors.right: parent.right
-                            anchors.rightMargin: 32
-                            y: 20
-                            text: qsTr("Installed")
-                            fontSize: 19
-                            textColor: theme.ok
-                        }
-                        SButton {
-                            visible: !modelData.installed
-                            anchors.right: parent.right
-                            anchors.rightMargin: 24
-                            y: 11
-                            width: 190
-                            height: 54
-                            radius: 10
-                            label: model.installedVersion === "" ? qsTr("Install") : qsTr("Update")
-                            fontSize: 21
-                            bg: theme.stateOn
-                            bgPressed: theme.okDark
-                            borderColor: "transparent"
-                            textColor: theme.stateOnText
-                            beepOnClick: true
-                            enabled: !root.busy
-                            onClicked: root.installVersion(model.pkgId, modelData.version)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 10
+                SLabel {
+                    visible: model.rowState === "installed"
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Installed")
+                    fontSize: 21
+                    textColor: theme.ok
+                }
+                SLabel {
+                    visible: model.rowState === "busy"
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Working…")
+                    fontSize: 21
+                    textColor: theme.warn
+                }
+                SButton {
+                    visible: model.installedVersion !== ""
+                    width: 160
+                    height: 54
+                    radius: 10
+                    label: root.armedId === model.pkgId ? qsTr("Sure?") : qsTr("Uninstall")
+                    fontSize: 21
+                    labelInset: -1
+                    bg: root.armedId === model.pkgId ? theme.error : theme.rowBg
+                    bgPressed: theme.panelBg
+                    borderColor: theme.panelBorder
+                    textColor: theme.textPrimary
+                    beepOnClick: true
+                    enabled: !root.busy
+                    onClicked: {
+                        if (root.armedId === model.pkgId) {
+                            root.armedId = ""
+                            root.uninstall(model.pkgId)
+                        } else {
+                            root.armedId = model.pkgId
+                            armTimer.restart()
                         }
                     }
+                }
+                SButton {
+                    width: 150
+                    height: 54
+                    radius: 10
+                    label: qsTr("Details")
+                    fontSize: 21
+                    labelInset: -1
+                    bg: theme.panelBg
+                    bgPressed: theme.rowBg
+                    borderColor: theme.panelBorder
+                    textColor: theme.textPrimary
+                    beepOnClick: true
+                    onClicked: root.detailId = model.pkgId
+                }
+                SButton {
+                    visible: model.rowState === "available" || model.rowState === "update"
+                    width: 170
+                    height: 54
+                    radius: 10
+                    label: model.rowState === "update" ? qsTr("Update") : qsTr("Install")
+                    fontSize: 21
+                    labelInset: -1
+                    bg: theme.stateOn
+                    bgPressed: theme.okDark
+                    borderColor: "transparent"
+                    textColor: theme.stateOnText
+                    beepOnClick: true
+                    enabled: !root.busy
+                    onClicked: root.install(model.pkgId, "")
                 }
             }
         }
@@ -372,7 +402,8 @@ Item {
     SLabel {
         visible: pkgModel.count === 0
         anchors.centerIn: list
-        text: qsTr("No packages in the index yet")
+        text: root.searchText !== "" ? qsTr("No packages match the search")
+                                    : qsTr("No packages in the index yet")
         fontSize: 24
         textColor: theme.textMuted
     }
@@ -384,5 +415,194 @@ Item {
         fontSize: 18
         textColor: theme.textSecondary
         elideText: true
+    }
+
+    // Details dropdown: every release with its changes, per-version install.
+    Item {
+        anchors.fill: parent
+        z: 60
+        visible: root.detailPkg !== null
+        Rectangle {
+            anchors.fill: parent
+            color: "#66000000"
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.detailId = ""
+            }
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 96, 1160)
+            height: Math.min(parent.height - 120, 560)
+            radius: 16
+            color: theme.pageBg
+            border.color: theme.panelBorder
+            border.width: 1
+
+            SLabel {
+                x: 32; y: 24
+                width: parent.width - 220
+                text: root.detailPkg ? root.detailPkg.title : ""
+                fontSize: 32
+                textColor: theme.textPrimary
+                elideText: true
+            }
+            SLabel {
+                x: 32; y: 70
+                width: parent.width - 220
+                text: root.detailPkg
+                      ? ((root.detailPkg.detail || "")
+                         + (root.detailPkg.installed_version
+                            ? "  ·  installed v" + root.detailPkg.installed_version
+                            : "  ·  not installed yet"))
+                      : ""
+                fontSize: 18
+                textColor: theme.textMuted
+                elideText: true
+            }
+            SButton {
+                x: parent.width - 140; y: 24
+                width: 108; height: 52
+                radius: 10
+                label: qsTr("Close")
+                fontSize: 20
+                labelInset: -1
+                bg: theme.panelBg
+                bgPressed: theme.rowBg
+                borderColor: theme.panelBorder
+                textColor: theme.textPrimary
+                beepOnClick: true
+                onClicked: root.detailId = ""
+            }
+            ListView {
+                x: 32; y: 112
+                width: parent.width - 64
+                height: parent.height - 210
+                clip: true
+                spacing: 8
+                model: root.detailPkg ? root.detailPkg.releases : []
+                delegate: Rectangle {
+                    width: parent.width
+                    height: 84
+                    radius: 10
+                    color: theme.cardBg
+                    border.width: 1
+                    border.color: theme.cardBorder
+                    SLabel {
+                        x: 20; y: 12
+                        width: parent.width - 260
+                        text: "v" + modelData.version + (modelData.date ? "  ·  " + modelData.date : "")
+                              + "  ·  " + root.fmtSize(modelData.size)
+                        fontSize: 21
+                        textColor: theme.textPrimary
+                        elideText: true
+                    }
+                    QText {
+                        x: 20; y: 44
+                        width: parent.width - 260
+                        height: 34
+                        text: modelData.notes ? modelData.notes : ""
+                        font.pixelSize: theme.fontSizeSmall
+                        color: theme.textMuted
+                        wrapMode: Text.WordWrap
+                        elide: Text.ElideRight
+                    }
+                    SLabel {
+                        visible: modelData.installed
+                        anchors.right: parent.right
+                        anchors.rightMargin: 32
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Installed")
+                        fontSize: 20
+                        textColor: theme.ok
+                    }
+                    SButton {
+                        visible: !modelData.installed
+                        anchors.right: parent.right
+                        anchors.rightMargin: 20
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 170; height: 52
+                        radius: 10
+                        label: (root.detailPkg && root.detailPkg.installed_version)
+                               ? qsTr("Update") : qsTr("Install")
+                        fontSize: 20
+                        labelInset: -1
+                        bg: theme.stateOn
+                        bgPressed: theme.okDark
+                        borderColor: "transparent"
+                        textColor: theme.stateOnText
+                        beepOnClick: true
+                        enabled: !root.busy
+                        onClicked: root.install(root.detailPkg.id, modelData.version)
+                    }
+                }
+            }
+            SButton {
+                visible: root.detailPkg && root.detailPkg.page && root.detailPkg.installed
+                x: 32
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 24
+                width: 220; height: 58
+                radius: 12
+                label: qsTr("Open app")
+                fontSize: 22
+                labelInset: -1
+                bg: theme.stateOn
+                bgPressed: theme.okDark
+                borderColor: "transparent"
+                textColor: theme.stateOnText
+                beepOnClick: true
+                onClicked: root.openApp(root.detailPkg.page)
+            }
+            SLabel {
+                x: 276
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 36
+                width: parent.width - 308
+                text: qsTr("Older releases stay installable (downgrade).")
+                fontSize: 17
+                textColor: theme.textMuted
+                elideText: true
+            }
+        }
+    }
+
+    // Opened app page (hosted like WifiPage hosts ProjectionPage).
+    Loader {
+        id: appLoader
+        anchors.fill: parent
+        z: 80
+        active: root.openPage !== ""
+        source: root.openPage !== "" ? Qt.resolvedUrl(root.openPage) : ""
+        onLoaded: {
+            if (!item) return
+            if (typeof item.launcherManaged !== "undefined") item.launcherManaged = true
+            if (typeof item.open === "function") item.open()
+        }
+    }
+    Connections {
+        target: appLoader.item
+        ignoreUnknownSignals: true
+        onGoHome: root.openPage = ""
+        onClosed: root.openPage = ""
+    }
+
+    // Search keyboard (shared component, single-field mode).
+    SKeyboard {
+        x: 0
+        y: 150
+        width: root.width
+        height: 470
+        z: 70
+        visible: root.searchKb
+        label1: qsTr("Search")
+        text1: root.searchText
+        placeholder1: qsTr("Package name")
+        enterEnabled: true
+        onKeyPressed: root.searchText = (root.searchText + ch).substring(0, 64)
+        onBackspacePressed: root.searchText = root.searchText.substring(0, Math.max(0, root.searchText.length - 1))
+        onClearPressed: root.searchText = ""
+        onEnterPressed: root.searchKb = false
+        onHidePressed: root.searchKb = false
     }
 }

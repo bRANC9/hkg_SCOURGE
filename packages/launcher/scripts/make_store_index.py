@@ -89,6 +89,7 @@ def main():
         "id": pid,
         "title": pkg.get("title", app.get("title", pid)),
         "detail": pkg.get("detail", app.get("detail", "")),
+        "page": pkg.get("page", app.get("page", "")),
         "version": latest["version"],
         "url": latest["url"],
         "sha256": latest["sha256"],

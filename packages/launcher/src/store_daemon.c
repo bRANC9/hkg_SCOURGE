@@ -397,7 +397,7 @@ typedef struct {
 } release_t;
 
 typedef struct {
-    char *id, *title, *detail, *version, *url, *sha256;
+    char *id, *title, *detail, *version, *url, *sha256, *page;
     long size;
     /* Published releases, newest first; may be empty (top-level fields are
      * the latest-release mirror for older indexes). */
@@ -413,6 +413,7 @@ static void index_free(void)
     for (int i = 0; i < g_npkgs; i++) {
         free(g_pkgs[i].id); free(g_pkgs[i].title); free(g_pkgs[i].detail);
         free(g_pkgs[i].version); free(g_pkgs[i].url); free(g_pkgs[i].sha256);
+        free(g_pkgs[i].page);
         for (int j = 0; j < g_pkgs[i].nrels; j++) {
             free(g_pkgs[i].rels[j].version); free(g_pkgs[i].rels[j].date);
             free(g_pkgs[i].rels[j].url); free(g_pkgs[i].rels[j].sha256);
@@ -453,12 +454,14 @@ static int index_load(void)
             pkg.version = json_get_str_span(obj, limit, "version");
             pkg.url = json_get_str_span(obj, limit, "url");
             pkg.sha256 = json_get_str_span(obj, limit, "sha256");
+            pkg.page = json_get_str_span(obj, limit, "page");
             pkg.size = json_get_num_span(obj, limit, "size", 0);
             if (!pkg.title) pkg.title = strdup(pkg.id);
             if (!pkg.detail) pkg.detail = strdup("");
             if (!pkg.version) pkg.version = strdup("");
             if (!pkg.url) pkg.url = strdup("");
             if (!pkg.sha256) pkg.sha256 = strdup("");
+            if (!pkg.page) pkg.page = strdup("");
             if (relkey) {
                 const char *rc = strchr(relkey, '[');
                 if (rc) {
@@ -559,7 +562,7 @@ static int job_busy(void)
 {
     status_read();
     return !strcmp(g_job_state, "downloading") || !strcmp(g_job_state, "verifying") ||
-           !strcmp(g_job_state, "extracting") || !strcmp(g_job_state, "installing") ||
+           !strcmp(g_job_state, "extracting") || !strcmp(g_job_state, "installing") || !strcmp(g_job_state, "uninstalling") ||
            !strcmp(g_job_state, "refreshing");
 }
 
@@ -736,6 +739,43 @@ static void worker_install(const char *id, const char *version_req)
 }
 
 
+
+/* Uninstall: run the extracted payload's own restore script (the same
+ * run_stuff_restore.sh a USB install would run), then drop the marker and
+ * the extracted tree.  The downloaded zip stays for a fast reinstall. */
+static void worker_uninstall(const char *id)
+{
+    char app_root[640], inst_dir[640];
+    snprintf(app_root, sizeof(app_root), "%s/app/%s", g_work, id);
+    snprintf(inst_dir, sizeof(inst_dir), "%s/installed", g_work);
+    make_dirs(inst_dir);
+    char restore[768];
+    snprintf(restore, sizeof(restore), "%s/run_stuff_restore.sh", app_root);
+    struct stat st;
+    if (stat(restore, &st) != 0) {
+        status_write("error", id, "No extracted payload to uninstall %s", id);
+        _exit(0);
+    }
+    status_write("uninstalling", id, "Uninstalling %s", id);
+    char usb_env[800];
+    snprintf(usb_env, sizeof(usb_env), "USB_DIR=%s", app_root);
+    char *envp[] = {usb_env, "PATH=/bin:/sbin:/usr/bin:/usr/sbin", NULL};
+    char *sh_args[] = {"sh", "./run_stuff_restore.sh", NULL};
+    int rc = fetch_run(sh_args, app_root, envp);
+    char marker[768];
+    installed_marker_path(marker, sizeof(marker), id);
+    if (rc != 0) {
+        status_write("error", id, "Restore failed (rc=%d) for %s", rc, id);
+        _exit(0);
+    }
+    unlink(marker);
+    char rm_cmd[900];
+    snprintf(rm_cmd, sizeof(rm_cmd), "rm -rf %s", app_root);
+    (void)system(rm_cmd);
+    status_write("done", id, "Uninstalled %s", id);
+    _exit(0);
+}
+
 /* ---- tiny HTTP server: GET list/status/health, POST refresh/install ---- */
 static void http_write(int fd, const char *status, const char *body)
 {
@@ -769,6 +809,7 @@ static char *render_list(void)
         if (i) fputc(',', mem);
         fputs("{\"id\":\"", mem); json_escape(mem, p->id);
         fputs("\",\"title\":\"", mem); json_escape(mem, p->title);
+        fputs("\",\"page\":\"", mem); json_escape(mem, p->page);
         fputs("\",\"detail\":\"", mem); json_escape(mem, p->detail);
         fputs("\",\"version\":\"", mem); json_escape(mem, p->version);
         fprintf(mem, "\",\"size\":%ld,\"installed\":%s,\"update\":%s,\"installed_version\":\"",
@@ -864,6 +905,27 @@ static void handle_client(int fd)
         }
         if (fork() == 0) worker_refresh();
         http_write(fd, "200 OK", "{\"ok\":true,\"state\":\"refreshing\"}");
+        return;
+    }
+    if (!strcmp(method, "POST") && !strcmp(route, "/store/uninstall")) {
+        const char *body = strstr(req, "\r\n\r\n");
+        char *id = body ? json_get_str(body, "id") : NULL;
+        if (!id || !valid_id(id)) {
+            free(id);
+            http_write(fd, "400 Bad Request", "{\"ok\":false,\"error\":\"bad id\"}");
+            return;
+        }
+        if (job_busy()) {
+            free(id);
+            http_write(fd, "409 Conflict", "{\"ok\":false,\"error\":\"busy\"}");
+            return;
+        }
+        pid_t pid = fork();
+        if (pid == 0) worker_uninstall(id);
+        char resp[256];
+        snprintf(resp, sizeof(resp), "{\"ok\":true,\"state\":\"uninstalling\",\"package\":\"%s\"}", id);
+        free(id);
+        http_write(fd, pid > 0 ? "200 OK" : "500 Error", resp);
         return;
     }
     if (!strcmp(method, "POST") && !strcmp(route, "/store/install")) {

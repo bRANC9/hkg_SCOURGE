@@ -64,9 +64,14 @@ def main():
                 "#!/bin/sh\n"
                 "printf '%s\\n' > \"$USB_DIR/installed.marker\"\n"
                 "exit 0\n" % marker)
+            (tree / "run_stuff_restore.sh").write_text(
+                "#!/bin/sh\n"
+                "printf 'restored\\n' >> \"$USB_DIR/../uninstall.log\"\n"
+                "exit 0\n")
             zpath = tmp / name
             with zipfile.ZipFile(zpath, "w") as zf:
                 zf.write(tree / "run_stuff.sh", "run_stuff.sh")
+                zf.write(tree / "run_stuff_restore.sh", "run_stuff_restore.sh")
             return zpath
 
         def entry(zpath, version, date, notes):
@@ -144,6 +149,17 @@ def main():
         by_id = {p["id"]: p for p in listing["packages"]}
         assert by_id["demo"]["installed_version"] == "1.0", by_id
         assert [r["installed"] for r in by_id["demo"]["releases"]] == [False, True], by_id
+
+        # Uninstall runs the payload restore script and drops the marker.
+        http("POST", "/store/uninstall", {"id": "demo"})
+        wait_status("done")
+        assert (work / "app/uninstall.log").read_text().strip() == "restored"
+        assert not (work / "installed/demo.version").exists()
+        assert not (work / "app/demo").exists()
+        listing = http("GET", "/store/list")
+        by_id = {p["id"]: p for p in listing["packages"]}
+        assert by_id["demo"]["installed"] is False, by_id
+        assert by_id["demo"]["installed_version"] == "", by_id
 
         http("POST", "/store/install", {"id": "bad"})
         status = wait_status("error")
