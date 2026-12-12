@@ -18,7 +18,51 @@ mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
 : > "$LOG" 2>/dev/null
 log() { echo "$(date -u 2>/dev/null) $*" >> "$LOG" 2>/dev/null; }
 result() { : > "$OUT"; printf '%s ' "$@" >> "$OUT"; printf '\n' >> "$OUT"; }
-fail() { echo "status=FAIL reason=$1" >> "$OUT"; log "FAIL: $1"; exit 1; }
+fail() { echo "status=FAIL reason=$1" >> "$OUT"; log "FAIL: $1"; beep_n 3; exit 1; }
+# Audible progress through the factory micom audio service (same proven
+# pattern as the combo/disclaimer installers): 1 beep = started, 5 beeps =
+# done, 3 beeps = failed.  Non-fatal: quiet where no audio service answers.
+BEEP_DBUS=/rw_data/clean/bin/dbus-send
+beep_init() {
+    [ -x "$BEEP_DBUS" ] && return 0
+    _src=/usr/bin/dbus-send
+    [ -x "$_src" ] || _src=/bin/dbus-send
+    [ -x "$_src" ] || return 1
+    mkdir -p /rw_data/clean/bin 2>/dev/null || return 1
+    rm -f "$BEEP_DBUS" 2>/dev/null || true
+    cp -f "$_src" "$BEEP_DBUS" 2>/dev/null || return 1
+    chmod 755 "$BEEP_DBUS" 2>/dev/null || true
+    chown root:root "$BEEP_DBUS" 2>/dev/null || true
+    _label=$(cat /proc/self/attr/current 2>/dev/null | tr -d '\r\n')
+    [ -n "$_label" ] && chsmack -e "$_label" "$BEEP_DBUS" 2>/dev/null || true
+    [ -x "$BEEP_DBUS" ]
+}
+beep_once() {
+    _b=$BEEP_DBUS
+    [ -x "$_b" ] || _b=/usr/bin/dbus-send
+    [ -x "$_b" ] || return 0
+    "$_b" --system --print-reply --reply-timeout=1000 --dest=com.lge.car.micom \
+        /com/lge/car/micom com.lge.car.micom.audio.SetBeepPlay \
+        array:byte:0x00 >>"$LOG" 2>&1 && return 0
+    sleep 0.3 2>/dev/null || sleep 1
+    "$_b" --system --print-reply --reply-timeout=1000 --dest=com.lge.car.micom \
+        /com/lge/car/micom com.lge.car.micom.audio.SetBeepPlay \
+        array:byte:0x00 >>"$LOG" 2>&1 || true
+}
+beep_n() {
+    _n=$1
+    beep_init 2>/dev/null || true
+    _i=0
+    while [ "$_i" -lt "$_n" ]; do
+        beep_once
+        _i=$((_i + 1))
+        if [ "$_i" -lt "$_n" ]; then
+            sleep 0.5 2>/dev/null || sleep 1
+        fi
+    done
+    return 0
+}
+beep_n 1
 
 [ -d "$PAYLOAD/pkgs" ] || fail clean_payload_missing
 
@@ -65,4 +109,5 @@ sync 2>/dev/null || true
 
 result "status=OK" "cleaned=$cleaned" "log=$LOG"
 log "=== clean done:$cleaned ==="
+beep_n 5
 exit 0

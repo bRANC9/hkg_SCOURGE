@@ -26,7 +26,9 @@ build_pkg() {
     [ -f "$STAGE/$_name/run_stuff_restore.sh" ] || {
         echo "no restore script in $_name payload" >&2; exit 1; }
     mkdir -p "$OUT/payload/pkgs/$_name"
-    cp -a "$STAGE/$_name/." "$OUT/payload/pkgs/$_name/"
+    # Dereference symlinks and drop modes: payloads also land on FAT/exFAT
+    # sticks, which cannot store links or hardlinks (see DEVELOPING notes).
+    cp -rL "$STAGE/$_name/." "$OUT/payload/pkgs/$_name/"
 }
 
 build_pkg launcher sh "$REPO/packages/launcher/scripts/build_payload.sh"
