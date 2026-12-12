@@ -55,21 +55,36 @@ Item {
     property bool traceFollow: true
     // Campaign: walk a labelled checklist during a drive so the recording
     // can be decoded per action afterwards (cand --mode campaign).
+    //
+    // Each step is { label, group }: the group filter picks what you are
+    // testing (one dropdown, e.g. Doors), "Mark" writes a marker for exactly
+    // one step (a single thing measured on its own), "Next" marks the current
+    // step of the filter and moves on.
     property var campaignSteps: [
-        "Start",
-        "Door FL open", "Door FL close",
-        "Door FR open", "Door FR close",
-        "Door RL open", "Door RL close",
-        "Door RR open", "Door RR close",
-        "Trunk open", "Trunk close",
-        "Lights off", "Lights low", "Lights high",
-        "Hazard on", "Hazard off",
-        "Gear R", "Gear N", "Gear D",
-        "Turn left", "Turn right",
-        "Wiper slow", "Wiper fast",
-        "Horn",
-        "End"
+        { label: "Start", group: "Session" },
+        { label: "Door FL open", group: "Doors" }, { label: "Door FL close", group: "Doors" },
+        { label: "Door FR open", group: "Doors" }, { label: "Door FR close", group: "Doors" },
+        { label: "Door RL open", group: "Doors" }, { label: "Door RL close", group: "Doors" },
+        { label: "Door RR open", group: "Doors" }, { label: "Door RR close", group: "Doors" },
+        { label: "Trunk open", group: "Doors" }, { label: "Trunk close", group: "Doors" },
+        { label: "Lights off", group: "Lights" }, { label: "Lights low", group: "Lights" },
+        { label: "Lights high", group: "Lights" }, { label: "Hazard on", group: "Lights" },
+        { label: "Hazard off", group: "Lights" }, { label: "Turn left", group: "Lights" },
+        { label: "Turn right", group: "Lights" },
+        { label: "Ambient on", group: "Ambient" }, { label: "Ambient off", group: "Ambient" },
+        { label: "Ambient bright up", group: "Ambient" }, { label: "Ambient bright down", group: "Ambient" },
+        { label: "Ambient color next", group: "Ambient" },
+        { label: "Gear R", group: "Drive" }, { label: "Gear N", group: "Drive" },
+        { label: "Gear D", group: "Drive" }, { label: "Gear P", group: "Drive" },
+        { label: "Wheel left", group: "Steering" }, { label: "Wheel right", group: "Steering" },
+        { label: "Horn", group: "Steering" },
+        { label: "Wiper slow", group: "Wiper" }, { label: "Wiper fast", group: "Wiper" },
+        { label: "Wiper off", group: "Wiper" },
+        { label: "End", group: "Session" }
     ]
+    property var campaignGroups: ["All", "Doors", "Lights", "Ambient", "Drive", "Steering", "Wiper", "Session"]
+    property int campaignGroup: 0
+    property bool campaignGroupOpen: false
     property int campaignStep: 0
     property var campaignLog: []
     property string campaignError: ""
@@ -248,17 +263,46 @@ Item {
         xhr.send()
     }
 
-    // One tap: mark the current step, then move to the next one.
-    function campaignNext() {
-        if (campaignStep >= campaignSteps.length) return
-        campaignMark(campaignSteps[campaignStep])
-        campaignStep = campaignStep + 1
+    // Steps of the selected group, as rows for the list.
+    function campaignRows() {
+        var g = campaignGroups[campaignGroup]
+        var out = []
+        for (var i = 0; i < campaignSteps.length; i++) {
+            if (g !== "All" && campaignSteps[i].group !== g) continue
+            out.push({ idx: i, label: campaignSteps[i].label, group: campaignSteps[i].group })
+        }
+        return out
     }
 
+    // Position of campaignStep inside the filtered list (-1 when the current
+    // step is not in this group).
+    function campaignPos() {
+        var rows = campaignRows()
+        for (var i = 0; i < rows.length; i++) if (rows[i].idx === campaignStep) return i
+        return -1
+    }
+
+    // One tap: mark the current step, then move to the next one of the group.
+    function campaignNext() {
+        var rows = campaignRows()
+        var pos = campaignPos()
+        if (pos < 0) pos = 0
+        if (pos >= rows.length) return
+        campaignMark(campaignSteps[rows[pos].idx].label)
+        campaignStep = pos + 1 < rows.length ? rows[pos + 1].idx : rows[pos].idx
+    }
+
+    // Mark exactly one step, without moving: a single thing measured alone.
     function campaignPick(i) {
         campaignStep = i
-        campaignMark(campaignSteps[i])
-        campaignStep = i + 1
+        campaignMark(campaignSteps[i].label)
+    }
+
+    function campaignSetGroup(g) {
+        campaignGroup = g
+        campaignGroupOpen = false
+        var rows = campaignRows()
+        if (rows.length) campaignStep = rows[0].idx
     }
 
     function fetchMarkers() {
@@ -812,34 +856,75 @@ Item {
             textColor: theme.textMuted
         }
 
+        // Group dropdown: what you are testing right now (Doors, Lights, …).
+        // One row per step below, so a single thing can be measured alone.
         SButton {
+            id: groupButton
             y: 24
-            width: 260
+            width: 250
             height: 46
             radius: theme.radiusButton
             fontSize: theme.fontSizeBody
-            label: root.campaignStep < root.campaignSteps.length
-                   ? "Next: " + root.campaignSteps[root.campaignStep] : "Checklist done"
+            label: "Group: " + root.campaignGroups[root.campaignGroup] + "  \u25BE"
+            bg: theme.panelBg
+            borderColor: root.campaignGroupOpen ? theme.stateOn : theme.panelBorder
+            beepOnClick: true
+            onClicked: root.campaignGroupOpen = !root.campaignGroupOpen
+        }
+        SButton {
+            x: 262
+            y: 24
+            width: 250
+            height: 46
+            radius: theme.radiusButton
+            fontSize: theme.fontSizeBody
+            label: "Next: " + (root.campaignPos() >= 0
+                                ? root.campaignSteps[root.campaignStep].label : "\u2014")
             selected: true
             beepOnClick: true
-            buttonEnabled: root.campaignStep < root.campaignSteps.length
             onClicked: root.campaignNext()
         }
         SLabel {
-            x: 280
+            x: 524
             y: 36
-            width: parent.width - 292
+            width: parent.width - 536
             text: root.campaignError.length ? root.campaignError
-                  : ("step " + Math.min(root.campaignStep + 1, root.campaignSteps.length)
-                     + "/" + root.campaignSteps.length
+                  : ("step " + (root.campaignPos() + 1) + "/" + root.campaignRows().length
                      + "  \u00b7  " + root.campaignLog.length + " marker(s) recorded")
             fontSize: theme.fontSizeSmall
             textColor: root.campaignError.length ? theme.warn : theme.textDim
             elideText: true
         }
 
+        // The dropdown panel (own list, no QtQuick.Controls dependency).
+        Column {
+            id: groupList
+            visible: root.campaignGroupOpen
+            y: 78
+            width: 250
+            z: 20
+            Repeater {
+                model: root.campaignGroups
+                delegate: SButton {
+                    width: 250
+                    height: 40
+                    radius: 0
+                    fontSize: theme.fontSizeBody
+                    labelInset: -1
+                    label: modelData
+                    selected: index === root.campaignGroup
+                    bg: theme.panelBg
+                    bgSelected: theme.selection
+                    borderColor: theme.panelBorder
+                    beepOnClick: true
+                    onClicked: root.campaignSetGroup(index)
+                }
+            }
+        }
+
         Flickable {
             y: 82
+            visible: !root.campaignGroupOpen
             width: parent.width
             height: parent.height - 92
             clip: true
@@ -847,21 +932,54 @@ Item {
             Column {
                 id: campaignColumn
                 width: campaignView.width - 16
-                spacing: 8
-                Row {
-                    spacing: 8
-                    Repeater {
-                        model: root.campaignSteps
-                        delegate: SButton {
-                            width: 200
+                spacing: 6
+                Repeater {
+                    model: root.campaignRows()
+                    delegate: Row {
+                        property var row: modelData
+                        width: campaignColumn.width
+                        height: 44
+                        spacing: 8
+                        Rectangle {
+                            width: parent.width - 260
                             height: 44
-                            radius: theme.radiusButton
+                            radius: 8
+                            color: row.idx === root.campaignStep ? theme.rowBg : "transparent"
+                            border.width: 1
+                            border.color: row.idx === root.campaignStep ? theme.stateOn : "transparent"
+                            SLabel {
+                                x: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: row.label
+                                fontSize: theme.fontSizeBody
+                                textColor: row.idx === root.campaignStep ? theme.textPrimary : theme.textSecondary
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: root.campaignStep = row.idx
+                            }
+                        }
+                        SButton {
+                            width: 120
+                            height: 44
+                            radius: 8
                             fontSize: theme.fontSizeSmall
-                            label: modelData
-                            selected: index === root.campaignStep
-                            bg: index < root.campaignStep ? theme.okDark : theme.panelBg
+                            label: "Mark"
+                            bg: theme.panelBg
+                            borderColor: theme.panelBorder
                             beepOnClick: true
-                            onClicked: root.campaignPick(index)
+                            onClicked: root.campaignPick(row.idx)
+                        }
+                        SButton {
+                            width: 120
+                            height: 44
+                            radius: 8
+                            fontSize: theme.fontSizeSmall
+                            label: "Mark + next"
+                            bg: theme.panelBg
+                            borderColor: theme.panelBorder
+                            beepOnClick: true
+                            onClicked: { root.campaignStep = row.idx; root.campaignNext() }
                         }
                     }
                 }
