@@ -31,10 +31,16 @@ poll across daemon restarts.
 
 ## Index format (store-index.json)
 
-Published as a release asset next to the package zips.  One entry per
-package; url points at the zip (a whole USB tree: run_stuff.sh at the
-zip root, payload/ below — exactly what build_payload.sh produces),
-sha256 pins its exact bytes:
+Hosted on GitHub Pages from bRANC9/g5w-l-auncher (the launcher + app
+manager source home):
+https://branc9.github.io/g5w-l-auncher-/store-index.json
+The browseable registry page is https://branc9.github.io/g5w-l-auncher-/ .
+One entry per package; url points at the zip (a whole USB tree:
+run_stuff.sh at the zip root, payload/ below — exactly what
+build_payload.sh produces), sha256 pins its exact bytes.  Registering a
+package means publishing its zip, filling sha256/size with
+make_store_index.py and committing the updated index in the g5w repo
+(see its README).
 
     {"packages": [{"id": "wifi", "title": "Wi-Fi", "detail": "...",
                     "version": "2026-12-12",

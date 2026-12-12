@@ -159,7 +159,7 @@ if [ -f "$PAYLOAD/bin/scourge-store-daemon" ]; then
         && store_state=on || log "store: unit copy failed"
     if [ ! -f "$RW_DIR/store.conf" ]; then
         printf '%s\n' "PORT=8097" "WORK_DIR=$RW_DIR/store" \
-            "INDEX_URL=https://github.com/bRANC9/hkg_SCOURGE/releases/latest/download/store-index.json" \
+            "INDEX_URL=https://branc9.github.io/g5w-l-auncher-/store-index.json" \
             > "$RW_DIR/store.conf" 2>/dev/null || true
     fi
     systemctl daemon-reload >/dev/null 2>&1 || true

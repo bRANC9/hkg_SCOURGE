@@ -43,7 +43,7 @@
 #define STORE_CONF_DFLT "/rw_data/launcher/store.conf"
 #define STORE_WORK_DFLT "/rw_data/launcher/store"
 #define STORE_INDEX_URL_DFLT \
-    "https://github.com/bRANC9/hkg_SCOURGE/releases/latest/download/store-index.json"
+    "https://branc9.github.io/g5w-l-auncher-/store-index.json"
 
 static volatile sig_atomic_t g_stop;
 static void on_stop_signal(int sig) { (void)sig; g_stop = 1; }
@@ -666,9 +666,25 @@ static char *render_status(void)
 static void handle_client(int fd)
 {
     char req[16384];
-    ssize_t n = read(fd, req, sizeof(req) - 1);
-    if (n <= 0) return;
-    req[n] = 0;
+    /* Read until the header block and the full Content-Length body have
+     * arrived: headers and body may land in separate packets. */
+    struct timeval tv = {3, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    size_t total = 0;
+    while (total < sizeof(req) - 1) {
+        ssize_t n = read(fd, req + total, sizeof(req) - 1 - total);
+        if (n <= 0) break;
+        total += (size_t)n;
+        req[total] = 0;
+        char *hdr_end = strstr(req, "\r\n\r\n");
+        if (!hdr_end) continue;
+        long clen = 0;
+        char *cl = strstr(req, "Content-Length:");
+        if (cl && cl < hdr_end) clen = atol(cl + strlen("Content-Length:"));
+        if ((size_t)(hdr_end + 4 - req) + (size_t)clen <= total) break;
+    }
+    if (total == 0) return;
+    req[total] = 0;
     char method[16] = "", route[256] = "";
     sscanf(req, "%15s %255s", method, route);
 
