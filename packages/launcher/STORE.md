@@ -91,13 +91,23 @@ zip is the store-v1 release asset for already-running units.  Wi-Fi
 (including its SSH server) ships as the wifi package; Wireless Android
 Auto adds the aa package on top of its AP.
 
-## SINON bootstrap compatibility
+## Bootstrap compatibility (SINON and usb2root)
 
-SINON (lu.cy/sinon) is an alternative jailbreak foundation for the same
-UNECE Gen5W platform: it sets SMACK permissive and runs payload.sh from
-the USB root as root.  Every SCOURGE payload zip therefore also carries
-a payload.sh shim next to run_stuff.sh that delegates to the installer,
-so the same stick works under SINON boot and plain USB install.
+Both alternative jailbreak foundations for the same Gen5W platform run
+an arbitrary root script, and the SCOURGE payload tree plugs into both
+through payload.sh:
+
+- **SINON** (lu.cy/sinon) sets SMACK permissive and runs payload.sh from
+the USB root as root.
+- **usb2root** (CloudPapi/gen5w-s5w_l-usb2root) runs the payload() shell
+  function of an encrypted VarUpgrade as root (AppEngineerMode).  Paste
+  scripts/usb2root-payload.sh into poc.sh, keep the stick plugged in
+  (the vendor automounter mounts it at /media/usb).
+
+The shim finds the tree next to itself, or, when it was copied elsewhere
+(usb2root keeps it in /rw_data/om), the mounted stick, then delegates to
+run_stuff.sh.  The same stick works under either bootstrap and a plain
+USB install.
 
 The store itself does not depend on SINON: the daemon runs the
 extracted tree's run_stuff.sh directly (as root, via systemd), and
