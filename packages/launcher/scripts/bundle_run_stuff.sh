@@ -73,7 +73,12 @@ stage_run() {
     # The tweaks installer insists on running at the SMACK floor label
     # (its own override is the supported path for a privileged context);
     # a combo/USB run normally already is that label.
-    ( cd "$_stage" && USB_DIR=$_stage TWEAKS_SMACK_SELF=_ sh ./run_stuff.sh >> "$LOG" 2>&1 )
+    # A staged package tree may carry a force_menu marker (standalone
+    # tweaks sticks replace the menus).  In a bundle/staged run the live
+    # home screen belongs to the whole unit, so drop it and run as a
+    # subset install: the menu verdict then keeps the launcher card.
+    rm -f "$_stage/force_menu"
+    ( cd "$_stage" && USB_DIR=$_stage SCOURGE_SUBSET_RUN=1 SCOURGE_FACTORY_TILES=1 TWEAKS_SMACK_SELF=_ sh ./run_stuff.sh >> "$LOG" 2>&1 )
     _rc=$?
     cat "$_stage/run_stuff_result.txt" >> "$LOG" 2>/dev/null || true
     rm -rf "$_stage"
@@ -84,6 +89,15 @@ stage_run launcher || fail "stage_launcher"
 log "stage launcher: OK"
 stage_run tweaks || fail "stage_tweaks"
 log "stage tweaks: OK"
+
+# Belt and braces (combo master does the same): if a stage replaced the
+# menu files without the launcher card, re-ensure it from the bundle.
+if ! grep -q SCOURGE_LAUNCHER_CARD_260128 /app/share/AppHomeScreen/qml_eco3.0/HomeScreen/QHMI_HomeScreenMain_Advanced.qml 2>/dev/null; then
+    if [ -f "$PAYLOAD/pkgs/launcher/card.sh" ]; then
+        ( cd "$PAYLOAD/pkgs/launcher" && USB_DIR="$PAYLOAD/pkgs/launcher" sh ./card.sh >> "$LOG" 2>&1 ) \
+            && log "card re-ensured" || log "WARNING: card re-ensure failed"
+    fi
+fi
 
 # Both installers defer the UI restart; do it now so the hub and the
 # Tweaks tile are live without waiting for the next deferred restart.

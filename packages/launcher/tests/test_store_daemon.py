@@ -64,6 +64,12 @@ def main():
                 "#!/bin/sh\n"
                 "printf '%s\\n' > \"$USB_DIR/installed.marker\"\n"
                 "exit 0\n" % marker)
+            (tree / "run_stuff.sh").write_text(
+                "#!/bin/sh\n"
+                "printf '%s\\n' > \"$USB_DIR/installed.marker\"\n"
+                "if [ -f \"$USB_DIR/force_menu\" ]; then echo present >> \"$USB_DIR/installed.marker\"; else echo absent >> \"$USB_DIR/installed.marker\"; fi\n"
+                "exit 0\n" % marker)
+            (tree / "force_menu").write_text("")
             (tree / "run_stuff_restore.sh").write_text(
                 "#!/bin/sh\n"
                 "printf 'restored\\n' >> \"$USB_DIR/../uninstall.log\"\n"
@@ -141,7 +147,7 @@ def main():
         http("POST", "/store/install", {"id": "demo"})
         status = wait_status("done")
         assert status["package"] == "demo", status
-        assert (work / "app/demo/installed.marker").read_text().strip() == "new-marker"
+        assert (work / "app/demo/installed.marker").read_text().splitlines() == ["new-marker", "absent"]
         assert (work / "installed/demo.version").read_text().strip() == "2.0"
         listing = http("GET", "/store/list")
         by_id = {p["id"]: p for p in listing["packages"]}
@@ -153,7 +159,7 @@ def main():
         # An explicit older version installs that release instead.
         http("POST", "/store/install", {"id": "demo", "version": "1.0"})
         wait_status("done")
-        assert (work / "app/demo/installed.marker").read_text().strip() == "old-marker"
+        assert (work / "app/demo/installed.marker").read_text().splitlines() == ["old-marker", "absent"]
         assert (work / "installed/demo.version").read_text().strip() == "1.0"
         listing = http("GET", "/store/list")
         by_id = {p["id"]: p for p in listing["packages"]}
@@ -164,7 +170,7 @@ def main():
         # same way (file:// copy, no index entry needed).
         http("POST", "/store/install", {"id": "local"})
         wait_status("done")
-        assert (work / "app/local/installed.marker").read_text().strip() == "usb-marker"
+        assert (work / "app/local/installed.marker").read_text().splitlines() == ["usb-marker", "absent"]
         listing = http("GET", "/store/list")
         by_id = {p["id"]: p for p in listing["packages"]}
         assert by_id["local"]["installed"] is True, by_id

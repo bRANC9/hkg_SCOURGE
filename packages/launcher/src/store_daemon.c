@@ -820,12 +820,24 @@ static void worker_install(const char *id, const char *version_req)
         status_write("error", id, "Extract failed (unzip rc=%d)", rc);
         _exit(0);
     }
+    /* A staged tree may carry a force_menu marker (standalone sticks
+     * replace the menus).  A store install is a subset install on a unit
+     * that may already carry other packages' blocks - never let a
+     * payload replace the shared home screen wholesale. */
+    {
+        char fm[768];
+        snprintf(fm, sizeof(fm), "%s/force_menu", app_root);
+        unlink(fm);
+    }
     status_write("installing", id, "Installing %s %s", id, version);
     char usb_env[800];
     snprintf(usb_env, sizeof(usb_env), "USB_DIR=%s", app_root);
     /* A store install is a subset install by definition: the unit may
      * already carry other packages' blocks in the shared menu files. */
-    char *envp[] = {usb_env, "SCOURGE_SUBSET_RUN=1", "PATH=/bin:/sbin:/usr/bin:/usr/sbin", NULL};
+    /* FACTORY_TILES=1 (not 0): with tiles off the tweaks installer forces
+     * a stock menu replacement and drops the launcher card; with tiles on
+     * the subset verdict keeps the live menus instead. */
+    char *envp[] = {usb_env, "SCOURGE_SUBSET_RUN=1", "SCOURGE_FACTORY_TILES=1", "PATH=/bin:/sbin:/usr/bin:/usr/sbin", NULL};
     char *sh_args[] = {"sh", "./run_stuff.sh", NULL};
     rc = fetch_run(sh_args, app_root, envp);
     if (rc != 0) {
