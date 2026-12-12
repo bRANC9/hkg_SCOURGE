@@ -1435,170 +1435,207 @@ Item {
             }
         }
 
-          // An overlay, not a tab section: the Client tab is already full, and a
-          // keypad that covers the list while typing is what a phone does too.
+          // Keyboard overlay: a solid bottom sheet over the page.  The
+          // field row sits at the top of the panel so the text being typed
+          // stays readable; the dimmed backdrop closes it on an outside tap.
           Item {
-            x: 0
-            y: 170
-            width: content.width
-            height: 440
-            z: 6
-            visible: root.showKeypad === true
+              id: keypadOverlay
+              x: 0
+              y: 150
+              width: content.width
+              height: 470
+              z: 6
+              visible: root.showKeypad === true
 
-            Rectangle {
-                width: content.width
-                height: 60
-                radius: 12
-                color: "#1B1B1B"
-                QText {
-                    x: 16; anchors.verticalCenter: parent.verticalCenter
-                    text: "Network"; font.pixelSize: 22; color: "#9A9A9A"
-                }
-                Rectangle {
-                    x: 120; y: 10; width: content.width * 0.44; height: 40; radius: 8
-                    color: root.keyTarget === "ssid" ? "#263238" : "#161616"
-                    border.color: root.keyTarget === "ssid" ? "#4FC3F7" : "#333333"
-                    border.width: 2
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: root.keyTarget = "ssid"
-                    }
-                    SLabel {
-                        x: 10; anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 30
-                        text: root.manualSsid !== "" ? root.manualSsid : "tap to type the SSID"
-                        fontSize: 24
-                        textColor: root.manualSsid !== "" ? "#FFFFFF" : "#666666"
-                        elide: Text.ElideRight
-                    }
-                }
-                QText {
-                    x: content.width * 0.56; anchors.verticalCenter: parent.verticalCenter
-                    text: "Key"; font.pixelSize: 22; color: "#9A9A9A"
-                }
-                Rectangle {
-                    x: content.width * 0.62; y: 10; width: content.width * 0.25; height: 40; radius: 8
-                    color: root.keyTarget === "psk" ? "#263238" : "#161616"
-                    border.color: root.keyTarget === "psk" ? "#4FC3F7" : "#333333"
-                    border.width: 2
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: root.keyTarget = "psk"
-                    }
-                    SLabel {
-                        x: 10; anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 20
-                        text: root.manualPsk !== ""
-                              ? new Array(root.manualPsk.length + 1).join("*")
-                              : "(open network if empty)"
-                        fontSize: 24
-                        textColor: root.manualPsk !== "" ? "#FFFFFF" : "#666666"
-                        elide: Text.ElideRight
-                    }
-                }
-                WifiButton {
-                    x: content.width - 140; y: 10; width: 130; height: 40
-                    label: "Join"
-                    buttonEnabled: root.serviceOk && root.manualSsid !== ""
-                    onClicked: root.manualJoin()
-                }
-            }
+              Rectangle {
+                  anchors.fill: parent
+                  color: "#66000000"
+                  MouseArea {
+                      anchors.fill: parent
+                      onClicked: root.showKeypad = false
+                  }
+              }
+              Rectangle {
+                  id: keypadPanel
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  anchors.bottom: parent.bottom
+                  anchors.bottomMargin: 10
+                  width: Math.min(parent.width - 48, 1240)
+                  height: 450
+                  radius: 16
+                  color: "#141414"
+                  border.color: "#333333"
+                  border.width: 1
 
-            // QWERTY, three letter rows plus a control row.  Keys are plain
-            // rectangles: no focus widgets, so nothing can steal the touch.
-            // Nested Repeaters: the inner one must read the OUTER model's string
-              // through a property on the row delegate.  Using modelData inside
-              // the inner delegate drew the inner index instead of a character
-              // (the keypad showed 0 1 2 3 … on the car).
-              Repeater {
-                  model: root.keySymbols
-                         ? ["!@#$%^&*()", "[]{}<>/\\^_\u0060", ":;'\",.?+=~|", "1234567890"]
-                         : ["1234567890.", "qwertyuiop_", "asdfghjkl-", "zxcvbnm"]
-                  delegate: Row {
-                      property string keyRow: modelData
-                      x: 0
-                      y: 72 + index * 52
-                      spacing: 6
-                      Repeater {
-                          model: keyRow.length
-                          delegate: Rectangle {
-                              property string keyChar: keyRow.charAt(index)
-                              width: 60
-                              height: 46
-                              radius: 8
-                            color: "#232323"
-                            QText {
-                                anchors.centerIn: parent
-                                text: root.shiftOn ? keyChar.toUpperCase() : keyChar
-                                  font.pixelSize: 24
-                                  color: "#FFFFFF"
-                              }
-                              MouseArea {
-                                anchors.fill: parent
-                                  onClicked: root.keyAppend(root.shiftOn ? keyChar.toUpperCase() : keyChar)
+                  // Field row: what you type stays visible above the keys.
+                  QText {
+                      x: 24; anchors.verticalCenter: fieldRow.verticalCenter
+                      text: "Network"; font.pixelSize: 22; color: "#9A9A9A"
+                  }
+                  Item {
+                      id: fieldRow
+                      x: 120; y: 16; width: keypadPanel.width - 120; height: 56
+                  }
+                  Rectangle {
+                      x: 120; y: 16; width: keypadPanel.width * 0.42; height: 56; radius: 10
+                      color: root.keyTarget === "ssid" ? "#263238" : "#161616"
+                      border.color: root.keyTarget === "ssid" ? "#4FC3F7" : "#333333"
+                      border.width: 2
+                      MouseArea {
+                          anchors.fill: parent
+                          onClicked: root.keyTarget = "ssid"
+                      }
+                      SLabel {
+                          x: 14; anchors.verticalCenter: parent.verticalCenter
+                          width: parent.width - 28
+                          text: root.manualSsid !== "" ? root.manualSsid : "SSID"
+                          fontSize: 28
+                          textColor: root.manualSsid !== "" ? "#FFFFFF" : "#666666"
+                          elide: Text.ElideRight
+                      }
+                  }
+                  QText {
+                      x: keypadPanel.width * 0.42 + 144; y: 16; height: 56
+                      anchors.verticalCenter: ssidField.verticalCenter
+                      text: "Key"; font.pixelSize: 22; color: "#9A9A9A"
+                  }
+                  Rectangle {
+                      id: ssidField
+                      x: keypadPanel.width * 0.42 + 190; y: 16
+                      width: keypadPanel.width * 0.58 - 310; height: 56; radius: 10
+                      color: root.keyTarget === "psk" ? "#263238" : "#161616"
+                      border.color: root.keyTarget === "psk" ? "#4FC3F7" : "#333333"
+                      border.width: 2
+                      MouseArea {
+                          anchors.fill: parent
+                          onClicked: root.keyTarget = "psk"
+                      }
+                      SLabel {
+                          x: 14; anchors.verticalCenter: parent.verticalCenter
+                          width: parent.width - 28
+                          text: root.manualPsk !== ""
+                                ? new Array(root.manualPsk.length + 1).join("*")
+                                : qsTr("(open network if empty)")
+                          fontSize: 28
+                          textColor: root.manualPsk !== "" ? "#FFFFFF" : "#666666"
+                          elide: Text.ElideRight
+                      }
+                  }
+                  SButton {
+                      x: keypadPanel.width - 104; y: 20; width: 80; height: 48
+                      radius: 10
+                      label: qsTr("Hide")
+                      fontSize: 20
+                      labelInset: -1
+                      bg: "#232323"
+                      bgPressed: "#3A3A3A"
+                      borderColor: "#333333"
+                      beepOnClick: true
+                      onClicked: root.showKeypad = false
+                  }
+                  QText {
+                      x: 24; y: 80
+                      text: root.keyTarget === "psk"
+                            ? "Typing: key (8-63 characters, or the 64 hex digits)"
+                            : "Typing: network name (1-32 bytes)"
+                      font.pixelSize: 18
+                      color: "#7A7A7A"
+                      elide: Text.ElideRight
+                  }
+
+                  // QWERTY letter rows, or the symbol page.  Keys are plain
+                  // rectangles: no focus widgets, so nothing can steal the touch.
+                  // Nested Repeaters: the inner one must read the OUTER model's string
+                  // through a property on the row delegate (see the old keypad note).
+                  Repeater {
+                      model: root.keySymbols
+                             ? ["!@#$%^&*()", "[]{}<>/\\^_\u0060", ":;'\",.?+=~|", "1234567890"]
+                             : ["1234567890.", "qwertyuiop_", "asdfghjkl-", "zxcvbnm"]
+                      delegate: Row {
+                          property string keyRow: modelData
+                          anchors.horizontalCenter: parent.horizontalCenter
+                          y: 108 + index * 66
+                          spacing: 8
+                          Repeater {
+                              model: keyRow.length
+                              delegate: Rectangle {
+                                  property string keyChar: keyRow.charAt(index)
+                                  width: (keypadPanel.width - 48 - (keyRow.length - 1) * 8) / keyRow.length
+                                  height: 58
+                                  radius: 10
+                                  color: "#232323"
+                                  QText {
+                                      anchors.centerIn: parent
+                                      text: root.shiftOn ? keyChar.toUpperCase() : keyChar
+                                      font.pixelSize: 26
+                                      color: "#FFFFFF"
+                                  }
+                                  MouseArea {
+                                      anchors.fill: parent
+                                      onClicked: root.keyAppend(root.shiftOn ? keyChar.toUpperCase() : keyChar)
+                                  }
                               }
                           }
                       }
                   }
-            }
 
-            Row {
-                x: 0
-                y: 300
-                spacing: 6
-                // On-screen keyboard keys built from the shared button component.
-                SButton {
-                    width: 110; height: 46; radius: 8
-                    fontSize: 22
-                    label: root.keySymbols ? "ABC" : "#+="
-                    labelInset: -1
-                    bg: "#232323"
-                    borderWidth: 0
-                    onClicked: root.keySymbols = !root.keySymbols
-                }
-                SButton {
-                    width: 150; height: 46; radius: 8
-                    fontSize: 22
-                    label: "Shift"
-                    labelInset: -1
-                    selected: root.shiftOn
-                    bg: "#232323"
-                    bgSelected: "#0E5C8A"
-                    borderWidth: 0
-                    onClicked: root.shiftOn = !root.shiftOn
-                }
-                SButton {
-                    width: 200; height: 46; radius: 8
-                    fontSize: 22
-                    label: "Space"
-                    labelInset: -1
-                    bg: "#232323"
-                    borderWidth: 0
-                    onClicked: root.keyAppend(" ")
-                }
-                Rectangle {
-                    width: 160; height: 46; radius: 8; color: "#232323"
-                    QText { anchors.centerIn: parent; text: "Delete"; font.pixelSize: 22; color: "#FFFFFF" }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: root.keyBackspace()
-                        onPressAndHold: { root.manualPsk = ""; root.manualSsid = "" }
-                    }
-                }
-                // Kept as a plain QText: converted to SLabel it rendered 276 px
-                  // differently at 1280 (render diff), so the vendor default that
-                  // SLabel does not reproduce applies here.
-                  QText {
-                      x: 540; anchors.verticalCenter: parent.verticalCenter
-                      width: 620
-                    text: root.keyTarget === "psk"
-                            ? "Typing: key (8-63 characters, or the 64 hex digits)"
-                            : "Typing: network name (1-32 bytes)"
-                      font.pixelSize: 20
-                    color: "#7A7A7A"
-                    elide: Text.ElideRight
-                }
-            }
+                  Row {
+                      anchors.horizontalCenter: parent.horizontalCenter
+                      y: 376
+                      spacing: 8
+                      SButton {
+                          width: 150; height: 58; radius: 10
+                          fontSize: 22
+                          label: root.keySymbols ? "ABC" : "#+="
+                          labelInset: -1
+                          bg: "#232323"
+                          borderWidth: 0
+                          onClicked: root.keySymbols = !root.keySymbols
+                      }
+                      SButton {
+                          width: 150; height: 58; radius: 10
+                          fontSize: 22
+                          label: "Shift"
+                          labelInset: -1
+                          selected: root.shiftOn
+                          bg: "#232323"
+                          bgSelected: "#0E5C8A"
+                          borderWidth: 0
+                          onClicked: root.shiftOn = !root.shiftOn
+                      }
+                      SButton {
+                          width: 360; height: 58; radius: 10
+                          fontSize: 22
+                          label: "Space"
+                          labelInset: -1
+                          bg: "#232323"
+                          borderWidth: 0
+                          onClicked: root.keyAppend(" ")
+                      }
+                      Rectangle {
+                          width: 170; height: 58; radius: 10; color: "#232323"
+                          QText { anchors.centerIn: parent; text: "Delete"; font.pixelSize: 22; color: "#FFFFFF" }
+                          MouseArea {
+                              anchors.fill: parent
+                              onClicked: root.keyBackspace()
+                              onPressAndHold: { root.manualPsk = ""; root.manualSsid = "" }
+                          }
+                      }
+                      SButton {
+                          width: 190; height: 58; radius: 10
+                          fontSize: 22
+                          label: qsTr("Enter")
+                          labelInset: -1
+                          bg: "#0E5C8A"
+                          bgPressed: "#0A4A70"
+                          borderWidth: 0
+                          textColor: "#FFFFFF"
+                          beepOnClick: true
+                          enabled: root.manualSsid !== ""
+                          onClicked: root.manualJoin()
+                      }
+                  }
+              }
           }
 
           // ================= SHARED AP ================================
