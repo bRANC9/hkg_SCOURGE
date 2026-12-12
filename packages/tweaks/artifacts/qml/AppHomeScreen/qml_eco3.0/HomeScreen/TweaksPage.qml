@@ -13,6 +13,10 @@ Item {
     visible: false
     z: 100
 
+    // Full-page dark ground (like WifiPage): the header band must not sit
+    // on the host wallpaper, or the light title text vanishes in day theme.
+    Rectangle { anchors.fill: parent; color: theme.pageBg }
+
     signal closed()
     signal goHome()
     // Set by the SCOURGE launcher Loader when it hosts this page.
@@ -264,7 +268,6 @@ Item {
 
     // Factory-style back chevron, same place and weight as the stock Notifications
     // page: thin "<" top-left, closes the overlay exactly like Exit.
-    Rectangle { anchors.fill: parent; color: theme.pageBg }
     Item {
         objectName: "tweaksBack"
         z: 10
