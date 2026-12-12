@@ -249,7 +249,7 @@ STATUS = {
     "cand": {
         # The campaign tab is the one the screenshot documents (tab 4);
         # the other tabs are covered by the Qt tests.
-        "tab": 4,
+        "tab": 0,
         # A canned /can snapshot: the offline harness has no daemon, and the
         # page must still render its tables.  Shape mirrors cand --replay.
         "ok": True, "ts_ms": 460, "stale_ms": 3600000, "iface": "can1",

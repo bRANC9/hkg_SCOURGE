@@ -896,25 +896,37 @@ Item {
             // join a network, then one Setup tab for every AP/product/SSH
             // control (sections inside), and the diagnostics at the end.
             // Six product tabs were one tab of scrolling too many.
-            WifiButton {
+            SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                 width: 120
                 label: "Home"
                 selected: root.currentTab === 0
                 onClicked: root.currentTab = 0
             }
-            WifiButton {
+            SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                 width: 120
                 label: "Client"
                 selected: root.currentTab === 1
                 onClicked: root.currentTab = 1
             }
-            WifiButton {
+            SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                 width: 150
                 label: "Setup"
                 selected: root.currentTab === 2
                 onClicked: root.currentTab = 2
             }
-            WifiButton {
+            SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                 width: 150
                 label: "Diagnostics"
                 selected: root.currentTab === 4
@@ -930,13 +942,19 @@ Item {
             y: 110
             spacing: 8
 
-            WifiButton {
+            SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                 width: 104
                 label: "Import USB"
                 buttonEnabled: root.serviceOk
                 onClicked: root.post("/import")
             }
-            WifiButton {
+            SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                 width: 96
                 label: "Logs"
                 selected: root.showConsole
@@ -1135,21 +1153,30 @@ Item {
                 x: 0
                 y: 276
                 spacing: 10
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 120
                     label: "Plain AP"
                     selected: root.apSelected("plain")
                     buttonEnabled: root.canSelectAp()
                     onClicked: root.startAp("plain")
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 140
                     label: root.btPairable ? "BT pair (on)" : "BT pair"
                     selected: root.btPairable
                     buttonEnabled: root.serviceOk
                     onClicked: root.post(root.btPairable ? "/bt/pair/stop" : "/bt/pair")
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 140
                     label: "Reconnect"
                     // Never gated: this is the recovery tap when the station is
@@ -1157,7 +1184,10 @@ Item {
                     buttonEnabled: true
                     onClicked: root.post("/restart")
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 180
                     label: "Restart daemon"
                     buttonEnabled: true
@@ -1343,7 +1373,10 @@ Item {
                 y: 192
                 spacing: 12
 
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 220
                     label: "Scan"
                     buttonEnabled: root.serviceOk
@@ -1351,7 +1384,10 @@ Item {
                 }
                 // The manual SSID/key entry (shared SKeyboard) is a Client
                 // action: it belongs next to the scan list it complements.
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 170
                     label: root.showKeypad ? "Hide keypad" : "Manual join"
                     buttonEnabled: true
@@ -1361,13 +1397,19 @@ Item {
                             keypad.activeField = root.keyTarget === "psk" ? 2 : 1
                     }
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 260
                     label: "Connect imported"
                     buttonEnabled: root.serviceOk && root.clientSsid !== ""
                     onClicked: root.post("/client/connect")
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 220
                     label: "Disconnect"
                     buttonEnabled: root.serviceOk
@@ -1658,7 +1700,10 @@ Item {
                     color: theme.textPrimary
                     elide: Text.ElideRight
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     x: 24
                     y: 146
                     width: 220
@@ -1732,25 +1777,37 @@ Item {
                 y: 252
                 spacing: 10
 
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 230
                     label: "Start CarPlay AP"
                     buttonEnabled: root.serviceOk
                     onClicked: root.post("/carplay/pair")
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 210
                     label: "Stop CarPlay pairing"
                     buttonEnabled: root.serviceOk && root.apSelected("carplay")
                     onClicked: root.post("/carplay/pair/stop")
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 220
                     label: "Restart CarPlay"
                     buttonEnabled: root.serviceOk && root.apSelected("carplay")
                     onClicked: root.post("/carplay/restart")
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 170
                     label: "Stop CarPlay AP"
                     buttonEnabled: root.serviceOk && root.apSelected("carplay")
@@ -1908,19 +1965,28 @@ Item {
                 y: 192
                 spacing: 12
 
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 260
                     label: "Import SSH keys"
                     buttonEnabled: root.serviceOk
                     onClicked: root.post("/ssh/import")
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 220
                     label: "Restart SSH"
                     buttonEnabled: root.serviceOk
                     onClicked: root.post("/ssh?enabled=1&port=" + root.sshPort)
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 220
                     label: "Stop SSH"
                     buttonEnabled: root.serviceOk
@@ -2033,7 +2099,10 @@ Item {
                     font.pixelSize: 22
                     color: theme.warn
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     x: 24
                     y: 160
                     width: 220
@@ -2112,7 +2181,10 @@ Item {
                 y: 252
                 spacing: 10
 
-                  WifiButton {
+                  SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                       width: 230
                       label: "Phone Projection"
                       buttonEnabled: root.serviceOk
@@ -2121,7 +2193,10 @@ Item {
                         onClicked: QML_Handler.qmlSendEvtKey(
                           HMIEVENTS.EVT_MAIN_LIST_ITEMCLICKED, 502)
                   }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 170
                     label: root.applying && root.mode === "client" ? "Switch to AA AP" : "Start AA AP"
                     selected: root.apSelected("aa")
@@ -2130,7 +2205,10 @@ Item {
                     // supersede a boot-time client join.
                     onClicked: { root.startAp("aa"); root.aaCheck() }
                   }
-                  WifiButton {
+                  SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 170
                     label: "Stop AA AP"
                     buttonEnabled: root.serviceOk && root.apSelected("aa")
@@ -2141,13 +2219,19 @@ Item {
                     // station again".
                     onClicked: { root.post("/ap/stop"); root.aaCheck() }
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 150
                     label: "Re-check"
                     buttonEnabled: true
                     onClicked: root.aaCheck()
                 }
-                WifiButton {
+                SButton {
+                radius: 10
+                height: 54
+                fontSize: 24
                     width: 250
                     label: "Projection diagnostics"
                     buttonEnabled: root.serviceOk
