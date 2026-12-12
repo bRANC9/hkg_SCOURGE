@@ -53,6 +53,26 @@ Item {
     property string unknownError: ""
     property int homeSeqBaseline: -1
     property bool traceFollow: true
+    // Campaign: walk a labelled checklist during a drive so the recording
+    // can be decoded per action afterwards (cand --mode campaign).
+    property var campaignSteps: [
+        "Start",
+        "Door FL open", "Door FL close",
+        "Door FR open", "Door FR close",
+        "Door RL open", "Door RL close",
+        "Door RR open", "Door RR close",
+        "Trunk open", "Trunk close",
+        "Lights off", "Lights low", "Lights high",
+        "Hazard on", "Hazard off",
+        "Gear R", "Gear N", "Gear D",
+        "Turn left", "Turn right",
+        "Wiper slow", "Wiper fast",
+        "Horn",
+        "End"
+    ]
+    property int campaignStep: 0
+    property var campaignLog: []
+    property string campaignError: ""
 
     // The gateway client: HTTP /can, falling back to /rw_data/cand/can.json.
     SCanModel {
@@ -216,6 +236,45 @@ Item {
         xhr.send()
     }
 
+    function campaignMark(label) {
+        var xhr = new XMLHttpRequest()
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState !== XMLHttpRequest.DONE) return
+            if (xhr.status !== 200) { campaignError = "marker failed · HTTP " + xhr.status; return }
+            campaignError = ""
+            fetchMarkers()
+        }
+        xhr.open("GET", base + "/can/marker?label=" + encodeURIComponent(label))
+        xhr.send()
+    }
+
+    // One tap: mark the current step, then move to the next one.
+    function campaignNext() {
+        if (campaignStep >= campaignSteps.length) return
+        campaignMark(campaignSteps[campaignStep])
+        campaignStep = campaignStep + 1
+    }
+
+    function campaignPick(i) {
+        campaignStep = i
+        campaignMark(campaignSteps[i])
+        campaignStep = i + 1
+    }
+
+    function fetchMarkers() {
+        var xhr = new XMLHttpRequest()
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState !== XMLHttpRequest.DONE) return
+            if (xhr.status !== 200 || !xhr.responseText) return
+            try {
+                var d = JSON.parse(xhr.responseText)
+                campaignLog = d.markers ? d.markers : []
+            } catch (e) { }
+        }
+        xhr.open("GET", base + "/can/markers")
+        xhr.send()
+    }
+
     function fetchUnknown() {
         var xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function() {
@@ -343,7 +402,7 @@ Item {
             y: 72
             spacing: theme.gap
             Repeater {
-                model: ["Signals", "Frames", "Trace", "Unknown"]
+                model: ["Signals", "Frames", "Trace", "Unknown", "Campaign"]
                 delegate: SButton {
                     label: modelData
                     width: 150
@@ -357,6 +416,7 @@ Item {
                         if (index === 0) can.refresh()
                         if (index === 2) root.fetchTrace()
                         if (index === 3) root.fetchUnknown()
+                        if (index === 4) root.fetchMarkers()
                     }
                 }
             }
@@ -731,4 +791,96 @@ Item {
             }
         }
     }
+    // ---------------- campaign ----------------
+    SCard {
+        id: campaignView
+        x: 24
+        y: 128
+        width: parent.width - 48
+        height: parent.height - 170
+        radius: theme.radiusCard
+        bg: theme.cardBg
+        borderColor: theme.cardBorder
+        padding: 8
+        visible: root.tab === 4
+
+        SLabel {
+            width: parent.width
+            text: "Walk the checklist during the drive: each tap writes a timestamped marker into the recording, "
+                  + "so afterwards \u201ccand --replay <dump> --mode campaign\u201d prints what each step changed."
+            fontSize: theme.fontSizeSmall
+            textColor: theme.textMuted
+        }
+
+        SButton {
+            y: 24
+            width: 260
+            height: 46
+            radius: theme.radiusButton
+            fontSize: theme.fontSizeBody
+            label: root.campaignStep < root.campaignSteps.length
+                   ? "Next: " + root.campaignSteps[root.campaignStep] : "Checklist done"
+            selected: true
+            beepOnClick: true
+            buttonEnabled: root.campaignStep < root.campaignSteps.length
+            onClicked: root.campaignNext()
+        }
+        SLabel {
+            x: 280
+            y: 36
+            width: parent.width - 292
+            text: root.campaignError.length ? root.campaignError
+                  : ("step " + Math.min(root.campaignStep + 1, root.campaignSteps.length)
+                     + "/" + root.campaignSteps.length
+                     + "  \u00b7  " + root.campaignLog.length + " marker(s) recorded")
+            fontSize: theme.fontSizeSmall
+            textColor: root.campaignError.length ? theme.warn : theme.textDim
+            elideText: true
+        }
+
+        Flickable {
+            y: 82
+            width: parent.width
+            height: parent.height - 92
+            clip: true
+            contentHeight: campaignColumn.height
+            Column {
+                id: campaignColumn
+                width: campaignView.width - 16
+                spacing: 8
+                Row {
+                    spacing: 8
+                    Repeater {
+                        model: root.campaignSteps
+                        delegate: SButton {
+                            width: 200
+                            height: 44
+                            radius: theme.radiusButton
+                            fontSize: theme.fontSizeSmall
+                            label: modelData
+                            selected: index === root.campaignStep
+                            bg: index < root.campaignStep ? theme.okDark : theme.panelBg
+                            beepOnClick: true
+                            onClicked: root.campaignPick(index)
+                        }
+                    }
+                }
+                SLabel {
+                    visible: root.campaignLog.length > 0
+                    text: "Recorded markers (newest last)"
+                    fontSize: theme.fontSizeSmall
+                    textColor: theme.textMuted
+                }
+                Repeater {
+                    model: root.campaignLog
+                    delegate: SLabel {
+                        text: (modelData.ms !== undefined ? "@" + modelData.ms + "  " : "") + modelData.label
+                        fontSize: theme.fontSizeSmall
+                        textColor: theme.textSecondary
+                    }
+                }
+            }
+        }
+    }
+
 }

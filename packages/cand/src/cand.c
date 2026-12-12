@@ -47,6 +47,7 @@
 #include <fcntl.h>
 #include <linux/can.h>
 #include <linux/can/raw.h>
+#include <ctype.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -116,6 +117,13 @@ static unsigned long long g_auto_base;
 static long long g_stale_ms = 2000;
 static int g_bind_errno;
 static const char *g_status_file;
+/* Campaign recording: --record appends every frame to one dump file, and a
+ * marker (from the Campaign page or tools/canmark.sh) is a timestamped
+ * comment line in the same file, so a drive segment is labelled in place. */
+static const char *g_record;
+static char g_marker_file[512];
+static bool g_replaying;
+static FILE *g_record_fp;
 static bool g_verbose;
 static unsigned long long g_unknown_frames;
 
@@ -257,6 +265,11 @@ static void feed_frame(uint32_t id, bool ext, const uint8_t *data, uint8_t dlc,
                        long long ms)
 {
     trace_push(id, ext, data, dlc, ms);
+    if (g_record_fp && !g_replaying) {
+        fprintf(g_record_fp, "@%lld %lX", ms, (unsigned long)id);
+        for (uint8_t i = 0; i < dlc && i < 8; i++) fprintf(g_record_fp, " %02X", data[i]);
+        fputc('\n', g_record_fp);
+    }
     if (!can_id_touch(id, ext, data, dlc, ms)) return;
     if (!can_frame_lookup(id, ext)) g_unknown_frames++;
 }
@@ -591,6 +604,80 @@ static bool query_num(const char *query, const char *name, long long *out)
     return false;
 }
 
+
+/* ---- campaign markers --------------------------------------------------- */
+/* A marker is one line "@<ms> # <label>" in the recording (or the marker
+ * file when nothing is recorded).  The Campaign page sends them as the user
+ * walks through the checklist, so a later "cand --replay <dump> --mode
+ * campaign" can cut the drive into labelled segments. */
+
+static int url_decode(const char *src, char *dst, size_t cap)
+{
+    size_t o = 0;
+    for (size_t i = 0; src[i] && o + 1 < cap; i++) {
+        char c = src[i];
+        if (c == '+') {
+            dst[o++] = ' ';
+        } else if (c == '%' && isxdigit((unsigned char)src[i + 1]) &&
+                   isxdigit((unsigned char)src[i + 2])) {
+            char hex[3] = { src[i + 1], src[i + 2], 0 };
+            dst[o++] = (char)strtol(hex, NULL, 16);
+            i += 2;
+        } else {
+            dst[o++] = c;
+        }
+    }
+    dst[o] = 0;
+    return (int)o;
+}
+
+static void marker_append(const char *label)
+{
+    const char *path = g_marker_file[0] ? g_marker_file : "/rw_data/cand/markers.txt";
+    FILE *f = fopen(path, "a");
+    if (!f) return;
+    fprintf(f, "@%lld # %s\n", now_ms(), label ? label : "");
+    fclose(f);
+    if (g_record_fp) fflush(g_record_fp);
+}
+
+/* The tail of the marker file, newest last, as JSON (for the page). */
+static void markers_json(char *buf, size_t sz)
+{
+    const char *path = g_marker_file[0] ? g_marker_file : "/rw_data/cand/markers.txt";
+    static char ring[24][200];
+    int n = 0;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        char line[200];
+        while (fgets(line, sizeof line, f)) {
+            if (line[0] != '@' || !strchr(line, '#')) continue;
+            snprintf(ring[n % 24], sizeof ring[0], "%s", line);
+            n++;
+        }
+        fclose(f);
+    }
+    size_t o = (size_t)snprintf(buf, sz, "{\"file\":\"%s\",\"markers\":[", path);
+    int shown = n < 24 ? n : 24;
+    for (int i = 0; i < shown; i++) {
+        char *entry = ring[(n - shown + i) % 24];
+        long long ms = atoll(entry + 1);
+        char *hash = strchr(entry, '#');
+        char *lbl = hash ? hash + 1 : entry + strlen(entry);
+        while (*lbl == ' ') lbl++;
+        char *nl = strchr(lbl, '\n');
+        if (nl) *nl = 0;
+        if (i) o += (size_t)snprintf(buf + o, sz - o, ",");
+        o += (size_t)snprintf(buf + o, sz - o, "{\"ms\":%lld,\"label\":\"", ms);
+        for (const char *q = lbl; *q; q++) {
+            if (*q == '"' || *q == '\\') { if (o + 2 < sz) { buf[o++] = '\\'; buf[o++] = *q; } }
+            else if (o + 1 < sz) buf[o++] = *q;
+        }
+        o += (size_t)snprintf(buf + o, sz - o, "\"}");
+    }
+    snprintf(buf + o, sz - o, "]}\n");
+}
+
 static void http_handle(int fd, const char *iface_label)
 {
     char req[2048];
@@ -613,6 +700,15 @@ static void http_handle(int fd, const char *iface_label)
 
     if (!strcmp(method, "POST") && !strcmp(path, "/can/tx")) {
         tx_handle(fd, query);
+    } else if (!strcmp(method, "GET") && !strcmp(path, "/can/marker")) {
+        /* A labelled campaign step: a note in the recording, never a car write. */
+        char label[160] = "";
+        if (query && !strncmp(query, "label=", 6)) url_decode(query + 6, label, sizeof label);
+        marker_append(label);
+        http_reply(fd, 200, "{\"ok\":true}\n");
+    } else if (!strcmp(method, "GET") && !strcmp(path, "/can/markers")) {
+        markers_json(g_body, sizeof g_body);
+        http_reply(fd, 200, g_body);
     } else if (strcmp(method, "GET") != 0) {
         http_reply(fd, 405,
                    "{\"ok\":false,\"error\":\"only GET is served; the one write path "
@@ -916,6 +1012,104 @@ static int replay_file(const char *path)
     return 0;
 }
 
+
+/* ---------------- campaign report ---------------- */
+
+/*
+ * "cand --replay <dump> --mode campaign" cuts a recorded drive into the
+ * segments the Campaign page labelled (marker lines "@<ms> # <label>") and
+ * prints, per segment, the ids seen with their frame count and last payload -
+ * the decode backlog, already grouped by what the user did.
+ */
+typedef struct { uint32_t id; unsigned count; uint8_t dlc; uint8_t data[8]; } camp_id;
+static camp_id g_camp_ids[256];
+static int g_camp_nids;
+static long long g_camp_clock, g_camp_seg_start;
+static char g_camp_label[160];
+static bool g_camp_any;
+
+static void campaign_flush(void)
+{
+    if (!g_camp_any) return;
+    printf("## %s  (%lld ms)\n", g_camp_label, g_camp_clock - g_camp_seg_start);
+    /* most frequent first: that is what a segment is about */
+    for (int a = 0; a < g_camp_nids; a++)
+        for (int b = a + 1; b < g_camp_nids; b++)
+            if (g_camp_ids[b].count > g_camp_ids[a].count) {
+                camp_id tmp = g_camp_ids[a]; g_camp_ids[a] = g_camp_ids[b]; g_camp_ids[b] = tmp;
+            }
+    for (int i = 0; i < g_camp_nids; i++) {
+        printf("   %03X  %5u frames  last", g_camp_ids[i].id, g_camp_ids[i].count);
+        for (int k = 0; k < g_camp_ids[i].dlc && k < 8; k++) printf(" %02X", g_camp_ids[i].data[k]);
+        printf("\n");
+    }
+    printf("\n");
+    g_camp_nids = 0;
+    g_camp_any = false;
+}
+
+static int campaign_report(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        logf_("cand: %s: %s\n", path, strerror(errno));
+        return 2;
+    }
+    char line[512];
+    g_camp_clock = g_camp_seg_start = 0;
+    snprintf(g_camp_label, sizeof g_camp_label, "(before the first marker)");
+    g_camp_nids = 0;
+    g_camp_any = false;
+    while (fgets(line, sizeof line, f)) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        if (line[0] == '@') {
+            char *sp = strchr(line, ' ');
+            long long stamp = strtoll(line + 1, NULL, 10);
+            g_camp_clock = stamp;
+            if (sp && sp[1] == '#') {
+                campaign_flush();
+                char *lbl = sp + 2;
+                while (*lbl == ' ') lbl++;
+                snprintf(g_camp_label, sizeof g_camp_label, "%s", lbl);
+                g_camp_seg_start = stamp;
+                g_camp_any = true;
+                continue;
+            }
+        }
+        char *save = NULL;
+        char *tok = strtok_r(line, " \t", &save);
+        if (!tok) continue;
+        if (tok[0] == '@') {
+            tok = strtok_r(NULL, " \t", &save);
+            if (!tok) continue;
+        }
+        if (tok[0] == '#') continue;
+        unsigned long raw = strtoul(tok, NULL, 16);
+        uint8_t data[8], dlc = 0;
+        while ((tok = strtok_r(NULL, " \t", &save)) && dlc < 8)
+            data[dlc++] = (uint8_t)strtoul(tok, NULL, 16);
+        int slot = -1;
+        for (int i = 0; i < g_camp_nids; i++)
+            if (g_camp_ids[i].id == raw) { slot = i; break; }
+        if (slot < 0 && g_camp_nids < 256) {
+            slot = g_camp_nids++;
+            g_camp_ids[slot].id = (uint32_t)raw;
+            g_camp_ids[slot].count = 0;
+        }
+        if (slot >= 0) {
+            g_camp_ids[slot].count++;
+            g_camp_ids[slot].dlc = dlc;
+            memcpy(g_camp_ids[slot].data, data, dlc);
+        }
+        g_camp_any = true;
+    }
+    g_camp_clock += 1;
+    campaign_flush();
+    fclose(f);
+    return 0;
+}
+
 static void emit_mode(const char *mode, long long at_ms, const char *iface_label)
 {
     long long at = at_ms >= 0 ? at_ms : now_ms();
@@ -934,7 +1128,8 @@ static void usage(const char *argv0)
             "usage: %s [--iface can0[,can1]|auto|none] [--port %d] [--status-file path]\n"
             "          [--stale-ms N] [--allow-tx [--tx-any] [--tx-helper /path/CANService]]\n"
             "          [--iface-up] [--verbose]\n"
-            "       %s --replay <frames.txt> [--at <ms>] [--mode snapshot|ids|schema|trace]\n"
+            "          [--record <dump-file>] [--marker-file <file>]\n"
+            "       %s --replay <frames.txt> [--at <ms>] [--mode snapshot|ids|schema|trace|campaign]\n"
             "       %s --replay <frames.txt> --serve [--port %d]   (no-car simulator)\n"
             "\n"
             "Reads are unfiltered.  Transmit is OFF unless --allow-tx: then only the\n"
@@ -993,6 +1188,10 @@ int main(int argc, char **argv)
             g_tx_enabled = true;
         } else if (!strcmp(argv[i], "--iface-up")) {
             g_iface_up = true;
+        } else if (!strcmp(argv[i], "--record") && i + 1 < argc) {
+            g_record = argv[++i];
+        } else if (!strcmp(argv[i], "--marker-file") && i + 1 < argc) {
+            snprintf(g_marker_file, sizeof g_marker_file, "%s", argv[++i]);
         } else if (!strcmp(argv[i], "--verbose")) {
             g_verbose = true;
         } else {
@@ -1011,6 +1210,17 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
     g_started_ms = now_ms();
 
+    if (g_record) {
+        g_record_fp = fopen(g_record, "a");
+        if (!g_record_fp) {
+            fprintf(stderr, "cand: --record %s: %s\n", g_record, strerror(errno));
+            return 2;
+        }
+        setvbuf(g_record_fp, NULL, _IOLBF, 0);
+        if (!g_marker_file[0]) snprintf(g_marker_file, sizeof g_marker_file, "%s", g_record);
+        logf_("cand: recording frames and markers to %s\n", g_record);
+    }
+
     if (replay) {
         if (serve) {
             /* Simulator mode: a captured dump served on the normal endpoints.
@@ -1021,7 +1231,10 @@ int main(int argc, char **argv)
             iface_arg = "none";
             logf_("cand: serving replay %s on 127.0.0.1:%d\n", replay, g_port);
         }
+        if (!strcmp(mode, "campaign") && !serve) return campaign_report(replay);
+        g_replaying = true;
         int rc = replay_file(replay);
+        g_replaying = false;
         if (rc) return rc;
         if (!serve) {
             emit_mode(mode, at_ms, "replay");
@@ -1138,6 +1351,7 @@ int main(int argc, char **argv)
     }
 
     logf_("cand: stopping\n");
+    if (g_record_fp) { fflush(g_record_fp); fclose(g_record_fp); g_record_fp = NULL; }
     for (int i = 0; i < g_iface_n; i++)
         if (g_iface_fd[i] >= 0) close(g_iface_fd[i]);
     close(srv);
