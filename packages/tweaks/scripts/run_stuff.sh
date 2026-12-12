@@ -274,6 +274,11 @@ if [ -z "$adv_variant" ]; then
         adv_variant="hello"
     elif has_mark "$cur_adv" "TWEAKS_PAYLOAD_260128"; then
         adv_variant="stock"
+    elif has_mark "$cur_adv" "SCOURGE_LAUNCHER_CARD_260128" || has_mark "$cur_adv" "AMBIENT_TILE_V2" || has_mark "$cur_adv" "CAND_CARD_260128"; then
+        # Injected-block home screen (launcher-first / store install):
+        # recognized foreign blocks - the menu verdict below keeps the
+        # live file; tweaks ships no menu tile of its own.
+        adv_variant="stock"
     elif [ "$(md5 "$cur_adv")" = "$(ref_md5 stock_advanced)" ]; then
         adv_variant="stock"
     else

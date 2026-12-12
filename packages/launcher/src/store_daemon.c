@@ -738,15 +738,12 @@ static void worker_refresh(void)
 
 static void worker_install(const char *id, const char *version_req)
 {
-    if (index_load() < 0) {
-        status_write("error", id, "No app index cached - refresh first");
-        _exit(0);
-    }
-    package_t *pkg = index_find(id);
     locals_scan();
     local_t *loc = local_find(id);
+    int have_index = index_load() >= 0;
+    package_t *pkg = have_index ? index_find(id) : NULL;
     if (!pkg && !loc) {
-        status_write("error", id, "Unknown package");
+        status_write("error", id, have_index ? "Unknown package" : "No app index cached - refresh first");
         _exit(0);
     }
     char url[1024], want[65], version[128];
@@ -823,7 +820,9 @@ static void worker_install(const char *id, const char *version_req)
     status_write("installing", id, "Installing %s %s", id, version);
     char usb_env[800];
     snprintf(usb_env, sizeof(usb_env), "USB_DIR=%s", app_root);
-    char *envp[] = {usb_env, "PATH=/bin:/sbin:/usr/bin:/usr/sbin", NULL};
+    /* A store install is a subset install by definition: the unit may
+     * already carry other packages' blocks in the shared menu files. */
+    char *envp[] = {usb_env, "SCOURGE_SUBSET_RUN=1", "PATH=/bin:/sbin:/usr/bin:/usr/sbin", NULL};
     char *sh_args[] = {"sh", "./run_stuff.sh", NULL};
     rc = fetch_run(sh_args, app_root, envp);
     if (rc != 0) {

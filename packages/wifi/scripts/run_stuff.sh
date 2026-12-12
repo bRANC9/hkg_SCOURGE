@@ -900,6 +900,14 @@ else
     cur_md5=$(md5 "$cur_adv")
     if [ "$cur_md5" = "$(ref_md5 stock_advanced)" ]; then
         adv_variant=wifi
+    elif grep -q 'SCOURGE_LAUNCHER_CARD_260128' "$cur_adv" 2>/dev/null || \
+         grep -q 'SCOURGE_APPS_CAROUSEL_260128' "$cur_adv" 2>/dev/null || \
+         grep -q 'AMBIENT_TILE_V2' "$cur_adv" 2>/dev/null || \
+         grep -q 'CAND_CARD_260128' "$cur_adv" 2>/dev/null; then
+        # Injected-block home screen (launcher-first / store install): the
+        # live file carries foreign blocks this bundle cannot re-inject, so
+        # it is recognized here and the menu verdict below keeps it.
+        adv_variant=wifi
     else
         fail "unknown Advanced QML (md5=$cur_md5)"
     fi
