@@ -157,7 +157,7 @@ OVERRIDES = {
              "message": "AP running (static, SSID=SCOURGE-AA, 5745 MHz, DHCP 10.42.0.1 .10-.200)",
              "ap_role_note": "Android Auto AP: app_info=0, no CarPlay IE/iAP2/mDNS, 5 GHz only, no band fallback",
              "ap_fail_reason": "", "ssh_active": True, "ssh_enabled": True,
-             "bt_discoverable": False, "bt_pairable": True, "show_keypad": True,
+             "bt_discoverable": False, "bt_pairable": True, "show_keypad": False,
              "mode": "client", "wlan_on": True, "ip": "192.0.2.50",
              "ssid": "HomeNet", "signal": -55, "carplay_ready": False,
              "carplay_iap2": False, "carplay_mdns": False,
