@@ -78,6 +78,21 @@ elif [ -f "$RW_DIR/backup/wrandr.orig" ]; then
     log "restored wrandr from backup"
 fi
 
+# Restore the fastboot patches (AppLauncher.sh + group config).
+FB_BACKUP="$RW_DIR/backup/fastboot"
+if [ -f "$FB_BACKUP/_app_bin_AppLauncher.sh.orig" ]; then
+    io_ensure_rw >> "$LOG" 2>&1 || true
+    io_copy "$FB_BACKUP/_app_bin_AppLauncher.sh.orig" /app/bin/AppLauncher.sh || fail "cannot restore AppLauncher.sh"
+    chmod 755 /app/bin/AppLauncher.sh 2>/dev/null || true
+    chown 0:0 /app/bin/AppLauncher.sh 2>/dev/null || true
+    log "fastboot: AppLauncher.sh restored"
+fi
+if [ -f "$FB_BACKUP/applaunch-config.json.orig" ]; then
+    io_copy "$FB_BACKUP/applaunch-config.json.orig" /rw_data/applaunch-config.json 2>/dev/null || true
+else
+    rm -f /rw_data/applaunch-config.json 2>/dev/null || true
+fi
+
 # Restore QML from the pre-install backup.
 for f in "$ADV" "$WIDE" "$ALL" "$SETUP" "$CUSTOM" "$THEME"; do
     if [ -f "$LATEST/$f" ]; then
@@ -88,6 +103,21 @@ for f in "$ADV" "$WIDE" "$ALL" "$SETUP" "$CUSTOM" "$THEME"; do
         chown 0:0 "$QML_DIR/$f" 2>/dev/null || true
         [ -n "$label" ] && setfattr -n security.SMACK64 -v "$label" "$QML_DIR/$f" 2>/dev/null || true
         log "restored $f"
+    fi
+done
+
+# Restore the fastboot QML patches from their own backups (the LATEST loop
+# above restores the pre-install state, which may itself already carry a
+# previous fastboot patch; the fastboot backups are the pre-patch originals).
+for _q in "$ADV" "$WIDE"; do
+    _bak="$FB_BACKUP/$(echo "/app/share/AppHomeScreen/qml_eco3.0/$_q" | tr '/' '_').orig"
+    if [ -f "$_bak" ]; then
+        _label=$(getfattr -n security.SMACK64 --only-values "$QML_DIR/$_q" 2>/dev/null || true)
+        io_copy "$_bak" "$QML_DIR/$_q" 2>/dev/null || true
+        chmod 644 "$QML_DIR/$_q" 2>/dev/null || true
+        chown 0:0 "$QML_DIR/$_q" 2>/dev/null || true
+        [ -n "$_label" ] && setfattr -n security.SMACK64 -v "$_label" "$QML_DIR/$_q" 2>/dev/null || true
+        log "fastboot: restored $_q"
     fi
 done
 

@@ -55,6 +55,7 @@ mkdir -p "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps"
 cp "$ROOT/apps/"*.app "$OUT/payload/qml/AppHomeScreen/qml_eco3.0/apps/"
 
 cp src/tweaks_daemon "$OUT/payload/bin/tweaks_daemon"
+cp "$ROOT/artifacts/applaunch-config.json" "$OUT/payload/"
 cp src/wrandr_wrapper "$OUT/payload/bin/wrandr"
 if [ -f src/tweaks_persist ]; then
     cp src/tweaks_persist "$OUT/payload/bin/tweaks_persist"

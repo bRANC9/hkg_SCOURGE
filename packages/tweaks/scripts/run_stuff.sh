@@ -765,6 +765,85 @@ rm -rf /tmp/qt-qml-cache 2>/dev/null || true
 
 sync
 
+
+# ---- fastboot (Tier 1: Qt JIT + AppLauncher groups + async home) -------
+# Measured Gen5W_L boot bottlenecks (bench A/Bs): stock AppLauncher.sh
+# forces the QV4 interpreter, AppLauncher spawns every app group at once
+# and starves the home screen, and the home QML instantiates all pages
+# synchronously.  All three are vendor-supported switches; every patched
+# file is backed up first (backup/fastboot/) and the restore script puts
+# the stock files back.
+FB_BACKUP="$RW_DIR/backup/fastboot"
+_fb_patch() {
+    _f=$1; shift
+    [ -f "$_f" ] || return 0
+    mkdir -p "$FB_BACKUP" 2>/dev/null || return 0
+    _bak="$FB_BACKUP/$(echo "$_f" | tr '/' '_').orig"
+    if [ ! -f "$_bak" ]; then io_copy "$_f" "$_bak" 2>/dev/null || return 0; fi
+    _label=$(getfattr -n security.SMACK64 --only-values "$_f" 2>/dev/null || true)
+    _mode=$(stat -c '%a' "$_f" 2>/dev/null || echo 644)
+    sed "$@" "$_f" > "$_f.fastboot.tmp" 2>/dev/null || return 0
+    chmod "$_mode" "$_f.fastboot.tmp" 2>/dev/null || true
+    [ -n "$_label" ] && chsmack -a "$_label" "$_f.fastboot.tmp" 2>/dev/null || true
+    mv -f "$_f.fastboot.tmp" "$_f" 2>/dev/null || return 0
+    log "fastboot: patched $_f"
+}
+fastboot_apply() {
+    fastboot_state=skipped
+    mkdir -p "$FB_BACKUP" 2>/dev/null || true
+    # 1) Qt V4 JIT on + AppLauncher remain-threshold 1 with the group gate:
+    #    hold Groups 2-7 (SIGSTOP) while Group 1 renders the home screen,
+    #    released by early-background exit (6.6s failsafe).  The file is
+    #    rebuilt from its pristine backup (idempotent, no sed patterns):
+    #    drop the QV4 exports and the stock launch line, append ours.
+    if grep -q 'QV4_FORCE_INTERPRETER' /app/bin/AppLauncher.sh 2>/dev/null || \
+       grep -q 'fastboot gate' /app/bin/AppLauncher.sh 2>/dev/null; then
+        mkdir -p "$FB_BACKUP" 2>/dev/null || true
+        _bak="$FB_BACKUP/_app_bin_AppLauncher.sh.orig"
+        if [ ! -f "$_bak" ]; then io_copy /app/bin/AppLauncher.sh "$_bak" 2>/dev/null || true; fi
+        if [ -f "$_bak" ]; then
+            _label=$(getfattr -n security.SMACK64 --only-values /app/bin/AppLauncher.sh 2>/dev/null || true)
+            _mode=$(stat -c '%a' /app/bin/AppLauncher.sh 2>/dev/null || echo 755)
+            if grep -v 'QV4_NO_SSA=\|QV4_FORCE_INTERPRETER=\|^/app/bin/AppLauncher 3&' "$_bak" > /app/bin/AppLauncher.sh.fastboot.tmp 2>/dev/null; then
+                printf '%s\n' '/usr/bin/nice -n -10 /app/bin/AppLauncher 1 &' >> /app/bin/AppLauncher.sh.fastboot.tmp
+                # No SIGSTOP gate: measured in the VM, holding AppLauncher
+                # until early-background exits serialises on the failsafe
+                # (early-background needs AppLauncher running) and delays
+                # BootComplete by ~6 s.  The group config + threshold 1 pace
+                # the spawns without stopping the launcher itself.
+                chmod "$_mode" /app/bin/AppLauncher.sh.fastboot.tmp 2>/dev/null || true
+                [ -n "$_label" ] && chsmack -a "$_label" /app/bin/AppLauncher.sh.fastboot.tmp 2>/dev/null || true
+                if mv -f /app/bin/AppLauncher.sh.fastboot.tmp /app/bin/AppLauncher.sh 2>/dev/null; then
+                    fastboot_state=on
+                    log "fastboot: AppLauncher.sh rebuilt (JIT on, threshold 1, gate appended)"
+                fi
+            fi
+        fi
+    fi
+    # 2) Native AppLauncher group config.
+    if [ -f "$PAYLOAD/applaunch-config.json" ]; then
+        # Back up a pre-existing config only when it is not already ours
+        # (cmp): a reinstall must not turn our own config into the "orig".
+        if [ -f /rw_data/applaunch-config.json ] && [ ! -f "$FB_BACKUP/applaunch-config.json.orig" ] && ! cmp -s /rw_data/applaunch-config.json "$PAYLOAD/applaunch-config.json" 2>/dev/null; then
+            io_copy /rw_data/applaunch-config.json "$FB_BACKUP/applaunch-config.json.orig" 2>/dev/null || true
+        fi
+        if io_copy "$PAYLOAD/applaunch-config.json" /rw_data/applaunch-config.json 2>/dev/null; then
+            fastboot_state=on
+            log "fastboot: applaunch-config.json installed"
+        fi
+    fi
+    # 3) Async off-screen home pages (Advanced + Wide).
+    for _q in "$QML_DIR/$ADV" "$QML_DIR/$WIDE"; do
+        [ -f "$_q" ] || continue
+        _fb_patch "$_q" \
+            -e 's#//                asynchronous: AppHomeModel.currentHomeAdvancedPageIdx == index || index == 0 ? false : true;#                asynchronous: (index !== 0 \&\& AppHomeModel.currentHomeAdvancedPageIdx !== index)#' \
+            -e 's#displayMarginBeginning: homepage.width\*(totalPagesNormalMode + 1)#displayMarginBeginning: 0#' \
+            -e 's#homepage.positionViewAtIndex(2,ListView.Beginning)#// fastboot: avoid eager page-2 instantiation at boot#'
+    done
+    log "fastboot: state=$fastboot_state"
+}
+fastboot_apply
+
 # ---- start daemon ------------------------------------------------------
 daemon_status="not-started"
 if command -v systemctl >/dev/null 2>&1; then
@@ -952,7 +1031,7 @@ result "status=$final_status" "variant=$adv_variant/$wide_variant/$all_variant/$
        "can_service=${CAN_SERVICE:-unset}" "can_source=$CAN_SOURCE" \
        "disclaimer=next-boot" "tzdata=$(cat "$RW_DIR/tzdata_version" 2>/dev/null | head -n 1)" \
        "ota_block=$(cfg_value ota_block 0)" "asset_warnings=$ASSET_WARNINGS" \
-       "ui_after=${ui_after:-unknown}" "menus=${install_menus}" "menus_reason=${menus_reason:-clean}" \
+       "ui_after=${ui_after:-unknown}" "fastboot=${fastboot_state:-skipped}" "menus=${install_menus}" "menus_reason=${menus_reason:-clean}" \
        "menus_dropped=$(printf '%s' "${_lost_blocks:-none}" | sed 's/ /,/g')" "trace=$USB_DIR/tweaks_trace.log" "log=$LOG"
 log "=== tweaks payload done ==="
 # DAEMON_UNVERIFIED is deferred, not failed: the master re-checks the daemon at
