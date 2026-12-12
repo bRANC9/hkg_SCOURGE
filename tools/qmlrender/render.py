@@ -167,7 +167,8 @@ OVERRIDES = {
              "imported": False, "imported_from": "", "client_ssid": "",
              "carplay_ssid": "SCOURGE-CP", "carplay_psk": "",
              "carplay_psk_set": False, "carplay_band": 5, "carplay_channel": 149,
-             "carplay_btaddr": "", "carplay_id": ""},
+             "carplay_btaddr": "", "carplay_id": "", "manual_ssid": "HomeNet",
+             "networks": [{"ssid": "HomeNet", "security": "WPA2", "band": "5", "channel": 36, "signal": -52}, {"ssid": "CafeNet", "security": "open", "band": "2.4", "channel": 6, "signal": -70}]},
 }
 
 

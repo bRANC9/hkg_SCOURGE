@@ -318,6 +318,8 @@ Item {
         daemonMessage = d.message
         if (d.applying !== undefined) applying = d.applying === true
         if (d.show_keypad !== undefined) showKeypad = d.show_keypad === true
+        if (d.networks !== undefined) networks = d.networks
+        if (d.manual_ssid !== undefined) manualSsid = "" + d.manual_ssid
         // Show the card when work starts; keep it if the user opened it.
         btDiscoverable = d.bt_discoverable === true
         btPairable = d.bt_pairable === true
@@ -1372,7 +1374,9 @@ Item {
                     delegate: Rectangle {
                       width: parent.width - 24
                       height: 44
-                      color: "transparent"
+                      radius: 8
+                      color: (root.manualSsid !== "" && root.manualSsid === modelData.ssid)
+                             ? "#263238" : "transparent"
                       SLabel {
                           x: 8
                           anchors.verticalCenter: parent.verticalCenter
@@ -1418,6 +1422,16 @@ Item {
                                          : (modelData.signal || -99) >= -75 ? "ok" : "weak")
                           font.pixelSize: 22
                           color: (modelData.signal || -99) >= -70 ? "#8BC34A" : "#FFB300"
+                      }
+                        // Selecting a scanned network fills the SSID field;
+                      // the keypad opens on the key field for its password.
+                      MouseArea {
+                          anchors.fill: parent
+                          onClicked: {
+                              root.manualSsid = modelData.ssid ? modelData.ssid : ""
+                              root.keyTarget = "psk"
+                              root.showKeypad = true
+                          }
                       }
                   }
                 }
