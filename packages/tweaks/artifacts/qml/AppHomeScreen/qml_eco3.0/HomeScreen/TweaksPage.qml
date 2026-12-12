@@ -264,6 +264,7 @@ Item {
 
     // Factory-style back chevron, same place and weight as the stock Notifications
     // page: thin "<" top-left, closes the overlay exactly like Exit.
+    Rectangle { anchors.fill: parent; color: theme.pageBg }
     Item {
         objectName: "tweaksBack"
         z: 10
@@ -324,7 +325,7 @@ Item {
 
         QText {
             id: subtitle
-            x: 74
+            x: 132
             y: 50
             text: "Night mode, startup, time and update controls"
             font.pixelSize: theme.fontSizeBody
@@ -345,393 +346,365 @@ Item {
             }
         }
 
-        // ---- Left column: night mode fixes -----------------------------
+        // ---- Left column: night mode (one grouped card) ------
         SCard {
-            id: clusterCard
-            x: 0
-            y: 78
-            width: 570
-            height: 120
-            radius: 14
-            bg: theme.cardBg
-            borderColor: root.clusterFix ? theme.okDark : theme.panelBorder
-            borderWidth: 1
-
-            QText {
-                x: 20
-                y: 12
-                text: "Cluster night mode"
-                font.pixelSize: theme.fontSizeLarge
-                textBold: true
-                color: theme.textPrimary
-            }
-
-            QText {
-                x: 20
-                y: 44
-                width: 380
-                text: "Keeps the cluster amber while CarPlay or Android Auto is on, via the vehicle's own blue-light CAN signal."
-                font.pixelSize: theme.fontSizeSmall
-                color: theme.textDim
-                wrapMode: Text.WordWrap
-            }
-
-            QText {
-                x: 20
-                y: 94
-                width: 390
-                text: root.clusterFix
-                      ? (root.filterActive
-                         ? (root.clusterApplied ? "Active \u00b7 " + root.warmthText() : "Waiting for cluster gamma")
-                         : "Enabled \u00b7 " + root.warmthText())
-                      : "Off \u00b7 stock behaviour"
-                font.pixelSize: theme.fontSizeStatus
-                color: root.clusterFix ? theme.ok : theme.textMuted
-                elide: Text.ElideRight
-            }
-
-            TweaksSwitch {
-                anchors.right: parent.right
-                anchors.rightMargin: 22
-                anchors.verticalCenter: parent.verticalCenter
-                checked: root.clusterFix
-                switchEnabled: root.serviceOk
-                onToggled: root.setClusterFix(!root.clusterFix)
-            }
-        }
-
-        SCard {
-            id: infotainmentCard
-            x: 0
-            y: 226
-            width: 570
-            height: 120
-            radius: 14
-            bg: theme.cardBg
-            borderColor: root.infotainmentFix ? theme.okDark : theme.panelBorder
-            borderWidth: 1
-
-            QText {
-                x: 20
-                y: 12
-                text: "Projection night mode"
-                font.pixelSize: theme.fontSizeLarge
-                textBold: true
-                color: theme.textPrimary
-            }
-
-            QText {
-                x: 20
-                y: 44
-                width: 380
-                text: "Applies the same amber warmth to the CarPlay and Android Auto screen."
-                font.pixelSize: theme.fontSizeSmall
-                color: theme.textDim
-                wrapMode: Text.WordWrap
-            }
-
-            QText {
-                x: 20
-                y: 94
-                width: 390
-                text: root.infotainmentFix
-                      ? (root.projectionActive
-                         ? (root.mainApplied ? "Active \u00b7 " + root.warmthText() : "Projection active \u00b7 main display not applied")
-                         : "Enabled \u00b7 " + root.projectionText())
-                      : "Off \u00b7 projection screen stays neutral"
-                font.pixelSize: theme.fontSizeStatus
-                color: root.infotainmentFix && root.projectionActive ? theme.ok : theme.textMuted
-                elide: Text.ElideRight
-            }
-
-            TweaksSwitch {
-                anchors.right: parent.right
-                anchors.rightMargin: 22
-                anchors.verticalCenter: parent.verticalCenter
-                checked: root.infotainmentFix
-                switchEnabled: root.serviceOk
-                onToggled: root.setInfotainmentFix(!root.infotainmentFix)
-            }
-        }
-
-        SCard {
-            id: settingCard
-            x: 0
-            y: 374
-            width: 570
-            height: 120
-            radius: 14
+            x: 0; y: 78
+            width: 570; height: 442
             bg: theme.cardBg
             borderColor: theme.panelBorder
             borderWidth: 1
+            SLabel { x: 20; y: 14; text: "Night mode"; fontSize: theme.fontSizeTitle; textBold: true; textColor: theme.textPrimary }
+            Column {
+                y: 48; width: parent.width
+                Item {
+                    width: parent.width
+                    height: 112
 
-            QText {
-                x: 20
-                y: 12
-                text: "Vehicle blue-light setting"
-                font.pixelSize: theme.fontSizeBody
-                color: theme.textDim
-            }
-
-            QText {
-                x: 20
-                y: 44
-                width: 520
-                text: root.warmthText() + "  \u00b7  Setup > Display > Blue Light Filter"
-                font.pixelSize: theme.fontSizeBody
-                color: theme.textPrimary
-                elide: Text.ElideRight
-            }
-
-            QText {
-                x: 20
-                y: 78
-                width: 520
-                text: root.serviceOk ? "Daemon online" : "Daemon unavailable"
-                font.pixelSize: theme.fontSizeStatus
-                color: root.serviceOk ? theme.ok : theme.error
-            }
-        }
-
-        // ---- Deep red night mode row ------------------------------------
-        SCard {
-            id: deepRedCard
-            x: 0
-            y: 498
-            width: 570
-            height: 40
-            radius: 10
-            bg: theme.cardBg
-            borderColor: root.deepRed ? "#8E2424" : theme.panelBorder
-            borderWidth: 1
-
-            QText {
-                x: 16
-                y: 4
-                width: 360
-                text: "Deep red night mode"
-                font.pixelSize: theme.fontSizeBody
-                textBold: true
-                color: root.deepRed ? theme.errorText : theme.textPrimary
-                verticalAlignment: Text.AlignVCenter
-                height: parent.height - 8
-            }
-
-            QText {
-                x: 16
-                y: 24
-                width: 360
-                text: root.deepRed ? "On \u00b7 front 128:32:16 \u00b7 cluster level 9"
-                                  : "Off \u00b7 follows the vehicle filter"
-                font.pixelSize: theme.fontSizeCaption
-                color: root.deepRed ? theme.errorText : theme.textMuted
-                elide: Text.ElideRight
-            }
-
-            TweaksSwitch {
-                anchors.right: parent.right
-                anchors.rightMargin: 14
-                anchors.verticalCenter: parent.verticalCenter
-                scale: 0.7
-                checked: root.deepRed
-                switchEnabled: root.serviceOk
-                onToggled: root.setDeepRed(!root.deepRed)
-            }
-        }
-
-        // ---- Right column: startup, time, updates ---------------------
-        SCard {
-            id: disclaimerCard
-            x: 590
-            y: 78
-            width: 590
-            height: 140
-            radius: 14
-            bg: theme.cardBg
-            borderColor: root.disclaimerAuto ? theme.okDark : theme.panelBorder
-            borderWidth: 1
-
-            QText {
-                x: 20
-                y: 12
-                text: "Safety disclaimer"
-                font.pixelSize: theme.fontSizeLarge
-                textBold: true
-                color: theme.textPrimary
-            }
-
-            QText {
-                x: 20
-                y: 44
-                width: 360
-                text: "Auto-accept the boot disclaimer. Any touch cancels it for that boot."
-                font.pixelSize: theme.fontSizeSmall
-                color: theme.textDim
-                wrapMode: Text.WordWrap
-            }
-
-            QText {
-                x: 20
-                y: 108
-                width: 335
-                text: root.disclaimerText()
-                font.pixelSize: theme.fontSizeStatus
-                color: root.disclaimerAuto ? theme.ok : theme.textMuted
-                elide: Text.ElideRight
-            }
-
-            TweaksSwitch {
-                anchors.right: parent.right
-                anchors.rightMargin: 22
-                anchors.top: parent.top
-                anchors.topMargin: 18
-                checked: root.disclaimerAuto
-                switchEnabled: root.serviceOk
-                onToggled: root.setDisclaimerAuto(!root.disclaimerAuto)
-            }
-
-            Row {
-                x: 372
-                y: 86
-                spacing: 8
-
-                TweaksButton {
-                    width: 48
-                    height: 38
-                    label: "\u2212"
-                    buttonEnabled: root.serviceOk && root.disclaimerAuto && root.disclaimerTimeout > 0
-                    onClicked: root.setDisclaimerTimeout(root.disclaimerTimeout - 250)
+                QText {
+                    x: 20
+                    y: 12
+                    text: "Cluster night mode"
+                    font.pixelSize: theme.fontSizeLarge
+                    textBold: true
+                    color: theme.textPrimary
                 }
 
                 QText {
-                    width: 54
-                    height: 38
-                    text: root.formatDisclaimerSeconds(root.disclaimerTimeout) + "s"
-                    font.pixelSize: theme.fontSizeTitle
-                    color: root.disclaimerAuto ? theme.textPrimary : theme.textMuted
-                    horizontalAlignment: Text.AlignHCenter
+                    x: 20
+                    y: 44
+                    width: 380
+                    text: "Keeps the cluster amber while CarPlay or Android Auto is on, via the vehicle's own blue-light CAN signal."
+                    font.pixelSize: theme.fontSizeSmall
+                    color: theme.textDim
+                    wrapMode: Text.WordWrap
+                }
+
+                QText {
+                    x: 20
+                    y: 88
+                    width: 390
+                    text: root.clusterFix
+                          ? (root.filterActive
+                             ? (root.clusterApplied ? "Active \u00b7 " + root.warmthText() : "Waiting for cluster gamma")
+                             : "Enabled \u00b7 " + root.warmthText())
+                          : "Off \u00b7 stock behaviour"
+                    font.pixelSize: theme.fontSizeStatus
+                    color: root.clusterFix ? theme.ok : theme.textMuted
+                    elide: Text.ElideRight
+                }
+
+                TweaksSwitch {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 22
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: root.clusterFix
+                    switchEnabled: root.serviceOk
+                    onToggled: root.setClusterFix(!root.clusterFix)
+                }
+                }
+                Rectangle { width: parent.width; height: 1; color: theme.panelBorder }
+                Item {
+                    width: parent.width
+                    height: 112
+
+                QText {
+                    x: 20
+                    y: 12
+                    text: "Projection night mode"
+                    font.pixelSize: theme.fontSizeLarge
+                    textBold: true
+                    color: theme.textPrimary
+                }
+
+                QText {
+                    x: 20
+                    y: 44
+                    width: 380
+                    text: "Applies the same amber warmth to the CarPlay and Android Auto screen."
+                    font.pixelSize: theme.fontSizeSmall
+                    color: theme.textDim
+                    wrapMode: Text.WordWrap
+                }
+
+                QText {
+                    x: 20
+                    y: 88
+                    width: 390
+                    text: root.infotainmentFix
+                          ? (root.projectionActive
+                             ? (root.mainApplied ? "Active \u00b7 " + root.warmthText() : "Projection active \u00b7 main display not applied")
+                             : "Enabled \u00b7 " + root.projectionText())
+                          : "Off \u00b7 projection screen stays neutral"
+                    font.pixelSize: theme.fontSizeStatus
+                    color: root.infotainmentFix && root.projectionActive ? theme.ok : theme.textMuted
+                    elide: Text.ElideRight
+                }
+
+                TweaksSwitch {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 22
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: root.infotainmentFix
+                    switchEnabled: root.serviceOk
+                    onToggled: root.setInfotainmentFix(!root.infotainmentFix)
+                }
+                }
+                Rectangle { width: parent.width; height: 1; color: theme.panelBorder }
+                Item {
+                    width: parent.width
+                    height: 112
+
+                QText {
+                    x: 20
+                    y: 12
+                    text: "Vehicle blue-light setting"
+                    font.pixelSize: theme.fontSizeBody
+                    color: theme.textDim
+                }
+
+                QText {
+                    x: 20
+                    y: 44
+                    width: 520
+                    text: root.warmthText() + "  \u00b7  Setup > Display > Blue Light Filter"
+                    font.pixelSize: theme.fontSizeBody
+                    color: theme.textPrimary
+                    elide: Text.ElideRight
+                }
+
+                QText {
+                    x: 20
+                    y: 78
+                    width: 520
+                    text: root.serviceOk ? "Daemon online" : "Daemon unavailable"
+                    font.pixelSize: theme.fontSizeStatus
+                    color: root.serviceOk ? theme.ok : theme.error
+                }
+                }
+                Rectangle { width: parent.width; height: 1; color: theme.panelBorder }
+                Item {
+                    width: parent.width
+                    height: 52
+
+                QText {
+                    x: 16
+                    y: 6
+                    width: 360
+                    text: "Deep red night mode"
+                    font.pixelSize: theme.fontSizeBody
+                    textBold: true
+                    color: root.deepRed ? theme.errorText : theme.textPrimary
                     verticalAlignment: Text.AlignVCenter
+                    height: parent.height - 8
+                }
+
+                QText {
+                    x: 16
+                    y: 28
+                    width: 360
+                    text: root.deepRed ? "On \u00b7 front 128:32:16 \u00b7 cluster level 9"
+                                      : "Off \u00b7 follows the vehicle filter"
+                    font.pixelSize: theme.fontSizeCaption
+                    color: root.deepRed ? theme.errorText : theme.textMuted
+                    elide: Text.ElideRight
+                }
+
+                TweaksSwitch {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    scale: 0.7
+                    checked: root.deepRed
+                    switchEnabled: root.serviceOk
+                    onToggled: root.setDeepRed(!root.deepRed)
+                }
+                }
+            }
+        }
+
+        // ---- Right column: startup, time, updates ----------
+        SCard {
+            x: 590; y: 78
+            width: 590; height: 442
+            bg: theme.cardBg
+            borderColor: theme.panelBorder
+            borderWidth: 1
+            SLabel { x: 20; y: 14; text: "Startup, time and updates"; fontSize: theme.fontSizeTitle; textBold: true; textColor: theme.textPrimary }
+            Column {
+                y: 48; width: parent.width
+                Item {
+                    width: parent.width
+                    height: 128
+
+                QText {
+                    x: 20
+                    y: 12
+                    text: "Safety disclaimer"
+                    font.pixelSize: theme.fontSizeLarge
+                    textBold: true
+                    color: theme.textPrimary
+                }
+
+                QText {
+                    x: 20
+                    y: 44
+                    width: 360
+                    text: "Auto-accept the boot disclaimer. Any touch cancels it for that boot."
+                    font.pixelSize: theme.fontSizeSmall
+                    color: theme.textDim
+                    wrapMode: Text.WordWrap
+                }
+
+                QText {
+                    x: 20
+                    y: 96
+                    width: 335
+                    text: root.disclaimerText()
+                    font.pixelSize: theme.fontSizeStatus
+                    color: root.disclaimerAuto ? theme.ok : theme.textMuted
+                    elide: Text.ElideRight
+                }
+
+                TweaksSwitch {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 22
+                    anchors.top: parent.top
+                    anchors.topMargin: 18
+                    checked: root.disclaimerAuto
+                    switchEnabled: root.serviceOk
+                    onToggled: root.setDisclaimerAuto(!root.disclaimerAuto)
+                }
+
+                Row {
+                    x: 372
+                    y: 80
+                    spacing: 8
+
+                    TweaksButton {
+                        width: 48
+                        height: 38
+                        label: "\u2212"
+                        buttonEnabled: root.serviceOk && root.disclaimerAuto && root.disclaimerTimeout > 0
+                        onClicked: root.setDisclaimerTimeout(root.disclaimerTimeout - 250)
+                    }
+
+                    QText {
+                        width: 54
+                        height: 38
+                        text: root.formatDisclaimerSeconds(root.disclaimerTimeout) + "s"
+                        font.pixelSize: theme.fontSizeTitle
+                        color: root.disclaimerAuto ? theme.textPrimary : theme.textMuted
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    TweaksButton {
+                        width: 48
+                        height: 38
+                        label: "+"
+                        buttonEnabled: root.serviceOk && root.disclaimerAuto && root.disclaimerTimeout < 10000
+                        onClicked: root.setDisclaimerTimeout(root.disclaimerTimeout + 250)
+                    }
+                }
+                }
+                Rectangle { width: parent.width; height: 1; color: theme.panelBorder }
+                Item {
+                    width: parent.width
+                    height: 128
+
+                QText {
+                    x: 20
+                    y: 12
+                    text: "Automatic DST"
+                    font.pixelSize: theme.fontSizeLarge
+                    textBold: true
+                    color: theme.textPrimary
+                }
+
+                QText {
+                    x: 20
+                    y: 44
+                    width: 360
+                    text: "Flips the vehicle DST switch using the selected IANA timezone."
+                    font.pixelSize: theme.fontSizeSmall
+                    color: theme.textDim
+                    wrapMode: Text.WordWrap
+                }
+
+                QText {
+                    x: 20
+                    y: 96
+                    width: 335
+                    text: root.dstText()
+                    font.pixelSize: theme.fontSizeStatus
+                    color: root.autoDst ? (root.dstState === "error" ? theme.warn : theme.ok) : theme.textMuted
+                    elide: Text.ElideRight
+                }
+
+                TweaksSwitch {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 22
+                    anchors.top: parent.top
+                    anchors.topMargin: 18
+                    checked: root.autoDst
+                    switchEnabled: root.serviceOk
+                    onToggled: root.setAutoDst(!root.autoDst)
                 }
 
                 TweaksButton {
-                    width: 48
+                    x: 374
+                    y: 80
+                    width: 194
                     height: 38
-                    label: "+"
-                    buttonEnabled: root.serviceOk && root.disclaimerAuto && root.disclaimerTimeout < 10000
-                    onClicked: root.setDisclaimerTimeout(root.disclaimerTimeout + 250)
+                    label: "Change timezone"
+                    buttonEnabled: root.serviceOk
+                    onClicked: zonePicker.visible = true
                 }
-            }
-        }
+                }
+                Rectangle { width: parent.width; height: 1; color: theme.panelBorder }
+                Item {
+                    width: parent.width
+                    height: 128
 
-        SCard {
-            id: dstCard
-            x: 590
-            y: 226
-            width: 590
-            height: 140
-            radius: 14
-            bg: theme.cardBg
-            borderColor: root.autoDst ? theme.okDark : theme.panelBorder
-            borderWidth: 1
+                QText {
+                    x: 20
+                    y: 12
+                    text: "Block Hyundai OTA"
+                    font.pixelSize: theme.fontSizeLarge
+                    textBold: true
+                    color: theme.textPrimary
+                }
 
-            QText {
-                x: 20
-                y: 12
-                text: "Automatic DST"
-                font.pixelSize: theme.fontSizeLarge
-                textBold: true
-                color: theme.textPrimary
-            }
+                QText {
+                    x: 20
+                    y: 44
+                    width: 370
+                    text: "Blocks remote firmware pushes. Local USB updates remain available."
+                    font.pixelSize: theme.fontSizeSmall
+                    color: theme.textDim
+                    wrapMode: Text.WordWrap
+                }
 
-            QText {
-                x: 20
-                y: 44
-                width: 360
-                text: "Flips the vehicle DST switch using the selected IANA timezone."
-                font.pixelSize: theme.fontSizeSmall
-                color: theme.textDim
-                wrapMode: Text.WordWrap
-            }
+                QText {
+                    x: 20
+                    y: 96
+                    width: 540
+                    text: root.otaText()
+                    font.pixelSize: theme.fontSizeStatus
+                    color: root.otaBlock ? (root.otaState === "error" ? theme.warn : theme.ok) : theme.textMuted
+                    elide: Text.ElideRight
+                }
 
-            QText {
-                x: 20
-                y: 108
-                width: 335
-                text: root.dstText()
-                font.pixelSize: theme.fontSizeStatus
-                color: root.autoDst ? (root.dstState === "error" ? theme.warn : theme.ok) : theme.textMuted
-                elide: Text.ElideRight
-            }
-
-            TweaksSwitch {
-                anchors.right: parent.right
-                anchors.rightMargin: 22
-                anchors.top: parent.top
-                anchors.topMargin: 18
-                checked: root.autoDst
-                switchEnabled: root.serviceOk
-                onToggled: root.setAutoDst(!root.autoDst)
-            }
-
-            TweaksButton {
-                x: 374
-                y: 88
-                width: 194
-                height: 38
-                label: "Change timezone"
-                buttonEnabled: root.serviceOk
-                onClicked: zonePicker.visible = true
-            }
-        }
-
-        SCard {
-            id: otaCard
-            x: 590
-            y: 374
-            width: 590
-            height: 140
-            radius: 14
-            bg: theme.cardBg
-            borderColor: root.otaBlock ? theme.okDark : theme.panelBorder
-            borderWidth: 1
-
-            QText {
-                x: 20
-                y: 12
-                text: "Block Hyundai OTA"
-                font.pixelSize: theme.fontSizeLarge
-                textBold: true
-                color: theme.textPrimary
-            }
-
-            QText {
-                x: 20
-                y: 44
-                width: 370
-                text: "Blocks remote firmware pushes. Local USB updates remain available."
-                font.pixelSize: theme.fontSizeSmall
-                color: theme.textDim
-                wrapMode: Text.WordWrap
-            }
-
-            QText {
-                x: 20
-                y: 108
-                width: 540
-                text: root.otaText()
-                font.pixelSize: theme.fontSizeStatus
-                color: root.otaBlock ? (root.otaState === "error" ? theme.warn : theme.ok) : theme.textMuted
-                elide: Text.ElideRight
-            }
-
-            TweaksSwitch {
-                anchors.right: parent.right
-                anchors.rightMargin: 22
-                anchors.top: parent.top
-                anchors.topMargin: 18
-                checked: root.otaBlock
-                switchEnabled: root.serviceOk
-                onToggled: root.setOtaBlock(!root.otaBlock)
+                TweaksSwitch {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 22
+                    anchors.top: parent.top
+                    anchors.topMargin: 18
+                    checked: root.otaBlock
+                    switchEnabled: root.serviceOk
+                    onToggled: root.setOtaBlock(!root.otaBlock)
+                }
+                }
             }
         }
 
